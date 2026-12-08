@@ -11,6 +11,8 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a17] - 2026-12-08
+
 ### Changed
 
 - The preferred font stack now leads with `Jalebi Mono`, followed by
