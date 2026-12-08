@@ -196,9 +196,9 @@ def testAddRuleSurvivesAPaletteChange(app: QApplication) -> None:
     widget.setPalette(_darkPalette())
     app.processEvents()
     rules = widget.highlighter.rules
-    assert len(rules) == 9
+    assert len(rules) == 8
     assert rules[0][1].foreground().color() == DarkStop.ink
-    assert rules[8][1].foreground().color() == appended
+    assert rules[7][1].foreground().color() == appended
 
 
 # ******************************************************************************

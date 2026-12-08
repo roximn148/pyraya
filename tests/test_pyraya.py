@@ -60,9 +60,10 @@ def testPyrayaIsPlainTextEdit(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testFontStackLeadsWithTheNewFamilies(app: QApplication) -> None:
-    """The font stack leads with the three added families, in order."""
-    assert PyRayaFonts[:3] == (
+def testFontStackLeadsWithJalebiMono(app: QApplication) -> None:
+    """The font stack leads with the preferred families, in order."""
+    assert PyRayaFonts[:4] == (
+        "Jalebi Mono",
         "Kawkab Mono",
         "Mehr Nastaliq Web",
         "Jameel Noori Nastaleeq",

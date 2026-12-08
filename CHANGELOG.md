@@ -11,6 +11,16 @@ into this release version.
 
 ## [Unreleased]
 
+### Changed
+
+- The preferred font stack now leads with `Jalebi Mono`, followed by
+  `Kawkab Mono`, `Mehr Nastaliq Web`, and `Jameel Noori Nastaleeq` (the
+  default is the first installed entry, `Jalebi Mono`).
+- The default highlighter no longer applies the diacritics rule to Arabic
+  diacritical marks (U+064B–U+065F); the rule is disabled and the marks
+  paint in the default ink. The `diacritics` token remains available in
+  `ThemeTokens` for re-enabling.
+
 ## [0.1.0a16] - 2026-11-20
 
 ### Removed

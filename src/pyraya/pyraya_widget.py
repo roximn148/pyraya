@@ -97,6 +97,7 @@ __all__ = [
 # ******************************************************************************
 #: Preferred font stack, in order of preference. The first entry is the default.
 PyRayaFonts: tuple[str, ...] = (
+    "Jalebi Mono",
     "Kawkab Mono",
     "Mehr Nastaliq Web",
     "Jameel Noori Nastaleeq",
@@ -668,10 +669,10 @@ class PyRayaHighlighter(QSyntaxHighlighter):
         """
         return [
             (QRegularExpression(_ArabicScriptPattern), self._charFormat(self._tokens.ink)),
-            (
-                QRegularExpression("[\u064b-\u065f]"),
-                self._charFormat(self._tokens.diacritics, italic=True),
-            ),
+            # (
+            #     QRegularExpression("[\u064b-\u065f]"),
+            #     self._charFormat(self._tokens.diacritics),
+            # ),
             (
                 QRegularExpression("[\u0660-\u0669]+"),
                 self._charFormat(self._tokens.arabicDigits),
@@ -710,7 +711,7 @@ class PyRaya(QPlainTextEdit):
 
     A drop-in ``QPlainTextEdit`` for embedding Urdu text editing in a Qt UI.
     Configures right-to-left layout, right-aligned paragraphs, a configurable
-    font stack (default ``Kawkab Mono``, the first installed entry of
+    font stack (default ``Jalebi Mono``, the first installed entry of
     :data:`PyRayaFonts` — the Nastaliq web/mono fonts follow it), visible
     whitespace, a dedicated rule-based :class:`PyRayaHighlighter`
     for formatting, and text regions: spans tagged with a
