@@ -48,6 +48,41 @@ Run it and a right-aligned editor opens, cursor at the top right. Type
 `salam` and a small line with a suggestion list appears; press space and the
 selected Urdu word lands in the document, in Urdu script.
 
+## Fonts
+
+The editor font is one `QFont` per widget. Set it at construction with the
+keyword-only `font` argument, or change it later with `setFont`:
+
+```python
+from PySide6.QtGui import QFont
+
+editor = PyRaya(font=QFont("Jameel Noori Nastaleeq", 18))
+editor.setFont(QFont("Noto Nastaliq Urdu", 20))  # returns True when accepted
+```
+
+`setFont` is the single editor-font pathway and a deliberate, heavy
+operation — not an incidental raw widget-font assignment. An accepted font
+reflows the document, updates the roman-input overlay (line edit and
+suggestion list, with fresh metrics and re-placement), and repoints the
+gutter when it has no override. The whole `QFont` is preserved (family stack,
+point size, weight, style). A font with no family, or with no installed
+family on a platform with a font database, is rejected before any state
+change and `setFont` returns `False`. Font changes are view/layout-only: they
+never edit the document, enter the undo stack, mark it modified, bump the
+document revision, emit `regionsChanged`, or change region tags.
+
+Parent-widget and application font changes do not propagate into PyRaya: set
+the editor font explicitly through `setFont`. A `FontChange` arriving from
+another pathway (for example a stylesheet) is not propagated and logs a
+warning pointing to `PyRaya.setFont(...)`. The constructor raises
+`ValueError` for an invalid `font` or `gutterFont`; `setFont` and
+`setGutterFont` return `False` instead.
+
+The gutter follows the editor font by default. Give it an independent font
+with `setGutterFont(QFont(...))`; `setGutterFont(None)` clears the override so
+it follows the editor font again. `gutterFont()` returns the effective font
+(the override, or the editor font when there is none).
+
 ## Features at a glance
 
 - Right-to-left paragraphs, right-aligned from the first keystroke.
@@ -76,6 +111,8 @@ selected Urdu word lands in the document, in Urdu script.
   See [Word runs](#word-runs).
 - A line-number gutter on the right edge, in Eastern or Western digits,
   off by default. See [Line-number gutter](#line-number-gutter).
+- One editor font propagated to the document, roman-input overlay, and
+  gutter. See [Fonts](#fonts).
 
 ## Regions
 
@@ -298,10 +335,12 @@ Configure the digit set (Eastern by default):
 editor.setGutterFormat(DigitSet.Western)
 ```
 
-Set the gutter font independently of the document font:
+The gutter follows the editor font by default (`setFont`). Set an
+independent gutter font override, or clear it with `None`:
 
 ```python
-editor.setGutterFont(QFont("Arial", 14))
+editor.setGutterFont(QFont("Arial", 14))  # returns True when accepted
+editor.setGutterFont(None)  # back to following the editor font
 ```
 
 Query the current settings:
@@ -309,8 +348,13 @@ Query the current settings:
 ```python
 editor.isGutterEnabled()  # bool
 editor.gutterFormat()  # DigitSet
-editor.gutterFont()  # QFont
+editor.gutterFont()  # QFont — effective font (override or editor font)
 ```
+
+`setGutterFont` rejects an invalid or uninstalled font before any state
+change and returns `False`. An override set while the gutter is disabled is
+stored and applied when the gutter is enabled; an editor font change leaves
+an overridden gutter's font and width untouched.
 
 The gutter reserves a right margin, paints the line numbers on a `GutterArea`
 child widget (sibling of the viewport), and dynamically adjusts its width as

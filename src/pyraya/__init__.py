@@ -121,7 +121,9 @@ def main() -> None:
     light = app.palette()
     dark = _darkDemoPalette()
     editor = PyRaya()
-    editor.setFontSize(24)
+    demoFont = editor.font()
+    demoFont.setPointSizeF(24.0)
+    editor.setFont(demoFont)
     toggle = QShortcut(QKeySequence("Ctrl+D"), editor)
 
     def _toggleTheme() -> None:

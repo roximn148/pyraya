@@ -892,6 +892,13 @@ def testFreshWidgetHasNoUndoHistory(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testFreshWidgetIsNotModified(app: QApplication) -> None:
+    """A fresh PyRaya widget starts clean despite its alignment setup."""
+    widget = PyRaya()
+    assert widget.document().isModified() is False
+
+
+# ******************************************************************************
 def testUndoOfTypedTextIsClean(app: QApplication) -> None:
     """Undoing a typed character restores the previous text; the
     maintenance repaint does not leave an undo command that buries the edit

@@ -17,6 +17,7 @@ view-only: it tints the resolved kinds in the text layout and never feeds
 back into identity.
 """
 
+import logging
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from dataclasses import replace
 from time import monotonic
@@ -86,6 +87,8 @@ from .roman_input import (
 from .theme import SpellCheckUnderlineColor, ThemeTokens, resolveTheme
 from .wrapping import DefaultWrapPairs, WrapPair, WrapPairs
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "PyRaya",
     "PyRayaHighlighter",
@@ -142,6 +145,35 @@ _ArabicScriptPattern: str = (
     + "".join(f"\\x{{{ord(start):04x}}}-\\x{{{ord(end):04x}}}" for start, end in ArabicScriptRanges)
     + "]+"
 )
+
+
+def _isAcceptableFont(font: object) -> bool:
+    """Whether ``font`` is a valid request for :meth:`PyRaya.setFont`.
+
+    A font is invalid when it is not a :class:`~PySide6.QtGui.QFont`, or
+    when it names no family at all. When the platform reports installed
+    families, at least one requested family must be installed; a
+    multi-family stack is accepted when any entry is installed, because
+    Qt falls back through the stack. A platform with no font database at
+    all (for example the offscreen test platform) has nothing to verify
+    against, so the non-empty font is accepted and left to Qt's fallback
+    resolution.
+
+    Args:
+        font: The candidate value.
+
+    Returns:
+        True when the font may be applied.
+    """
+    if not isinstance(font, QFont):
+        return False
+    families = [family for family in font.families() if family]
+    if not families:
+        return False
+    available = {family.casefold() for family in QFontDatabase.families()}
+    if not available:
+        return True
+    return any(family.casefold() in available for family in families)
 
 
 def _isArabicChar(char: str) -> bool:
@@ -761,17 +793,38 @@ class PyRaya(QPlainTextEdit):
     dictionaryChanged = Signal(object)
 
     # ==========================================================================
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        font: QFont | None = None,
+        gutterFont: QFont | None = None,
+    ) -> None:
         """Initialize the widget.
 
         Args:
             parent: Optional parent widget; defaults to a top-level window.
+            font: Optional one-time editor font. When supplied it is
+                validated and applied once through the same path as
+                :meth:`setFont` instead of building and then replacing the
+                default font. When omitted the default PyRaya font stack at
+                :data:`DefaultFontSize` is applied.
+            gutterFont: Optional one-time gutter font override. ``None``
+                means the gutter follows the editor font.
+
+        Raises:
+            ValueError: If a supplied font is invalid or has no installed
+                family.
         """
         super().__init__(parent)
-        self._fontFamily = self._resolveDefaultFont()
-        self._fontSize: float = DefaultFontSize
+        if font is not None and not _isAcceptableFont(font):
+            raise ValueError("font must be a valid QFont with an installed family")
+        if gutterFont is not None and not _isAcceptableFont(gutterFont):
+            raise ValueError("gutterFont must be a valid QFont with an installed family")
+        # Guards :meth:`changeEvent`'s FontChange diagnostic while
+        # PyRaya's own font application is in flight.
+        self._applyingFont = False
         self._alignment: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignRight
-        self._applyFont()
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.setShowWhitespace(True)
         # Roman-input overlay state: the feature and assist mode are on by
@@ -836,13 +889,15 @@ class PyRaya(QPlainTextEdit):
         # Gutter (line-number strip): off by default; the host opts in via
         # setGutterEnabled. The gutter is a sibling of the viewport, placed
         # at the right edge of contentsRect, and reserves a right margin via
-        # setViewportMargins. The gutter font defaults to a copy of the
-        # document font; it is a separate variable, independent of later
-        # document font changes.
+        # setViewportMargins. The gutter font is an optional override: None
+        # means it follows the editor font, and a QFont is a stored copy
+        # isolated from later editor font changes.
         self._gutterEnabled = False
         self._gutterFormat: DigitSet = DigitSet.Eastern
         self._gutterWidth: int = 0
-        self._gutterFont = QFont(self.font())
+        self._gutterFontOverride: QFont | None = (
+            QFont(gutterFont) if gutterFont is not None else None
+        )
         self._minOverlayWidth: int = 0
         self._overlay: RomanOverlay | None = None
         # Per-widget region palette: the widget seeds the colourable
@@ -863,6 +918,11 @@ class PyRaya(QPlainTextEdit):
         # re-highlight, so the undo()/redo() overrides consume this flag
         # to repaint the layout tint once.
         self._pendingTagRepaint: bool = False
+        # Apply the one initial editor font (the host-supplied one, or the
+        # default PyRaya stack) through the single propagation path. The
+        # constructor never applies the default first and then replaces it.
+        initialFont = QFont(font) if font is not None else self._defaultEditorFont()
+        self._applyEditorFont(initialFont)
         self._highlighter = PyRayaHighlighter(
             self.document(),
             engineProvider=self._spellEngine,
@@ -870,12 +930,19 @@ class PyRaya(QPlainTextEdit):
             seed=self._seedRegionKind,
             palette=self.palette(),
         )
-        # Aligning the initial (empty) document records an undo command;
-        # disable undo/redo around it so no phantom command is left behind.
+        # Aligning the initial (empty) document records an undo command and
+        # marks the document modified; disable undo/redo around it and reset
+        # the modified flag with document signals blocked so the fresh
+        # widget starts clean and emits no modificationChanged signal.
         document = self.document()
-        document.setUndoRedoEnabled(False)
-        self.setAlignment(Qt.AlignmentFlag.AlignRight)
-        document.setUndoRedoEnabled(True)
+        document.blockSignals(True)
+        try:
+            document.setUndoRedoEnabled(False)
+            self.setAlignment(Qt.AlignmentFlag.AlignRight)
+            document.setUndoRedoEnabled(True)
+            document.setModified(False)
+        finally:
+            document.blockSignals(False)
         # PySide6 does not dispatch QWidget.createPopupMenu or
         # QWidget.contextMenuEvent to Python overrides on QPlainTextEdit
         # subclasses, so the context menu is handled via the
@@ -909,13 +976,20 @@ class PyRaya(QPlainTextEdit):
 
     # ==========================================================================
     def changeEvent(self, event: QEvent) -> None:
-        """Handle palette changes by re-resolving the widget's theme.
+        """Handle palette changes and diagnose external font changes.
 
         A ``setPalette`` on this widget, or an application palette swap
         reaching it, arrives as a ``PaletteChange`` (or
         ``ApplicationPaletteChange``); both re-resolve the theme through
         :meth:`_applyTheme` — view-only, edit-free — and then fall through
         to the base handler.
+
+        A ``FontChange`` event coming from outside :meth:`setFont` (a
+        stylesheet, Qt internals, or a direct C++ font write) is logged as
+        a warning that points the host to ``PyRaya.setFont(...)``. The
+        event handler performs no font change and no corrective
+        propagation: only the explicit Python call keeps the overlay and
+        gutter synchronized.
 
         Args:
             event: The event to handle.
@@ -925,6 +999,11 @@ class PyRaya(QPlainTextEdit):
             QEvent.Type.ApplicationPaletteChange,
         ):
             self._applyTheme()
+        elif event.type() == QEvent.Type.FontChange and not getattr(self, "_applyingFont", True):
+            logger.warning(
+                "PyRaya received an external FontChange event; set fonts through "
+                "PyRaya.setFont(font) so the overlay and gutter stay synchronized."
+            )
         super().changeEvent(event)
 
     # ==========================================================================
@@ -959,32 +1038,42 @@ class PyRaya(QPlainTextEdit):
         return list(QFontDatabase.families())
 
     # ==========================================================================
-    def setFontFamily(self, family: str) -> bool:
-        """Set the font family, falling back if the font is not installed.
+    def setFont(self, font: QFont) -> bool:  # pyrefly: ignore [bad-override]
+        """Set the editor font and propagate it through the widget.
+
+        This is the single editor-font pathway and a deliberate, heavy
+        operation — not a lightweight raw ``QWidget.setFont`` call. An
+        accepted font reflows the document, updates the overlay (line edit
+        and suggestion list, with fresh metrics and re-placement), and
+        repoints the gutter when it has no override. Hosts should call it
+        when the editor font actually changes (user setting or theme
+        change), not per keystroke.
+
+        The full supplied :class:`~PySide6.QtGui.QFont` is preserved —
+        family stack, point size, weight, style, and other attributes. An
+        invalid font (no family) or a font whose families are all absent
+        from a non-empty font database is rejected before any state
+        change. A platform with no font database at all accepts the
+        non-empty font and leaves resolution to Qt.
+
+        Font changes are view/layout-only: they never edit the document,
+        never enter the undo stack, never mark it modified, and never
+        change region tags. Parent-widget and application font changes do
+        not propagate into PyRaya; the host calls this method explicitly.
+        A font change that bypasses this method (for example through a
+        stylesheet) is not propagated and logs a warning.
 
         Args:
-            family: The font family name to use.
+            font: The :class:`~PySide6.QtGui.QFont` to apply.
 
         Returns:
-            True if the family is installed and applied; False otherwise.
+            True when the font was accepted and applied; False when the
+            font was rejected and all state was left untouched.
         """
-        if family not in set(QFontDatabase.families()):
+        if not _isAcceptableFont(font):
             return False
-        self._fontFamily = family
-        self._applyFont()
+        self._applyEditorFont(QFont(font))
         return True
-
-    # ==========================================================================
-    def setFontSize(self, size: float) -> None:
-        """Set the font point size.
-
-        Args:
-            size: The point size to apply. Must be greater than zero.
-        """
-        if size <= 0:
-            return
-        self._fontSize = size
-        self._applyFont()
 
     # ==========================================================================
     def setAlignment(self, alignment: Qt.AlignmentFlag) -> None:
@@ -1068,32 +1157,43 @@ class PyRaya(QPlainTextEdit):
         return self._gutterFormat
 
     # ==========================================================================
-    def setGutterFont(self, font: QFont) -> None:
-        """Set the gutter font (independent of the document font).
+    def setGutterFont(self, font: QFont | None) -> bool:
+        """Set or clear the gutter font override.
 
-        The gutter font is a separate variable on PyRaya: its default is
-        a copy of the document font at construction; document font
-        changes (setFontFamily / setFontSize) never repoint it.
+        ``None`` clears the override so the gutter follows the editor font
+        again. A :class:`~PySide6.QtGui.QFont` stores a copy as the gutter
+        override, isolated from later editor font changes. An invalid or
+        uninstalled font is rejected before any state change.
+
+        While the gutter is enabled an accepted change updates the painted
+        font and recomputes the gutter width; while disabled it is stored
+        and applied when the gutter is next enabled.
 
         Args:
-            font: The font to use for line numbers.
+            font: The gutter font override, or ``None`` to clear it.
+
+        Returns:
+            True when accepted; False when the font was rejected and all
+            state was left untouched.
         """
-        self._gutterFont = font
-        if self._gutterEnabled:
-            gutter = self._findGutter()
-            if gutter is not None:
-                gutter.setGutterFont(font)
-                gutter.update()
-            self._updateGutterWidth()
+        if font is not None:
+            if not _isAcceptableFont(font):
+                return False
+            self._gutterFontOverride = QFont(font)
+        else:
+            self._gutterFontOverride = None
+        self._syncGutterFont()
+        return True
 
     # ==========================================================================
     def gutterFont(self) -> QFont:
-        """The current gutter font.
+        """The effective gutter font.
 
         Returns:
-            The :class:`QFont` in effect for line numbers.
+            A copy of the gutter font in effect: the stored override when
+            set, otherwise the current editor font.
         """
-        return self._gutterFont
+        return self._effectiveGutterFont()
 
     # ==========================================================================
     def setPlainText(self, text: str) -> None:
@@ -3634,13 +3734,76 @@ class PyRaya(QPlainTextEdit):
         return PyRayaFonts[0]
 
     # ==========================================================================
-    def _applyFont(self) -> None:
-        """Apply the current font family and size to the widget."""
+    def _defaultEditorFont(self) -> QFont:
+        """Build the default editor font from the PyRaya stack.
+
+        Returns:
+            The default font: the first installed preferred family (or the
+            stack's first entry), with ``Noto Sans`` as fallback, at
+            :data:`DefaultFontSize`, normal weight.
+        """
         font = QFont()
-        font.setFamilies([self._fontFamily, "Noto Sans"])
-        font.setPointSizeF(self._fontSize)
+        font.setFamilies([self._resolveDefaultFont(), "Noto Sans"])
+        font.setPointSizeF(DefaultFontSize)
         font.setWeight(QFont.Weight.Normal)
-        self.setFont(font)
+        return font
+
+    # ==========================================================================
+    def _applyEditorFont(self, font: QFont) -> None:
+        """Apply an accepted editor font and synchronize consumers.
+
+        The single internal font path shared by the constructor and
+        :meth:`setFont`. The base widget font is set inside the
+        ``_applyingFont`` guard (so the resulting ``FontChange`` event is
+        not diagnosed as external), then any existing overlay receives the
+        same font on both its line edit and suggestion list, a seeded
+        active overlay recomputes its four-character baseline, the gutter
+        follows when it has no override, and the view-event funnel
+        re-places or resumes the overlay after the document reflow.
+
+        Args:
+            font: An already-validated font to apply.
+        """
+        previous = self._applyingFont
+        self._applyingFont = True
+        try:
+            super().setFont(QFont(font))
+        finally:
+            self._applyingFont = previous
+        overlay = self._overlay
+        if overlay is not None:
+            overlay.setFont(QFont(self.font()))
+            if self._overlayActive() and self._activeWord is None:
+                self._minOverlayWidth = 4 * overlay.lineEdit().fontMetrics().averageCharWidth()
+        if self._gutterFontOverride is None:
+            self._syncGutterFont()
+        if overlay is not None or self._suspendedOverlay is not None:
+            self._onViewChanged()
+
+    # ==========================================================================
+    def _effectiveGutterFont(self) -> QFont:
+        """Resolve the gutter font in effect: override, else editor font."""
+        if self._gutterFontOverride is not None:
+            return QFont(self._gutterFontOverride)
+        return QFont(self.font())
+
+    # ==========================================================================
+    def _syncGutterFont(self) -> None:
+        """Push the effective gutter font to an existing GutterArea.
+
+        The font is always pushed — including to a hidden gutter created
+        before the gutter was disabled — and the strip is marked dirty so
+        a font change repaints even when the width is unchanged. When the
+        gutter is enabled the width/margin recompute routes through the
+        regular no-op-guarded width path.
+        """
+        font = self._effectiveGutterFont()
+        gutter = self._findGutter()
+        if gutter is not None:
+            gutter.setGutterFont(font)
+            gutter.update()
+        if self._gutterEnabled:
+            self._updateGutterWidth()
 
     # ==========================================================================
     def _findGutter(self) -> GutterArea | None:
@@ -3652,12 +3815,12 @@ class PyRaya(QPlainTextEdit):
 
     # ==========================================================================
     def _ensureGutter(self) -> None:
-        """Create the GutterArea if it does not exist and show it."""
+        """Create or show the GutterArea with the current settings."""
         gutter = self._findGutter()
         if gutter is None:
             gutter = GutterArea(self)
-            gutter.setDigitSet(self._gutterFormat)
-            gutter.setGutterFont(self._gutterFont)
+        gutter.setDigitSet(self._gutterFormat)
+        gutter.setGutterFont(self._effectiveGutterFont())
         gutter.show()
 
     # ==========================================================================
@@ -3699,8 +3862,8 @@ class PyRaya(QPlainTextEdit):
         largest = block.blockNumber() + 1  # 1-based
         digits = max(3, len(str(largest)))
 
-        # Measure digit advance with the gutter font's metrics
-        fontMetrics = QFontMetrics(self._gutterFont)
+        # Measure digit advance with the effective gutter font's metrics
+        fontMetrics = QFontMetrics(self._effectiveGutterFont())
         advance = fontMetrics.horizontalAdvance(
             "۹" if self._gutterFormat is DigitSet.Eastern else "9"
         )

@@ -8,7 +8,7 @@ from collections.abc import Generator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QTextCursor
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPainter, QTextCursor
 from PySide6.QtWidgets import QApplication
 
 from pyraya import DigitSet, GutterArea, PyRaya
@@ -309,8 +309,8 @@ def testGutterFontChangeMovesPixelWidth(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testDocumentFontChangeLeavesGutterFontUntouched(app: QApplication) -> None:
-    """A document font change leaves the gutter font and width untouched."""
+def testEditorFontChangeUpdatesDefaultGutterFontAndWidth(app: QApplication) -> None:
+    """With no override, an editor font change follows through to the gutter."""
     widget = PyRaya()
     widget.resize(900, 600)
     widget.setGutterEnabled(True)
@@ -318,18 +318,148 @@ def testDocumentFontChangeLeavesGutterFontUntouched(app: QApplication) -> None:
     _processEvents()
     widget.setPlainText("a\nb\nc")
     _processEvents()
-    gutterFont = widget.gutterFont()
-    width = widget.viewportMargins().right()
+    oldWidth = widget.viewportMargins().right()
+    gutter = widget.findChild(GutterArea)
+    assert gutter is not None
+    newFont = QFont(widget.font())
+    newFont.setPointSizeF(30.0)
 
-    # Change the document font
-    widget.setFontSize(30)
+    assert widget.setFont(newFont) is True
+    _processEvents()
+
+    assert widget.gutterFont().pointSizeF() == 30.0
+    assert gutter._gutterFont.pointSizeF() == 30.0
+    assert widget.viewportMargins().right() != oldWidth
+    assert gutter.width() == widget.viewportMargins().right()
+    assert gutter.geometry() == QRect(
+        widget.contentsRect().right() - widget.viewportMargins().right(),
+        widget.contentsRect().top(),
+        widget.viewportMargins().right(),
+        widget.contentsRect().height(),
+    )
+
+
+# ******************************************************************************
+def testEditorFontChangeLeavesOverriddenGutterUntouched(app: QApplication) -> None:
+    """With an override, an editor font change leaves the gutter untouched."""
+    widget = PyRaya()
+    widget.resize(900, 600)
+    widget.setGutterEnabled(True)
+    widget.show()
+    _processEvents()
+    widget.setPlainText("a\nb\nc")
+    _processEvents()
+    override = QFont("Arial", 14)
+    assert widget.setGutterFont(override) is True
+    widget.show()
+    _processEvents()
+    gutter = widget.findChild(GutterArea)
+    assert gutter is not None
+    width = widget.viewportMargins().right()
+    geometry = gutter.geometry()
+    newFont = QFont(widget.font())
+    newFont.setPointSizeF(30.0)
+
+    assert widget.setFont(newFont) is True
+    _processEvents()
+
+    assert widget.gutterFont().family() == "Arial"
+    assert widget.gutterFont().pointSizeF() == 14.0
+    assert gutter._gutterFont.family() == "Arial"
+    assert gutter._gutterFont.pointSizeF() == 14.0
+    assert widget.viewportMargins().right() == width
+    assert gutter.geometry() == geometry
+
+
+# ******************************************************************************
+def testSetGutterFontNoneClearsOverrideAndFollowsEditorFont(app: QApplication) -> None:
+    """setGutterFont(None) restores the editor font as the effective gutter font."""
+    widget = PyRaya()
+    widget.resize(900, 600)
+    widget.setGutterEnabled(True)
+    widget.show()
+    _processEvents()
+    widget.setPlainText("a\nb\nc")
+    _processEvents()
+    baseSize = widget.font().pointSizeF()
+    baseWidth = widget.viewportMargins().right()
+    gutter = widget.findChild(GutterArea)
+    assert gutter is not None
+
+    assert widget.setGutterFont(QFont("Arial", 28)) is True
+    widget.show()
+    _processEvents()
+    assert widget.gutterFont().family() == "Arial"
+    assert widget.viewportMargins().right() != baseWidth
+
+    assert widget.setGutterFont(None) is True
+    _processEvents()
+
+    assert widget.gutterFont().family() == widget.font().family()
+    assert widget.gutterFont().pointSizeF() == baseSize
+    assert gutter._gutterFont.pointSizeF() == baseSize
+    assert widget.viewportMargins().right() == baseWidth
+
+
+# ******************************************************************************
+def testSetGutterFontWhileDisabledStoredForEnable(app: QApplication) -> None:
+    """An override set while the gutter is off applies when it is enabled."""
+    widget = PyRaya()
+    widget.resize(900, 600)
+    assert widget.setGutterFont(QFont("Arial", 22)) is True
+    assert widget.gutterFont().family() == "Arial"
+    assert widget.gutterFont().pointSizeF() == 22.0
+    widget.setGutterEnabled(True)
+    widget.show()
+    _processEvents()
+    gutter = widget.findChild(GutterArea)
+    assert gutter is not None
+    assert gutter._gutterFont.family() == "Arial"
+    assert gutter._gutterFont.pointSizeF() == 22.0
+
+
+# ******************************************************************************
+def testReEnablingGutterRefreshesHiddenGutterFont(app: QApplication) -> None:
+    """A hidden GutterArea receives the new effective font on re-enable."""
+    widget = PyRaya()
+    widget.resize(900, 600)
+    widget.setGutterEnabled(True)
+    widget.show()
+    _processEvents()
+    widget.setPlainText("a\nb\nc")
+    _processEvents()
+    gutter = widget.findChild(GutterArea)
+    assert gutter is not None
+    oldWidth = widget.viewportMargins().right()
+    widget.setGutterEnabled(False)
+    _processEvents()
+    newFont = QFont(widget.font())
+    newFont.setPointSizeF(30.0)
+    assert widget.setFont(newFont) is True
+    widget.setGutterEnabled(True)
     widget.show()
     _processEvents()
 
-    # The gutter font is unchanged
-    assert widget.gutterFont().pointSizeF() == gutterFont.pointSizeF()
-    # The width is unchanged
-    assert widget.viewportMargins().right() == width
+    assert gutter._gutterFont.pointSizeF() == 30.0
+    assert widget.viewportMargins().right() != oldWidth
+    assert gutter.width() == widget.viewportMargins().right()
+
+
+# ******************************************************************************
+def testSetGutterFontRejectsInvalidFont(app: QApplication, monkeypatch) -> None:
+    """An invalid or uninstalled gutter font is rejected without state change."""
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda: ["Arial"]))
+    widget = PyRaya()
+    before = widget.gutterFont()
+    assert widget.setGutterFont(QFont("MissingFontXYZ", 15)) is False
+    assert widget.gutterFont().family() == before.family()
+    assert widget.gutterFont().pointSizeF() == before.pointSizeF()
+    assert widget.setGutterFont(QFont("Arial", 15)) is True
+    assert widget.gutterFont().family() == "Arial"
+    assert widget.gutterFont().pointSizeF() == 15.0
+    returned = widget.gutterFont()
+    returned.setPointSizeF(99.0)
+    assert widget.gutterFont().pointSizeF() == 15.0
 
 
 # ******************************************************************************

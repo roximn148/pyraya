@@ -115,6 +115,10 @@ host-driven — no host behaviour depends on it).
   its default is a copy of the document font at construction; `setGutterFont` sets it and
   triggers the width recompute (the pixel width moves with the font even when the digit
   count doesn't); document font changes (`setFontFamily` / `setFontSize`) never repoint it.
+  **Superseded 2026-12-17:** the shipped model is one editor `QFont` propagated through
+  `PyRaya.setFont`, with an optional `setGutterFont(QFont | None)` override; with no
+  override the gutter follows editor font changes, and `setFontFamily` / `setFontSize`
+  have been removed. See `AGENTS.md` and `README.md` for the current contract.
 
 ## 7. Probe findings (load-bearing, verified on PySide6 6.12, offscreen, 2026-11-15)
 

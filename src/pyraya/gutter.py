@@ -88,7 +88,12 @@ class GutterArea(QWidget):
         """
         super().__init__(parent)
         self._digitSet: DigitSet = DigitSet.Eastern
-        self._gutterFont: QFont = parent.font()
+        self._gutterFont: QFont = QFont(parent.font())
+        # Set the widget font explicitly so a later editor-font change
+        # does not cascade into the gutter: with an override in effect,
+        # the gutter must keep its own font and painting unchanged until
+        # the host changes the override.
+        self.setFont(self._gutterFont)
         self._gutterPadding: float = 4.0
 
     def setDigitSet(self, digitSet: DigitSet) -> None:
@@ -102,10 +107,14 @@ class GutterArea(QWidget):
     def setGutterFont(self, font: QFont) -> None:
         """Set the gutter font (independent of the document font).
 
+        The font is copied and also installed as the gutter widget's own
+        explicit font, so parent font changes cannot cascade into it.
+
         Args:
             font: The font to use for line numbers.
         """
-        self._gutterFont = font
+        self._gutterFont = QFont(font)
+        self.setFont(QFont(font))
 
     def setGutterPadding(self, padding: float) -> None:
         """Set the paint padding around the line numbers.

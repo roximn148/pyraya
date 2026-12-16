@@ -11,6 +11,59 @@ into this release version.
 
 ## [Unreleased]
 
+### Added
+
+- One canonical editor `QFont` per widget: `PyRaya.setFont(font)` validates
+  the font and propagates an accepted font through the document, the
+  roman-input overlay (`RomanLineEdit` and `SuggestionList`, with fresh
+  metrics and re-placement), and the gutter when it has no override. A
+  seeded overlay recomputes its four-character width baseline. Rejected
+  fonts leave all state untouched and return `False`; an accepted font
+  returns `True`. The call is documented as a deliberate heavy propagating
+  operation, and font changes remain view/layout-only (no document edit,
+  undo step, modified flag, revision bump, region-tag change, or
+  `regionsChanged`).
+- Keyword-only constructor parameters `PyRaya(..., font=..., gutterFont=...)`
+  apply a host editor font once through the same path (no default-then-host
+  double application) and optionally set a gutter override at construction.
+- Gutter font propagation through the override path: `GutterArea.setGutterFont`
+  now copies the font and installs it as the gutter widget's explicit font, so
+  an editor font change with no override updates the gutter's paint font,
+  width, and margins, while a hidden `GutterArea` receives the current
+  effective font when re-enabled. `SuggestionList` and `RomanOverlay` follow
+  live font changes (`SuggestionList` resolves row height, width, and size
+  hint from its current font).
+
+### Changed
+
+- The gutter now follows the editor font by default. `setGutterFont` accepts
+  `QFont | None` (returning `True` when accepted, `False` for an invalid or
+  uninstalled font), stores a copy of an override, and treats `None` as
+  clearing the override; `gutterFont()` returns the effective font (the
+  override or the editor font). An editor font change leaves an overridden
+  gutter's font and width untouched. An override set while the gutter is
+  disabled is stored and applied when enabled.
+- `setGutterFont` now rejects invalid or uninstalled fonts through the same
+  validation gate as `setFont`, returning `False` without changing state.
+- A `FontChange` event arriving from outside `PyRaya.setFont` (for example a
+  stylesheet or Qt internals) now logs a warning pointing to
+  `PyRaya.setFont(...)`; it performs no corrective propagation. Parent-widget
+  and application font changes still do not propagate into PyRaya.
+
+### Fixed
+
+- A fresh `PyRaya()` no longer starts with its document marked modified: the
+  initial alignment merge is performed with document signals blocked and the
+  modified flag cleared, so host dirty-tracking starts from a clean widget.
+
+### Removed
+
+- `PyRaya.setFontFamily` and `PyRaya.setFontSize` are removed in favour of
+  `PyRaya.setFont(font)`. This is a breaking change for hosts that called
+  either method; construct the desired `QFont` and call `setFont` (or pass
+  `font=` at construction). `setFontFamily`'s boolean "installed" return is
+  now `setFont`'s boolean acceptance result.
+
 ## [0.1.0a17] - 2026-12-08
 
 ### Changed

@@ -563,6 +563,66 @@ def testDeepTierSuggestionClampsToThePalette(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testSuggestionListFollowsItsFontChange(app: QApplication) -> None:
+    """The list resolves row height, width, and hint from its current font."""
+    listWidget = SuggestionList(QFont())
+    listWidget.setRows(_stubRows())
+    oldRowHeight = listWidget.rowHeight()
+    oldHint = listWidget.sizeHint()
+    newFont = QFont()
+    newFont.setPointSizeF(28.0)
+
+    listWidget.setFont(newFont)
+
+    assert listWidget.font().pointSizeF() == 28.0
+    metrics = QFontMetrics(newFont)
+    assert listWidget.rowHeight() == metrics.height() + 6
+    assert listWidget.rowHeight() > oldRowHeight
+    widest = max(metrics.horizontalAdvance(row.arabic) for row in _stubRows())
+    hint = listWidget.sizeHint()
+    assert hint.width() == widest + 2 * 6
+    assert hint.height() == 2 * (metrics.height() + 6)
+    assert hint.height() > oldHint.height()
+
+
+# ******************************************************************************
+def testSuggestionListFontChangeWithoutSelectionResetsScroll(app: QApplication) -> None:
+    """A font change with no selected row resets the scroll window."""
+    listWidget = SuggestionList(QFont())
+    listWidget.setRows(_stubRows())
+    listWidget._selectedIndex = -1
+    listWidget._firstRow = 1
+    newFont = QFont()
+    newFont.setPointSizeF(24.0)
+
+    listWidget.setFont(newFont)
+
+    assert listWidget.firstRow() == 0
+
+
+# ******************************************************************************
+def testRomanOverlaySetFontUpdatesLineEditAndList(
+    app: QApplication, engine: RomanInputEngine
+) -> None:
+    """An overlay font change updates both children and the list's metrics."""
+    overlay, _ = _makeOverlay(app, engine)
+    overlay.setText("khos")
+    suggestionList = overlay.suggestionList()
+    assert suggestionList.rowCount() > 0
+    oldRowHeight = suggestionList.rowHeight()
+    newFont = QFont(overlay.font())
+    newFont.setPointSizeF(overlay.font().pointSizeF() + 10.0)
+
+    overlay.setFont(newFont)
+
+    assert overlay.font().pointSizeF() == newFont.pointSizeF()
+    assert overlay.lineEdit().font().pointSizeF() == newFont.pointSizeF()
+    assert suggestionList.font().pointSizeF() == newFont.pointSizeF()
+    assert suggestionList.rowHeight() == QFontMetrics(newFont).height() + 6
+    assert suggestionList.rowHeight() > oldRowHeight
+
+
+# ******************************************************************************
 def testSuggestionListCappedSizeHint(app: QApplication) -> None:
     """The list's size hint caps at the visible-row limit, not the row count."""
     overlay, _ = _makeOverlay(app, _StubEngine(12))

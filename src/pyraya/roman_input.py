@@ -30,12 +30,11 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
-    QFontMetrics,
     QKeyEvent,
     QPainter,
     QPainterPath,
@@ -591,8 +590,6 @@ class SuggestionList(QWidget):
                 the widest rendered row.
         """
         super().__init__(parent)
-        self._font = font
-        self._metrics = QFontMetrics(font)
         self._maxVisibleRows = maxVisibleRows
         self._margin = margin
         self._rows: list[_SuggestionRow] = []
@@ -604,6 +601,10 @@ class SuggestionList(QWidget):
         # transparent so only the opaque panel painted in ``paintEvent``
         # covers the text behind, and the rounded corners stay clear.
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        # The font is the widget's own live font: metrics are read fresh
+        # from it on every use, so a later setFont repoints paint, row
+        # height, and size hints together.
+        self.setFont(font)
 
     # ==========================================================================
     def setRows(self, rows: list[_SuggestionRow]) -> None:
@@ -707,13 +708,32 @@ class SuggestionList(QWidget):
 
     # ==========================================================================
     def _rowHeight(self) -> int:
-        """One row's height: the font line height plus padding."""
-        return self._metrics.height() + 6
+        """One row's height: the current font's line height plus padding."""
+        return self.fontMetrics().height() + 6
 
     # ==========================================================================
     def _rowWidth(self, row: _SuggestionRow) -> int:
-        """The row's text width in the document font."""
-        return self._metrics.horizontalAdvance(row.arabic)
+        """The row's text width in the current font."""
+        return self.fontMetrics().horizontalAdvance(row.arabic)
+
+    # ==========================================================================
+    def changeEvent(self, event: QEvent) -> None:
+        """Refresh geometry and scroll window when the font changes.
+
+        The rows keep no font or metrics snapshot: paint, row height, and
+        the size hint all read the widget's live font. A font change can
+        still resize the rows and change how many fit, so the geometry is
+        invalidated, the selected row re-clamped into view, and the panel
+        repainted.
+        """
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self.updateGeometry()
+            if self._selectedIndex >= 0:
+                self._scrollToRow(self._selectedIndex)
+            else:
+                self._firstRow = 0
+            self.update()
 
     # ==========================================================================
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -773,8 +793,11 @@ class SuggestionList(QWidget):
         # NoBrush so the row and border strokes below only draw outlines
         # rather than re-filling the panel with the base color.
         painter.setBrush(Qt.BrushStyle.NoBrush)
+        font = self.font()
+        metrics = self.fontMetrics()
         rowHeight = self._rowHeight()
-        baseline = self._metrics.ascent() + (rowHeight - self._metrics.height()) // 2
+        baseline = metrics.ascent() + (rowHeight - metrics.height()) // 2
+        painter.setFont(font)
         for i in range(self._firstRow, last):
             y = (i - self._firstRow) * rowHeight
             row = self._rows[i]
@@ -791,9 +814,8 @@ class SuggestionList(QWidget):
                 painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRect(0, y, self.width() - 1, rowHeight - 1)
 
-            painter.setFont(self._font)
             painter.setPen(QPen(tokens.listText))
-            arabicWidth = self._metrics.horizontalAdvance(row.arabic)
+            arabicWidth = metrics.horizontalAdvance(row.arabic)
             x = self.width() - self._margin - arabicWidth
             painter.drawText(x, y + baseline, row.arabic)
         # The border is stroked on top of the rows, after clearing the clip
@@ -1013,6 +1035,23 @@ class RomanOverlay(QWidget):
         # from the suggestion list's hint, so a placement on the previous
         # keystroke's rows would size the overlay for the previous text.
         self._lineEdit.textChanged.connect(self.refreshSuggestions)
+
+    # ==========================================================================
+    def setFont(self, font: QFont) -> None:  # pyrefly: ignore [bad-override]
+        """Apply ``font`` to the overlay and both of its child widgets.
+
+        The overlay's own font is set first; the line edit and suggestion
+        list are then updated explicitly, so both follow even after an
+        earlier explicit font assignment or a parent cascade. The list's
+        metrics are live, so its row height and size hint follow at once.
+        """
+        super().setFont(font)
+        lineEdit = getattr(self, "_lineEdit", None)
+        if lineEdit is not None:
+            lineEdit.setFont(font)
+        suggestionList = getattr(self, "_list", None)
+        if suggestionList is not None:
+            suggestionList.setFont(font)
 
     # ==========================================================================
     def engine(self) -> RomanInputEngine:
