@@ -21,7 +21,7 @@ from PySide6.QtGui import (
     QTextCursor,
     QTextOption,
 )
-from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit
+from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QPushButton
 
 from pyraya import (
     PyRaya,
@@ -32,6 +32,7 @@ from pyraya import (
     RegionType,
     SeedRegionKind,
     TextRegion,
+    _buildDemoWindow,
 )
 
 
@@ -1105,3 +1106,17 @@ def testNativeHoleInsideTintedParagraph(app: QApplication) -> None:
     for idx in (0, 1, 5, 6, 7, 8, 9):
         assert backgrounds[idx] == wash, idx
         assert foregrounds[idx] == QColor("#1d4ed8"), idx
+
+
+# ******************************************************************************
+def testDemoFontButtonsApplyTheirFonts(app: QApplication) -> None:
+    """The demo window's bottom buttons apply their fixed fonts via setFont."""
+    window, editor = _buildDemoWindow(app)
+    buttons = window.findChildren(QPushButton)
+    assert len(buttons) == 3
+    for family, size in (("Arial", 12), ("Jalebi Mono", 14), ("Calibri", 10)):
+        matches = [button for button in buttons if button.text() == f"{family} {size}"]
+        assert len(matches) == 1
+        matches[0].click()
+        assert editor.font().family() == family
+        assert editor.font().pointSize() == size

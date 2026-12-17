@@ -26,6 +26,10 @@ into this release version.
 - Keyword-only constructor parameters `PyRaya(..., font=..., gutterFont=...)`
   apply a host editor font once through the same path (no default-then-host
   double application) and optionally set a gutter override at construction.
+- The demo window (`uv run pyraya`) stacks the editor above a bottom row of
+  three font buttons (`Arial 12`, `Jalebi Mono 14`, `Calibri 10`): each
+  click calls `PyRaya.setFont` with its font, so the dynamic font path —
+  reflow, overlay metrics and placement, gutter — can be exercised live.
 - Gutter font propagation through the override path: `GutterArea.setGutterFont`
   now copies the font and installs it as the gutter widget's explicit font, so
   an editor font change with no override updates the gutter's paint font,

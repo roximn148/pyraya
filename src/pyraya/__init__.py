@@ -8,8 +8,14 @@ Drop-in component for Urdu/Nastaliq text in Qt applications — currently PySide
 
 import sys
 
-from PySide6.QtGui import QColor, QKeySequence, QPalette, QShortcut
-from PySide6.QtWidgets import QApplication
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 from romanalfaz.engine import Suggestion
 
 from .gutter import DigitSet, GutterArea
@@ -107,23 +113,47 @@ def _darkDemoPalette() -> QPalette:
 
 
 # ******************************************************************************
-def main() -> None:
-    """Run the PyRaya demo application.
+#: The demo window's bottom font-button row: ``(family, point size)`` pairs.
+#: Each button calls :meth:`PyRaya.setFont` with its font, exercising the
+#: dynamic font path (reflow, overlay metrics and placement, gutter) live.
+_DemoFonts: tuple[tuple[str, int], ...] = (
+    ("Arial", 12),
+    ("Jalebi Mono", 14),
+    ("Calibri", 10),
+)
 
-    Creates a :class:`QApplication`, shows a top-level :class:`PyRaya`
-    widget, and enters the Qt event loop. Ctrl+D toggles the light and
-    dark palettes: the widget's document and overlay colours follow the
-    effective palette, so the toggle repaints them live. Ctrl+L toggles
-    the line-number gutter.
+
+# ******************************************************************************
+def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
+    """Build the demo window: the editor plus the bottom font-button row.
+
+    The editor is not top-level: it sits in a plain :class:`QWidget` window
+    whose layout stacks the editor above a horizontal row of one button per
+    :data:`_DemoFonts` entry. Each button applies its font through
+    :meth:`PyRaya.setFont` — the single editor-font pathway — so a click
+    reflows the document, repoints the overlay and (with no gutter override)
+    the gutter, and repaints them. A font the platform does not have is
+    simply rejected by ``setFont`` (which returns ``False``); the buttons
+    carry no rejection feedback.
+
+    The window also carries the demo shortcuts: Ctrl+D toggles the light and
+    dark palettes (the widget's document and overlay colours follow the
+    effective palette), Ctrl+L toggles the line-number gutter.
+
+    Args:
+        app: The running :class:`QApplication`; the theme toggle swaps its
+            palette.
+
+    Returns:
+        The top-level demo window and the :class:`PyRaya` editor inside it.
     """
-    app = QApplication(sys.argv)
-    app.setStyle("Fusion")
     light = app.palette()
     dark = _darkDemoPalette()
     editor = PyRaya()
     demoFont = editor.font()
     demoFont.setPointSizeF(24.0)
     editor.setFont(demoFont)
+
     toggle = QShortcut(QKeySequence("Ctrl+D"), editor)
 
     def _toggleTheme() -> None:
@@ -136,7 +166,42 @@ def main() -> None:
         editor.setGutterEnabled(not editor.isGutterEnabled())
 
     gutterToggle.activated.connect(_toggleGutter)
-    editor.show()
+
+    def _fontButton(family: str, size: int) -> QPushButton:
+        button = QPushButton(f"{family} {size}")
+        button.clicked.connect(lambda: editor.setFont(QFont(family, size)))
+        return button
+
+    buttonRow = QHBoxLayout()
+    for family, size in _DemoFonts:
+        buttonRow.addWidget(_fontButton(family, size))
+
+    window = QWidget()
+    layout = QVBoxLayout(window)
+    layout.addWidget(editor)
+    layout.addLayout(buttonRow)
+    window.resize(1000, 700)
+    return window, editor
+
+
+# ******************************************************************************
+def main() -> None:
+    """Run the PyRaya demo application.
+
+    Creates a :class:`QApplication`, shows the demo window built by
+    :func:`_buildDemoWindow`, and enters the Qt event loop. The window holds
+    the editor above a bottom row of three font buttons (``Arial 12``,
+    ``Jalebi Mono 14``, ``Calibri 10``): each click calls
+    :meth:`PyRaya.setFont` with its font, so the dynamic font path — reflow,
+    overlay metrics and placement, gutter — can be exercised live. Ctrl+D
+    toggles the light and dark palettes: the widget's document and overlay
+    colours follow the effective palette, so the toggle repaints them live.
+    Ctrl+L toggles the line-number gutter.
+    """
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    window, _editor = _buildDemoWindow(app)
+    window.show()
     sys.exit(app.exec())
 
 
