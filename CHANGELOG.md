@@ -49,6 +49,16 @@ into this release version.
   stylesheet or Qt internals) now logs a warning pointing to
   `PyRaya.setFont(...)`; it performs no corrective propagation. Parent-widget
   and application font changes still do not propagate into PyRaya.
+- `romanalfaz >= 0.2.0a2`: an additive word-segmentation release with no
+  API change. `RomanAlfaz.wordSegmentation(phrase, distance=0)` segments
+  run-together arabic-script Urdu text against a second arabic-script
+  lookup index (`arabicSymSpell`) that `recompileLookup` rebuilds
+  atomically alongside the roman index, and returns a `Segmentation`
+  (`segmented` / `corrected` / `distance`). The `hasWord` key set is
+  unchanged — the same normalization pass, with colliding surface forms
+  now summing their frequencies into the segmentation index. PyRaya does
+  not consume the new surface yet; the pinned `symspellpy` 6.10.1 already
+  carries the upstream `word_segmentation` API it calls.
 
 ### Fixed
 
