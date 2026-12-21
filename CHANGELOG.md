@@ -76,15 +76,19 @@ into this release version.
   stylesheet or Qt internals) now logs a warning pointing to
   `PyRaya.setFont(...)`; it performs no corrective propagation. Parent-widget
   and application font changes still do not propagate into PyRaya.
-- `romanalfaz >= 0.3.0a2`: `RomanAlfaz.wordSegmentation(phrase,
+- `romanalfaz >= 0.3.0a3`: `RomanAlfaz.wordSegmentation(phrase,
   maxSegmentLength=None) -> str | None` inserts only missing spaces and
   preserves every original code point, returning `None` when there is
-  nothing to insert (0.3.0a1), and `suggest` / `getExactMatches` /
-  `getBestMatch` take a `script` argument with the new `Script` enum
-  (`ROMAN` / `ARABIC`), the arabic pathway looking up the normalized
-  arabic dictionary directly (0.3.0a2). `RomanInputEngine.wordSegmentation`
-  and the new `RomanInputEngine.suggestArabicTiers` wrap the two surfaces,
-  and PyRaya's proofreading dialog consumes both.
+  nothing to insert, and `suggest` / `getExactMatches` / `getBestMatch`
+  take a `script` argument with the new `Script` enum (`ROMAN` / `ARABIC`),
+  the arabic pathway looking up the normalized arabic dictionary directly
+  (the 0.3.0a1 / 0.3.0a2 dev stages — 0.3.0a3 is the first published 0.3.x
+  release). `RomanInputEngine.wordSegmentation` and the new
+  `RomanInputEngine.suggestArabicTiers` wrap the two surfaces, and
+  PyRaya's proofreading dialog consumes both. 0.3.0a3 also orders
+  frequency-tied arabic suggestions by the Urdu alphabetical collation
+  instead of Unicode code point, so tied candidates in the overlay list
+  and the dialog's combos read alphabetically.
 - The context menu's "Add to dictionary" entry is replaced by "Proofread
   word" and "Proofread document"; both require spell check enabled, and the
   document entry appears only while `hasErrors` is true. Learning now goes
