@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from romanalfaz.engine import Suggestion
 
 from .gutter import DigitSet, GutterArea
+from .proofread import ProofreadDialog
 from .pyraya_widget import (
     DefaultFontSize,
     EscDoubleTapInterval,
@@ -90,6 +91,7 @@ __all__ = [
     "OverlayLayoutSpacing",
     "SuggestionListMargin",
     "AddWordDialog",
+    "ProofreadDialog",
     "DigitSet",
     "GutterArea",
     "main",

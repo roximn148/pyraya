@@ -10,9 +10,9 @@ from collections.abc import Generator
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics, QKeyEvent
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
-from pyraya import DefaultFontSize, PyRaya, PyRayaFonts, RegionType
+from pyraya import AddWordDialog, DefaultFontSize, PyRaya, PyRayaFonts, RegionType
 
 
 # ******************************************************************************
@@ -304,3 +304,47 @@ def testParentAndApplicationFontsDoNotPropagate(app: QApplication) -> None:
         assert widget.font().pointSizeF() == initialSize
     finally:
         app.setFont(oldAppFont)
+
+
+# ******************************************************************************
+def testLearnDialogGetsTheEditorFontAtCreation(app: QApplication, monkeypatch) -> None:
+    """The built-in learn dialog is created with the current editor font."""
+    widget = PyRaya()
+    assert widget.setFont(_sizedFont(widget.font(), 26.0)) is True
+    captured: list[AddWordDialog] = []
+
+    def fakeExec(self: AddWordDialog) -> int:
+        captured.append(self)
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(AddWordDialog, "exec", fakeExec)
+
+    assert widget._learnDialog("khos") is None
+
+    dialog = captured[0]
+    assert dialog.font().family() == widget.font().family()
+    assert dialog.font().pointSizeF() == 26.0
+    # The dialog's children carry no explicit font: they follow its cascade.
+    assert dialog._field.font().pointSizeF() == 26.0
+    assert dialog._preview.font().pointSizeF() == 26.0
+
+
+# ******************************************************************************
+def testOpenLearnDialogFollowsALiveFontChange(app: QApplication, monkeypatch) -> None:
+    """A font change while the learn dialog is open reaches the open dialog."""
+    widget = PyRaya()
+    captured: list[AddWordDialog] = []
+
+    def fakeExec(self: AddWordDialog) -> int:
+        captured.append(self)
+        # The host changes the editor font while the modal loop runs.
+        assert widget.setFont(_sizedFont(widget.font(), 40.0)) is True
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(AddWordDialog, "exec", fakeExec)
+
+    assert widget._learnDialog("khos") is None
+
+    dialog = captured[0]
+    assert dialog.font().pointSizeF() == 40.0
+    assert dialog._field.font().pointSizeF() == 40.0

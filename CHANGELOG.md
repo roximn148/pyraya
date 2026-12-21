@@ -16,13 +16,36 @@ into this release version.
 - One canonical editor `QFont` per widget: `PyRaya.setFont(font)` validates
   the font and propagates an accepted font through the document, the
   roman-input overlay (`RomanLineEdit` and `SuggestionList`, with fresh
-  metrics and re-placement), and the gutter when it has no override. A
-  seeded overlay recomputes its four-character width baseline. Rejected
+  metrics and re-placement), the built-in learn-word dialog and the
+  proofreading dialog (at creation and while open — a host-installed
+  `setAddWordHandler` dialog is host-owned and never receives propagation),
+  and the gutter when it has no override. A seeded overlay recomputes its
+  four-character width baseline. Rejected
   fonts leave all state untouched and return `False`; an accepted font
   returns `True`. The call is documented as a deliberate heavy propagating
   operation, and font changes remain view/layout-only (no document edit,
   undo step, modified flag, revision bump, region-tag change, or
   `regionsChanged`).
+- Proofreading: `ProofreadDialog` (exported from `pyraya`) resolves unknown
+  words one at a time or across the whole document. "Proofread word" and
+  "Proofread document" in the context menu open the same dialog over
+  candidate spans; each item shows the original word above its
+  `wordSegmentation` outcome with every segment marked known or flagged,
+  suggestions for flagged segments (via `RomanInputEngine.suggestArabicTiers`,
+  the native arabic dictionary), and a Learn action routed through the
+  existing learn
+  funnel. A Segmentation checkbox toggles split ↔ whole word, Previous/Next
+  navigate, Accept queues the displayed result and Skip queues nothing — both
+  then advance to the next word, staying on the last — and Commit writes all
+  queued changes right-to-left in one edit block (one logical undo); Cancel
+  discards the queue. The editor's roman-input overlay stays inert while the
+  dialog cascade is open, so a learn commit's re-highlight never activates it
+  over the word the menu parked the cursor on.
+- `PyRaya.hasErrors`: a read-only declarative Qt `Property(bool)` with a
+  `hasErrorsChanged(bool)` notify signal. The highlighter raises it when it
+  underlines an unknown word; a proofread commit clears it before writing
+  (re-raising it if unknowns survive), and a document sweep with no
+  candidates clears it.
 - Keyword-only constructor parameters `PyRaya(..., font=..., gutterFont=...)`
   apply a host editor font once through the same path (no default-then-host
   double application) and optionally set a gutter override at construction.
@@ -53,16 +76,20 @@ into this release version.
   stylesheet or Qt internals) now logs a warning pointing to
   `PyRaya.setFont(...)`; it performs no corrective propagation. Parent-widget
   and application font changes still do not propagate into PyRaya.
-- `romanalfaz >= 0.2.0a2`: an additive word-segmentation release with no
-  API change. `RomanAlfaz.wordSegmentation(phrase, distance=0)` segments
-  run-together arabic-script Urdu text against a second arabic-script
-  lookup index (`arabicSymSpell`) that `recompileLookup` rebuilds
-  atomically alongside the roman index, and returns a `Segmentation`
-  (`segmented` / `corrected` / `distance`). The `hasWord` key set is
-  unchanged — the same normalization pass, with colliding surface forms
-  now summing their frequencies into the segmentation index. PyRaya does
-  not consume the new surface yet; the pinned `symspellpy` 6.10.1 already
-  carries the upstream `word_segmentation` API it calls.
+- `romanalfaz >= 0.3.0a2`: `RomanAlfaz.wordSegmentation(phrase,
+  maxSegmentLength=None) -> str | None` inserts only missing spaces and
+  preserves every original code point, returning `None` when there is
+  nothing to insert (0.3.0a1), and `suggest` / `getExactMatches` /
+  `getBestMatch` take a `script` argument with the new `Script` enum
+  (`ROMAN` / `ARABIC`), the arabic pathway looking up the normalized
+  arabic dictionary directly (0.3.0a2). `RomanInputEngine.wordSegmentation`
+  and the new `RomanInputEngine.suggestArabicTiers` wrap the two surfaces,
+  and PyRaya's proofreading dialog consumes both.
+- The context menu's "Add to dictionary" entry is replaced by "Proofread
+  word" and "Proofread document"; both require spell check enabled, and the
+  document entry appears only while `hasErrors` is true. Learning now goes
+  through the proofreading dialog's Learn action (the built-in
+  `AddWordDialog` still opens from the overlay's `+ [..]` row).
 
 ### Fixed
 

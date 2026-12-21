@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from romanalfaz import DictionaryNotFoundError, RomanAlfaz
+from romanalfaz import DictionaryNotFoundError, RomanAlfaz, Script
 from romanalfaz.algorithm import tafseerUrduAr2Rm
 from romanalfaz.engine import Suggestion, Vocabulary
 
@@ -341,6 +341,54 @@ class RomanInputEngine:
         return merged
 
     # ==========================================================================
+    def suggestArabicTiers(self, arabicWord: str) -> list[tuple[Suggestion, int]]:
+        """Suggest Arabic-script words for Arabic-script input, by tier.
+
+        The arabic-script twin of :meth:`suggestTiers`: the input is looked
+        up in the normalized arabic dictionary (romanalfaz's ``Script.ARABIC``
+        pathway) instead of the encoded-roman dictionary, so no
+        romanization round trip is needed. The arabic dictionary is keyed on
+        normalized words — positional variants, presentation forms, and
+        lam-alef ligatures fold — so a suggestion is the dictionary key
+        itself, carrying the frequency summed across the surface forms that
+        normalize alike; a known word lands in the exact tier. Roman-script
+        input matches nothing in this pathway and yields empty tiers.
+
+        Args:
+            arabicWord: The Arabic-script word to look up.
+
+        Returns:
+            The tiered, globally deduplicated, capped list of
+            ``(suggestion, tier)`` pairs; empty when the engine is
+            unavailable, the input is empty, or nothing matches.
+        """
+        alfaz = self._alfaz
+        if not self.available or alfaz is None or not arabicWord:
+            return []
+        # Cap the input word like the roman pathway does, so a pathological
+        # segment cannot blow up the lookup cost.
+        cap = self.maxInputLength
+        if len(arabicWord) > cap:
+            arabicWord = arabicWord[:cap]
+        tierLists = alfaz.suggest(
+            arabicWord,
+            distance=self._distance,
+            maxPredictions=self._maxPredictions,
+            script=Script.ARABIC,
+        )
+        merged: list[tuple[Suggestion, int]] = []
+        seen: set[str] = set()
+        for tier, tierList in enumerate(tierLists):
+            for suggestion in tierList:
+                if suggestion.arabic in seen:
+                    continue
+                seen.add(suggestion.arabic)
+                merged.append((suggestion, tier))
+                if len(merged) >= self._maxSuggestions:
+                    return merged
+        return merged
+
+    # ==========================================================================
     def hasWord(self, arabicWord: str) -> bool:
         """Whether the dictionary knows the given Arabic-script word.
 
@@ -359,6 +407,29 @@ class RomanInputEngine:
         if not self.available or alfaz is None:
             return False
         return alfaz.hasWord(arabicWord)
+
+    # ==========================================================================
+    def wordSegmentation(self, arabicWord: str) -> str | None:
+        """Segment run-together Arabic-script text by inserting missing spaces.
+
+        Thin wrapper over ``RomanAlfaz.wordSegmentation`` at edit distance
+        zero: the input is preserved code point for code point (positional
+        variants, tatweel, diacritics, punctuation, digits, and existing
+        spacing all ride through) with a space inserted at each boundary.
+        The index stays in sync with the attached Vocabulary, so learned
+        words participate immediately.
+
+        Args:
+            arabicWord: The Arabic-script text to segment.
+
+        Returns:
+            The input with the missing spaces inserted, or ``None`` when
+            there is nothing to insert or the engine is unavailable.
+        """
+        alfaz = self._alfaz
+        if not self.available or alfaz is None:
+            return None
+        return alfaz.wordSegmentation(arabicWord)
 
     # ==========================================================================
     def romanizeArabic(self, arabicWord: str) -> str:

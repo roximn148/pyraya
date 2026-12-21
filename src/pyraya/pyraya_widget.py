@@ -24,6 +24,7 @@ from time import monotonic
 from typing import cast
 
 from PySide6.QtCore import (
+    Property,
     QEvent,
     QPoint,
     QPointF,
@@ -65,6 +66,7 @@ from PySide6.QtWidgets import (
 from romanalfaz.engine import Suggestion, Vocabulary
 
 from .gutter import DigitSet, GutterArea
+from .proofread import ProofreadDialog
 from .regions import (
     RegionColors,
     RegionKindProperty,
@@ -377,6 +379,10 @@ class PyRayaHighlighter(QSyntaxHighlighter):
             omitted, the application palette is used. A highlighter
             created by ``PyRaya`` passes the widget's own palette, so the
             highlighter and the widget start on the same stop.
+        onErrorFound: Optional callback invoked whenever the spell-check
+            pass underlines at least one unknown word while highlighting a
+            block. ``PyRaya`` uses it to raise its ``hasErrors`` property;
+            the highlighter never clears the flag itself.
     """
 
     # ==========================================================================
@@ -387,9 +393,11 @@ class PyRayaHighlighter(QSyntaxHighlighter):
         colors: dict[RegionType, QColor] | None = None,
         seed: RegionType | None = None,
         palette: QPalette | None = None,
+        onErrorFound: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(document)
         self._engineProvider = engineProvider
+        self._onErrorFound = onErrorFound
         self._spellCheckEnabled = True
         self._regionColors: dict[RegionType, QColor] = (
             {kind: QColor(color) for kind, color in RegionColors.items()}
@@ -656,13 +664,17 @@ class PyRayaHighlighter(QSyntaxHighlighter):
         engine = provider() if provider is not None else None
         if engine is None or not engine.available:
             return
+        underlined = False
         for start, end in candidates:
             if engine.hasWord(block[start:end]):
                 continue
+            underlined = True
             for runStart, runLength, runFormat in self._uniformRuns(start, end):
                 runFormat.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
                 runFormat.setUnderlineColor(self._tokens.spellUnderline)
                 self.setFormat(runStart, runLength, runFormat)
+        if underlined and self._onErrorFound is not None:
+            self._onErrorFound()
 
     # ==========================================================================
     def _blockRegionRuns(self, limit: int) -> list[tuple[int, int, RegionType]]:
@@ -792,6 +804,24 @@ class PyRaya(QPlainTextEdit):
     #: to them is the host's job.
     dictionaryChanged = Signal(object)
 
+    #: Emitted when :attr:`hasErrors` actually changes, with the new value.
+    #: The highlighter sets the flag True when it underlines an unknown
+    #: word; the proofreader clears it at commit (before the writes) and on
+    #: a zero-candidate sweep. Repeated writes emit nothing.
+    hasErrorsChanged = Signal(bool)
+
+    # ==========================================================================
+    def _getHasErrors(self) -> bool:
+        """The declarative :attr:`hasErrors` property's getter."""
+        return self._hasErrors
+
+    #: Whether the document currently contains a known spelling unknown: set
+    #: True by the highlighter whenever it underlines an unknown RomanUrdu
+    #: word, cleared by the proofreader. A read-only declarative Qt property
+    #: (:class:`~PySide6.QtCore.Property`) with :attr:`hasErrorsChanged` as
+    #: its notify signal.
+    hasErrors = Property(bool, _getHasErrors, notify=hasErrorsChanged)
+
     # ==========================================================================
     def __init__(
         self,
@@ -858,6 +888,17 @@ class PyRaya(QPlainTextEdit):
         # returns the chosen Arabic word on accept, or ``None`` on cancel.
         # ``None`` restores the built-in :class:`AddWordDialog`.
         self._addWordHandler: Callable[[str], str | None] | None = None
+        # The built-in learn dialog currently open: ``_learnDialog`` tracks
+        # it so :meth:`_applyEditorFont` can push a font change into the
+        # modal loop. ``None`` outside the built-in path or while no dialog
+        # is open — a host-installed handler dialog is never referenced
+        # here, so host-owned dialogs stay out of the font-propagation
+        # scope.
+        self._activeLearnDialog: AddWordDialog | None = None
+        # The PyRaya-owned proofreading dialog currently open, tracked so a
+        # live font change (:meth:`_applyEditorFont`) reaches it too. Unlike
+        # the host's learn handler dialog, this dialog is owned by PyRaya.
+        self._activeProofreadDialog: ProofreadDialog | None = None
         self._activeWord: tuple[int, int] | None = None
         self._anchorPosition: int | None = None
         # A view-caused suspension of the overlay: the word-rect hit test
@@ -918,6 +959,11 @@ class PyRaya(QPlainTextEdit):
         # re-highlight, so the undo()/redo() overrides consume this flag
         # to repaint the layout tint once.
         self._pendingTagRepaint: bool = False
+        # Whether the document currently holds an underlined unknown word.
+        # Initialised before the highlighter is constructed: its constructor
+        # re-highlights (even the empty) document and may report through
+        # :meth:`_setHasErrors`.
+        self._hasErrors: bool = False
         # Apply the one initial editor font (the host-supplied one, or the
         # default PyRaya stack) through the single propagation path. The
         # constructor never applies the default first and then replaces it.
@@ -929,6 +975,7 @@ class PyRaya(QPlainTextEdit):
             colors=self._regionColors,
             seed=self._seedRegionKind,
             palette=self.palette(),
+            onErrorFound=self._reportErrorsFound,
         )
         # Aligning the initial (empty) document records an undo command and
         # marks the document modified; disable undo/redo around it and reset
@@ -1735,6 +1782,19 @@ class PyRaya(QPlainTextEdit):
         return self._highlighter.isSpellCheckEnabled()
 
     # ==========================================================================
+    def _reportErrorsFound(self) -> None:
+        """Highlighter callback: an unknown word was underlined."""
+        self._setHasErrors(True)
+
+    # ==========================================================================
+    def _setHasErrors(self, value: bool) -> None:
+        """Update :attr:`hasErrors`, emitting only on a real flip."""
+        if self._hasErrors == value:
+            return
+        self._hasErrors = value
+        self.hasErrorsChanged.emit(value)
+
+    # ==========================================================================
     def _ensureEngine(self) -> RomanInputEngine:
         """The application-wide shared roman-input engine, created lazily on
         first use.
@@ -1777,16 +1837,26 @@ class PyRaya(QPlainTextEdit):
         arabic = prefill
         while True:
             dialog = AddWordDialog(arabic, hint=trigger)
-            if dialog.exec() != QDialog.DialogCode.Accepted:
-                return None
-            word = dialog.word()
-            if not word:
-                return None
+            # The built-in dialog is PyRaya-owned (the handler path never
+            # references a dialog): push the editor font at creation — the
+            # dialog's children carry no explicit font and follow the
+            # cascade — and track it so a font change during the modal loop
+            # reaches the open dialog too (:meth:`_applyEditorFont`).
+            dialog.setFont(QFont(self.font()))
+            self._activeLearnDialog = dialog
             try:
-                self._learnWord(word)
-                return word
-            except AssertionError:
-                arabic = word  # stay open: re-open with the user's text
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return None
+                word = dialog.word()
+                if not word:
+                    return None
+                try:
+                    self._learnWord(word)
+                    return word
+                except AssertionError:
+                    arabic = word  # stay open: re-open with the user's text
+            finally:
+                self._activeLearnDialog = None
 
     # ==========================================================================
     def _learnWord(self, word: str) -> None:
@@ -1820,8 +1890,8 @@ class PyRaya(QPlainTextEdit):
         return block.text()[start - base : end - base]
 
     # ==========================================================================
-    def _learnCandidate(self) -> str | None:
-        """The "Add to dictionary" candidate: the word under the cursor.
+    def _learnCandidateSpan(self) -> tuple[int, int, str] | None:
+        """The learn/proofread candidate span under the cursor.
 
         ``None`` when the cursor has a selection, when there is no word run,
         or when the engine already knows the word. The word is the maximal
@@ -1831,21 +1901,113 @@ class PyRaya(QPlainTextEdit):
         """
         if self.textCursor().hasSelection():
             return None
-        text = self._wordTextAtCursor()
-        if text is None or self._ensureEngine().hasWord(text):
+        word = self._wordUnderCursor()
+        if word is None:
             return None
-        return text
+        start, end = word
+        block = self.document().findBlock(start)
+        base = block.position()
+        text = block.text()[start - base : end - base]
+        if self._ensureEngine().hasWord(text):
+            return None
+        return (start, end, text)
 
     # ==========================================================================
-    def _addToDictionary(self, word: str) -> None:
-        """The "Add to dictionary" trigger: the dialog learns, and a cancel
-        leaves the Vocabulary untouched.
+    def _proofreadCandidates(self) -> list[tuple[int, int, str]]:
+        """Every unknown RomanUrdu word run in the document, in order.
 
-        ``_learnDialog`` learns the accepted word internally on both paths
-        (handler and built-in dialog), so nothing further follows its
-        result; ``None`` (cancel) simply means the word was not learned.
+        The spell-check pass's exact scope: ``wordRuns`` whose two ends
+        resolve to :attr:`RegionType.RomanUrdu <pyraya.regions.RegionType>`
+        (so Native-tagged spans are exempt) and whose text ``hasWord``
+        rejects. Collected when a sweep is invoked, never at menu-build
+        time.
         """
-        self._learnDialog(word, prefill=word)
+        engine = self._ensureEngine()
+        candidates: list[tuple[int, int, str]] = []
+        for start, end in self.wordRuns():
+            if (
+                self._regionKindAt(start) is not RegionType.RomanUrdu
+                or self._regionKindAt(end - 1) is not RegionType.RomanUrdu
+            ):
+                continue
+            block = self.document().findBlock(start)
+            base = block.position()
+            text = block.text()[start - base : end - base]
+            if engine.hasWord(text):
+                continue
+            candidates.append((start, end, text))
+        return candidates
+
+    # ==========================================================================
+    def _proofreadDocument(self) -> None:
+        """Open the proofreading dialog over every document candidate.
+
+        A sweep that finds no candidates clears :attr:`hasErrors` and opens
+        nothing; otherwise the dialog runs over the collected items.
+        """
+        if not self.isSpellCheckEnabled():
+            return
+        items = self._proofreadCandidates()
+        if not items:
+            self._setHasErrors(False)
+            return
+        self._runProofreadDialog(items)
+
+    # ==========================================================================
+    def _proofreadWord(self, item: tuple[int, int, str]) -> None:
+        """Open the proofreading dialog over one word span."""
+        if not self.isSpellCheckEnabled():
+            return
+        self._runProofreadDialog([item])
+
+    # ==========================================================================
+    def _runProofreadDialog(self, items: Sequence[tuple[int, int, str]]) -> None:
+        """Construct, show, and commit the PyRaya-owned proofreading dialog."""
+        dialog = ProofreadDialog(
+            self._ensureEngine(),
+            items,
+            lambda word: self._learnDialog(word, prefill=word),
+            parent=self,
+        )
+        dialog.setFont(QFont(self.font()))
+        self._activeProofreadDialog = dialog
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self._applyProofreadChanges(dialog.queuedChanges())
+        finally:
+            self._activeProofreadDialog = None
+
+    # ==========================================================================
+    def _applyProofreadChanges(self, changes: Sequence[tuple[int, int, str]]) -> None:
+        """Apply queued proofreading replacements as one document edit block.
+
+        ``hasErrors`` is cleared first; the writes re-highlight, so the
+        highlighter raises it again if any unknown word survives. Changes
+        are applied right-to-left (so earlier spans keep their offsets)
+        inside one edit block (one undo); the intermediate signals stay
+        inert to the overlay via the ``_committing`` guard.
+        """
+        self._setHasErrors(False)
+        if not changes:
+            return
+        previous = self._committing
+        self._committing = True
+        try:
+            document = self.document()
+            blocker = QTextCursor(document)
+            blocker.beginEditBlock()
+            try:
+                for start, end, replacement in sorted(
+                    changes, key=lambda change: change[0], reverse=True
+                ):
+                    cursor = QTextCursor(document)
+                    cursor.setPosition(start)
+                    cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                    cursor.insertText(replacement)
+            finally:
+                blocker.endEditBlock()
+        finally:
+            self._committing = previous
 
     # ==========================================================================
     def _syncOverlay(self, *, bypassMouse: bool = False) -> None:
@@ -1854,10 +2016,13 @@ class PyRaya(QPlainTextEdit):
         Returns early while the feature is disabled, assist mode is off
         (the user is left alone until Ctrl+Space), a commit is in
         progress, the context menu is placing the cursor at a click (that
-        move must not open the overlay as the menu appears), or — unless
-        ``bypassMouse`` — a mouse button is held
-        down: a drag is moving the document cursor, and the overlay would
-        reposition mid-drag, and, when it crosses the word boundary,
+        move must not open the overlay as the menu appears), the
+        proofreading dialog's cascade is open (the menu-opening
+        right-click parks the cursor on the proofread word, and the learn
+        commit's re-highlight inside the cascade must not activate the
+        overlay over it), or — unless ``bypassMouse`` — a mouse button is
+        held down: a drag is moving the document cursor, and the overlay
+        would reposition mid-drag, and, when it crosses the word boundary,
         deactivate and refocus the document. The explicit resync after a
         commit (:meth:`_onOverlayCommitted`) passes ``bypassMouse``: the
         commit has already reconciled the overlay state, and the button
@@ -1889,6 +2054,7 @@ class PyRaya(QPlainTextEdit):
             or self._committing
             or self._replacingText
             or self._menuOpening
+            or self._activeProofreadDialog is not None
             or (self._mouseActive and not bypassMouse)
         ):
             return
@@ -3030,11 +3196,13 @@ class PyRaya(QPlainTextEdit):
 
         Builds on Qt's standard text-editing context menu (Undo, Redo, Cut,
         Copy, Paste, Delete and Select All, with their usual enable states)
-        and appends the region actions and, when the cursor rests on an
-        unknown RomanUrdu word, the "Add to dictionary" action.
+        and appends the region actions and, while spell check is on, the
+        "Proofread word" action when the cursor rests on an unknown
+        RomanUrdu word and the "Proofread document" action when
+        :attr:`hasErrors` is True.
 
         Returns:
-            The context menu with editing, region, and learn actions.
+            The context menu with editing, region, and proofreading actions.
         """
         menu = self.createStandardContextMenu(QPoint())
         menu.addSeparator()
@@ -3065,11 +3233,16 @@ class PyRaya(QPlainTextEdit):
         clearAll.triggered.connect(self.clearRegions)
         menu.addAction(clearAll)
 
-        candidate = self._learnCandidate()
-        if candidate is not None:
-            action = QAction("Add to dictionary", self)
-            action.triggered.connect(lambda _checked, w=candidate: self._addToDictionary(w))
-            menu.addAction(action)
+        if self.isSpellCheckEnabled():
+            candidate = self._learnCandidateSpan()
+            if candidate is not None:
+                action = QAction("Proofread word", self)
+                action.triggered.connect(lambda _checked, item=candidate: self._proofreadWord(item))
+                menu.addAction(action)
+            if self.hasErrors:
+                action = QAction("Proofread document", self)
+                action.triggered.connect(lambda _checked=False: self._proofreadDocument())
+                menu.addAction(action)
         return menu
 
     # ==========================================================================
@@ -3757,9 +3930,11 @@ class PyRaya(QPlainTextEdit):
         ``_applyingFont`` guard (so the resulting ``FontChange`` event is
         not diagnosed as external), then any existing overlay receives the
         same font on both its line edit and suggestion list, a seeded
-        active overlay recomputes its four-character baseline, the gutter
-        follows when it has no override, and the view-event funnel
-        re-places or resumes the overlay after the document reflow.
+        active overlay recomputes its four-character baseline, the tracked
+        built-in learn dialog (:attr:`_activeLearnDialog`, if open) receives
+        the same font, the gutter follows when it has no override, and the
+        view-event funnel re-places or resumes the overlay after the
+        document reflow.
 
         Args:
             font: An already-validated font to apply.
@@ -3775,6 +3950,12 @@ class PyRaya(QPlainTextEdit):
             overlay.setFont(QFont(self.font()))
             if self._overlayActive() and self._activeWord is None:
                 self._minOverlayWidth = 4 * overlay.lineEdit().fontMetrics().averageCharWidth()
+        dialog = self._activeLearnDialog
+        if dialog is not None:
+            dialog.setFont(QFont(self.font()))
+        proofreadDialog = self._activeProofreadDialog
+        if proofreadDialog is not None:
+            proofreadDialog.setFont(QFont(self.font()))
         if self._gutterFontOverride is None:
             self._syncGutterFont()
         if overlay is not None or self._suspendedOverlay is not None:

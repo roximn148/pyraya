@@ -63,8 +63,12 @@ editor.setFont(QFont("Noto Nastaliq Urdu", 20))  # returns True when accepted
 `setFont` is the single editor-font pathway and a deliberate, heavy
 operation — not an incidental raw widget-font assignment. An accepted font
 reflows the document, updates the roman-input overlay (line edit and
-suggestion list, with fresh metrics and re-placement), and repoints the
-gutter when it has no override. The whole `QFont` is preserved (family stack,
+suggestion list, with fresh metrics and re-placement), pushes the font into
+the built-in learn-word dialog and the proofreading dialog (at creation and
+while either is open), and repoints the gutter when it has no override. A
+host-installed learn dialog (`setAddWordHandler`) is host-owned and never
+receives this propagation. The
+whole `QFont` is preserved (family stack,
 point size, weight, style). A font with no family, or with no installed
 family on a platform with a font database, is rejected before any state
 change and `setFont` returns `False`. Font changes are view/layout-only: they
@@ -99,8 +103,11 @@ it follows the editor font again. `gutterFont()` returns the effective font
   [Roman input](#roman-input).
 - A wavy underline under words the dictionary does not know. See
   [Spell check](#spell-check).
+- Proofread the word under the cursor or the whole document: segment
+  run-together words, pick suggestions, or learn segments into the shared
+  dictionary. See [Proofread](#proofread).
 - Unknown words can be learned into the shared dictionary, from the
-  right-click menu or the `+ [..]` suggestion row. See
+  proofreading dialog or the `+ [..]` suggestion row. See
   [Learn a word](#learn-a-word).
 - Select text and press a bracket or quote — it is enveloped with its
   matching pair. See [Auto-wrap](#auto-wrap).
@@ -111,8 +118,8 @@ it follows the editor font again. `gutterFont()` returns the effective font
   See [Word runs](#word-runs).
 - A line-number gutter on the right edge, in Eastern or Western digits,
   off by default. See [Line-number gutter](#line-number-gutter).
-- One editor font propagated to the document, roman-input overlay, and
-  gutter. See [Fonts](#fonts).
+- One editor font propagated to the document, roman-input overlay, built-in
+  dialogs, and gutter. See [Fonts](#fonts).
 
 ## Regions
 
@@ -218,6 +225,41 @@ switch is independent of roman input, so you can run the underline alone:
 editor.setSpellCheckEnabled(False)  # hide the underlines
 ```
 
+The widget also exposes a read-only `hasErrors` Qt property (`Property(bool)`)
+with a `hasErrorsChanged(bool)` notify signal. The highlighter raises it when
+it underlines an unknown word; a proofread commit clears it before writing
+(re-raising it if any unknown survives), and a document sweep that finds no
+unknowns clears it.
+
+## Proofread
+
+The right-click context menu proofreads unknown words, one at a time or in
+one sweep:
+
+- **Proofread word** works on the unknown word under the cursor (no
+  selection; Native-tagged spans are exempt).
+- **Proofread document** collects every unknown word in the document's
+  spell-check scope at the moment it is chosen — opening the menu never scans
+  the document.
+
+Both entries are offered only while spell check is enabled, and the document
+entry only while `hasErrors` is true. The dialog (the re-exported
+`ProofreadDialog`) shows the original word unchanged above its segmentation
+outcome — `wordSegmentation` inserts missing spaces and preserves every
+original code point. Each segment is marked known or flagged against the
+live dictionary; a flagged segment offers suggestions (looked up in the
+native arabic dictionary) and Learn, which opens the learn dialog through
+the same funnel as the overlay. A Segmentation checkbox, checked each time
+the dialog opens, switches between the split and the whole word for the
+current item and the remaining ones. Previous/Next stop at the list ends;
+Accept queues the displayed result when it differs from the original and
+Skip leaves it alone — both then advance to the next word, staying on the
+last — and Commit writes every queued change right-to-left in one edit
+block (one logical undo). Cancel leaves the document untouched. The
+editor's roman-input overlay stays inert while the dialog is open, so a
+learn commit's re-highlight never pops it over the word the menu parked
+the cursor on.
+
 ## Word runs
 
 The words in a text can be enumerated without touching the document:
@@ -244,10 +286,10 @@ to give document offsets. Both only read: no edit, no undo step.
 ## Learn a word
 
 Words the dictionary does not know can be added to it. Right-click an
-unknown word in a Roman Urdu region and choose "Add to dictionary", or
-commit the `+ [..]` row in the suggestion list. Either way the dialog's
-field opens holding the word under the cursor — the word you clicked, or
-the one you are romanizing — so OK is live at once. A live roman preview
+unknown word in a Roman Urdu region, choose "Proofread word", and press
+Learn inside the dialog; or commit the `+ [..]` row in the suggestion list.
+Either way the dialog's field opens holding the segment being learned, so OK
+is live at once. A live roman preview
 sits under it, and OK is enabled only while the field holds a mappable
 word. Accepting adds the word to the dictionary
 — its underline clears, and it becomes suggestable from roman input;
@@ -368,15 +410,16 @@ never part of the width formula.
 
 ## Watching state changes
 
-Three signals report this editor's own state to its host, so a UI can
-follow without polling: `assistModeChanged(bool)` whenever assist mode
-actually flips — the setter, `Ctrl+Space`, `Ctrl+Esc`, the double `Esc`,
-and re-enabling roman input, which resets the mode to on —
-`spellCheckChanged(bool)` when the underline switch flips, and
+Signals report this editor's own state to its host, so a UI can follow
+without polling: `assistModeChanged(bool)` whenever assist mode actually
+flips — the setter, `Ctrl+Space`, `Ctrl+Esc`, the double `Esc`, and
+re-enabling roman input, which resets the mode to on —
+`spellCheckChanged(bool)` when the underline switch flips,
 `dictionaryChanged(vocabulary)` when `setLocalDictionary` installs a
-dictionary or a learned word changes the shared one, carrying the
-Vocabulary now in effect. All three fire on an actual change only, so
-echoing a value back into the setter never loops.
+dictionary or a learned word changes the shared one, carrying the Vocabulary
+now in effect, and `hasErrorsChanged(bool)` when the `hasErrors` property
+flips. All of them fire on an actual change only, so echoing a value back
+into the setter never loops.
 
 The dictionary is process-wide but each signal is local to the editor
 that emitted it: a host running several editors forwards
@@ -385,6 +428,7 @@ that emitted it: a host running several editors forwards
 ```python
 editor.assistModeChanged.connect(assistAction.setChecked)
 editor.spellCheckChanged.connect(spellAction.setChecked)
+editor.hasErrorsChanged.connect(proofreadAction.setEnabled)
 editor.dictionaryChanged.connect(lambda vocabulary: vocabulary.save("dictionary.sym"))
 ```
 

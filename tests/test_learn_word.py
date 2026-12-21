@@ -13,12 +13,20 @@ from typing import cast
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QContextMenuEvent, QKeyEvent, QTextCharFormat, QTextCursor
-from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMenu, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDialogButtonBox,
+    QMenu,
+    QPushButton,
+    QWidget,
+)
 from romanalfaz import RomanAlfaz
 from romanalfaz.algorithm import tafseerUrduAr2Rm
 from romanalfaz.engine import Vocabulary
 
 from pyraya import AddWordDialog, PyRaya, RegionType
+from pyraya.proofread import ProofreadDialog
 from pyraya.roman_input import RomanInputEngine, _sharedEngine
 
 
@@ -134,14 +142,14 @@ def testSetLocalDictionaryRebuildsAreConstantNotPerWord(
     _sharedEngine.engine()  # the host creates the engine (opens a file) first
 
     rebuilds = 0
-    original = RomanAlfaz.recompileLookup
+    original = RomanAlfaz._recompileLookup
 
     def spy(self: RomanAlfaz) -> None:
         nonlocal rebuilds
         rebuilds += 1
         original(self)
 
-    monkeypatch.setattr(RomanAlfaz, "recompileLookup", spy)
+    monkeypatch.setattr(RomanAlfaz, "_recompileLookup", spy)
 
     loaded = Vocabulary()
     for word in ("کتاب", "کتابچہ", "دفتر", "میز", "قلم", "دوست", "شہر", "گھر"):
@@ -464,65 +472,64 @@ def _sendKey(
 
 # ******************************************************************************
 def testAddToDictionaryActionAppearsOverUnknownWord(app: QApplication) -> None:
-    """The context menu offers "Add to dictionary" over an unknown word.
+    """The context menu offers "Proofread word" over an unknown word.
 
     Both the untagged (seed-resolved) and the explicitly tagged run offer
     the action.
     """
     widget = PyRaya()
-    widget.setSpellCheckEnabled(False)
     widget.setPlainText("کتاب خلمق")
     assert widget._ensureEngine().hasWord("خلمق") is False
     _moveCursor(widget, 6)  # inside خلمق
     menu = widget.createPopupMenu()
     byText = {action.text(): action for action in menu.actions()}
-    assert "Add to dictionary" in byText
+    assert "Proofread word" in byText
     # Repeat with an explicitly tagged RomanUrdu run over the same word.
     widget.setRegionType(RegionType.RomanUrdu, 5, 9)
     menu = widget.createPopupMenu()
     byText = {action.text(): action for action in menu.actions()}
-    assert "Add to dictionary" in byText
+    assert "Proofread word" in byText
 
 
 # ******************************************************************************
 def testAddToDictionaryActionHiddenOverKnownWord(app: QApplication) -> None:
-    """A word the dictionary already knows offers no learn action."""
+    """A word the dictionary already knows offers no proofread action."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     assert widget._ensureEngine().hasWord("کتاب") is True
     _moveCursor(widget, 1)  # inside کتاب
     menu = widget.createPopupMenu()
-    assert "Add to dictionary" not in {action.text() for action in menu.actions()}
+    assert "Proofread word" not in {action.text() for action in menu.actions()}
 
 
 # ******************************************************************************
 def testAddToDictionaryActionHiddenOverNativeRegion(app: QApplication) -> None:
-    """A run tagged Native offers no learn action: only RomanUrdu words
+    """A run tagged Native offers no proofread action: only RomanUrdu words
     are candidates, the stored tag wins over the seed."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     widget.setRegionType(RegionType.Native, 5, 9)
     _moveCursor(widget, 6)  # inside the Native-tagged خلمق
     menu = widget.createPopupMenu()
-    assert "Add to dictionary" not in {action.text() for action in menu.actions()}
+    assert "Proofread word" not in {action.text() for action in menu.actions()}
 
 
 # ******************************************************************************
 def testAddToDictionaryActionHiddenOverWhitespaceLatin(app: QApplication) -> None:
-    """A cursor over whitespace or a Latin word offers no learn action."""
+    """A cursor over whitespace or a Latin word offers no proofread action."""
     widget = PyRaya()
     widget.setPlainText("hello world خلمق")
     _moveCursor(widget, 5)  # the space after "hello"
     menu = widget.createPopupMenu()
-    assert "Add to dictionary" not in {action.text() for action in menu.actions()}
+    assert "Proofread word" not in {action.text() for action in menu.actions()}
     _moveCursor(widget, 7)  # inside "world"
     menu = widget.createPopupMenu()
-    assert "Add to dictionary" not in {action.text() for action in menu.actions()}
+    assert "Proofread word" not in {action.text() for action in menu.actions()}
 
 
 # ******************************************************************************
 def testAddToDictionaryActionHiddenWithSelection(app: QApplication) -> None:
-    """A selection spanning the unknown word offers no learn action."""
+    """A selection spanning the unknown word offers no proofread action."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     cursor = widget.textCursor()
@@ -530,7 +537,7 @@ def testAddToDictionaryActionHiddenWithSelection(app: QApplication) -> None:
     cursor.setPosition(9, QTextCursor.MoveMode.KeepAnchor)
     widget.setTextCursor(cursor)
     menu = widget.createPopupMenu()
-    assert "Add to dictionary" not in {action.text() for action in menu.actions()}
+    assert "Proofread word" not in {action.text() for action in menu.actions()}
 
 
 # ******************************************************************************
@@ -547,7 +554,7 @@ def _menuRequestPoint(widget: PyRaya, position: int) -> QPoint:
 # ******************************************************************************
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def testAddToDictionaryFollowsTheClickNotTheCaret(app: QApplication) -> None:
-    """The learn action describes the word clicked, not the word under the caret.
+    """The proofread entry describes the word clicked, not the caret word.
 
     A right-click moves the caret to the clicked position first, so a click
     over an unknown word offers the action even when the caret sat on a
@@ -561,7 +568,6 @@ def testAddToDictionaryFollowsTheClickNotTheCaret(app: QApplication) -> None:
             shown.append(menu)
 
     widget = Probe()
-    widget.setSpellCheckEnabled(False)
     widget.resize(400, 120)
     widget.show()
     widget.setPlainText("کتاب خلمق")
@@ -580,21 +586,22 @@ def testAddToDictionaryFollowsTheClickNotTheCaret(app: QApplication) -> None:
     # The caret sits on the known word; the click is over the unknown one.
     _moveCursor(widget, 1)
     labels = request(_menuRequestPoint(widget, 6))
-    assert "Add to dictionary" in labels
+    assert "Proofread word" in labels
 
     # The caret sits on the unknown word; the click is over the known one.
     _moveCursor(widget, 6)
     labels = request(_menuRequestPoint(widget, 1))
-    assert "Add to dictionary" not in labels
+    assert "Proofread word" not in labels
 
 
 # ******************************************************************************
-def testAddToDictionaryLearnsAndClearsUnderline(app: QApplication) -> None:
-    """The learn action learns the word and its underline clears.
+def testAddToDictionaryLearnsAndClearsUnderline(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Learning from the proofread dialog learns the word and clears the underline.
 
-    The menu-trigger path is the same callable; the handler accepts the
-    prefilled word, ``wordAdded`` fires once, and the spell-check underline
-    for the word is gone from the text layouts.
+    The handler accepts the prefilled segment, ``wordAdded`` fires once, and
+    the spell-check underline for the word is gone from the text layouts.
     """
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
@@ -602,21 +609,35 @@ def testAddToDictionaryLearnsAndClearsUnderline(app: QApplication) -> None:
     emitted: list[str] = []
     widget.wordAdded.connect(lambda word: emitted.append(word))
     widget.setAddWordHandler(lambda _trigger: "خلمق")
-    widget._addToDictionary("خلمق")
+
+    def fakeExec(dialog: ProofreadDialog) -> int:
+        dialog.findChildren(QPushButton, "learnButton")[0].click()
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    widget._proofreadWord((5, 9, "خلمق"))
     assert emitted == ["خلمق"]
     assert widget.localDictionary().counter["خلمق"] == 1
     assert _underlinedRanges(widget) == []
 
 
 # ******************************************************************************
-def testAddToDictionaryCancelLearnsNothing(app: QApplication) -> None:
+def testAddToDictionaryCancelLearnsNothing(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A canceling handler leaves the Vocabulary untouched and emits nothing."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     emitted: list[str] = []
     widget.wordAdded.connect(lambda word: emitted.append(word))
     widget.setAddWordHandler(lambda _trigger: None)
-    widget._addToDictionary("خلمق")
+
+    def fakeExec(dialog: ProofreadDialog) -> int:
+        dialog.findChildren(QPushButton, "learnButton")[0].click()
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    widget._proofreadWord((5, 9, "خلمق"))
     assert emitted == []
     assert dict(widget.localDictionary().counter) == {}
 
@@ -729,7 +750,7 @@ def testLearnRowDialogIsSeededWithTheWordUnderTheCursor(
 def testRightClickLearnDialogIsSeededWithTheCandidateWord(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The "Add to dictionary" action opens the dialog holding the candidate."""
+    """Proofread word -> Learn opens the learn dialog holding the segment."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     _moveCursor(widget, 6)
@@ -739,8 +760,13 @@ def testRightClickLearnDialogIsSeededWithTheCandidateWord(
         seen.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
+    def fakeExec(dialog: ProofreadDialog) -> int:
+        dialog.findChildren(QPushButton, "learnButton")[0].click()
+        return QDialog.DialogCode.Rejected
+
     monkeypatch.setattr(AddWordDialog, "exec", rejectSeeded)
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
     menu = widget.createPopupMenu()
-    action = next(a for a in menu.actions() if a.text() == "Add to dictionary")
+    action = next(a for a in menu.actions() if a.text() == "Proofread word")
     action.trigger()
     assert seen == ["خلمق"]
