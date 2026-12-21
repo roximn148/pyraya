@@ -98,7 +98,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "pyside6-essentials", specifier = ">=6.12.0" },
-    { name = "romanalfaz", specifier = ">=0.2.0a2" },
+    { name = "romanalfaz", specifier = ">=0.3.0a2" },
 ]
 
 [package.metadata.requires-dev]
@@ -160,15 +160,15 @@ wheels = [
 
 [[package]]
 name = "romanalfaz"
-version = "0.2.0a2"
+version = "0.3.0a3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "symspellpy", extra = ["editdistpy"] },
     { name = "unicodedataplus" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/60/94/eed7a4634a30c8f75c047f2e5eb954e0cef629f1c21dce46397c5d5571db/romanalfaz-0.2.0a2.tar.gz", hash = "sha256:94d50033b857ae6e394f1dcf933e5d9d20e20800ac0843e024f2ed4ba7537d3a", size = 82027, upload-time = "2026-12-17T11:52:35.247Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/8d/b12a5aba8e5bc8237939106a55a932df2700e2a5ef8b9157a330665aebe6/romanalfaz-0.3.0a3.tar.gz", hash = "sha256:0295afca821c22649c61e458a6e5c5645f3855c8300e8e2972bc7440a698b905", size = 88886, upload-time = "2026-12-21T18:55:54.056Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ff/67/9ae348b3c9aa8fd4dc5a5eb81a6bd890bec72379bf46fe9e985643fe5b9b/romanalfaz-0.2.0a2-py3-none-any.whl", hash = "sha256:28ae78ae654559c6977e4368329b74ef370e32fbfc8201e6f4f68479709afbfd", size = 83397, upload-time = "2026-12-17T11:52:34.186Z" },
+    { url = "https://files.pythonhosted.org/packages/47/ba/88e503373ad46fbf28c708e056b6d0a4e247c9b633c851d9d791062cbd3e/romanalfaz-0.3.0a3-py3-none-any.whl", hash = "sha256:a1e686677cb7f24b85d361ad6c399dc6c29086a02d54b3b23bbae6ffc65b8130", size = 90835, upload-time = "2026-12-21T18:55:52.758Z" },
 ]
 
 [[package]]
