@@ -14,7 +14,6 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QFont, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QDialog,
     QLabel,
     QLineEdit,
@@ -31,6 +30,7 @@ from pyraya.segment_dialog import (
     SpaceTokenKind,
     SuggestionOption,
     SuggestionPill,
+    ToggleSwitch,
     alignTokens,
     gapRenders,
     previewText,
@@ -413,7 +413,7 @@ def _preview(dialog: ProofreadSegmentDialog) -> SegmentPreviewWidget:
 def testAutoSegCheckboxSnapsAllTokens(app: QApplication) -> None:
     """Unchecking snaps every suggestion token off (original text); checking re-applies."""
     dialog = _dialog(SAMPLE)  # phrase 1: INSERTED + LOCKED
-    check = _child(dialog, QCheckBox, "autoSegCheck")
+    check = _child(dialog, ToggleSwitch, "autoSegCheck")
     assert check.isChecked() is True
     check.setChecked(False)
     assert _preview(dialog).renderedText() == "dogsbark loudly"  # inserted space gone
@@ -444,14 +444,14 @@ def testLockedGapToggleIsInert(app: QApplication) -> None:
     before = _preview(dialog).renderedText()
     _preview(dialog).tokenToggled.emit(1)  # the LOCKED gap
     assert _preview(dialog).renderedText() == before
-    assert _child(dialog, QCheckBox, "autoSegCheck").isChecked() is True
+    assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is True
 
 
 # ******************************************************************************
 def testAutoSegDerivedStateFollowsManualTweaks(app: QApplication) -> None:
     """One manual tweak unchecks the box; re-checking re-applies everything."""
     dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
-    check = _child(dialog, QCheckBox, "autoSegCheck")
+    check = _child(dialog, ToggleSwitch, "autoSegCheck")
     assert check.isChecked() is True  # REMOVED default on = space gone
     assert _preview(dialog).renderedText() == "abcd"
     _preview(dialog).tokenToggled.emit(0)  # REMOVED off -> space restored
@@ -720,7 +720,7 @@ def testResetPhraseRestoresInitialState(app: QApplication) -> None:
     assert dialog.reviewedCount() == 0
     assert dialog.currentWord() == "bark"  # word index reset
     assert _box(dialog).text() == ""
-    assert _child(dialog, QCheckBox, "autoSegCheck").isChecked() is True
+    assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is True
     # phrase 2 kept its own state through the trip
     _child(dialog, QPushButton, "navNext").click()
     assert _child(dialog, QLineEdit, "originalEdit").text() == "e mail"

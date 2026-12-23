@@ -39,7 +39,7 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
-    QCheckBox,
+    QAbstractButton,
     QDialog,
     QGroupBox,
     QHBoxLayout,
@@ -479,6 +479,64 @@ class SuggestionPill(QPushButton):
             f" border: {width}px solid {colour.name()};"
             " border-radius: 9px; padding: 3px 10px;"
         )
+
+
+# ******************************************************************************
+# Toggle switch (the auto-segmentation control) — Phase 1 first-guess colours,
+# migrating to theme.py tokens in Phase 2.
+_TOGGLE_WIDTH = 44  # px
+_TOGGLE_HEIGHT = 24  # px
+_TOGGLE_KNOB_MARGIN = 3  # px: the knob's gap from the track's ends
+_TOGGLE_ON = QColor(0x3B, 0x82, 0xF6)
+_TOGGLE_OFF = QColor(0x9C, 0xA3, 0xAF)
+_TOGGLE_KNOB = QColor(0xFF, 0xFF, 0xFF)
+
+
+class ToggleSwitch(QAbstractButton):
+    """A pill-shaped on/off toggle switch, drawn in place of a checkbox.
+
+    The auto-segmentation control: a rounded track with a sliding knob.
+    Checked = the knob sits right on the accent-coloured track; unchecked =
+    the knob sits left on a neutral track. The whole widget is the hit area.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        """Build an unchecked toggle of the fixed switch size.
+
+        Args:
+            parent: the optional parent widget.
+        """
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setFixedSize(_TOGGLE_WIDTH, _TOGGLE_HEIGHT)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setObjectName("toggleSwitch")
+
+    def hitButton(self, pos: QPoint) -> bool:
+        """The whole switch is the hit area (there is no separate indicator)."""
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        """Draw the track and the sliding knob."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        width = float(self.width())
+        height = float(self.height())
+        # Track: a rounded pill filling the widget.
+        track = QRectF(0.5, 0.5, width - 1.0, height - 1.0)
+        radius = track.height() / 2.0
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_TOGGLE_ON if self.isChecked() else _TOGGLE_OFF)
+        painter.drawRoundedRect(track, radius, radius)
+        # Knob: a circle sliding between the track's ends.
+        knob = height - 2.0 * _TOGGLE_KNOB_MARGIN
+        knobY = (height - knob) / 2.0
+        if self.isChecked():
+            knobX = width - _TOGGLE_KNOB_MARGIN - knob
+        else:
+            knobX = float(_TOGGLE_KNOB_MARGIN)
+        painter.setBrush(_TOGGLE_KNOB)
+        painter.drawEllipse(QPointF(knobX + knob / 2.0, knobY + knob / 2.0), knob / 2.0, knob / 2.0)
 
 
 # ******************************************************************************
@@ -948,28 +1006,24 @@ class ProofreadSegmentDialog(QDialog):
         stepper.addWidget(self._stepTwoLabel)
         root.addLayout(stepper)
 
-        # Original: the phrase's original text, read-only and verbatim.
+        # Original: the phrase's original text, read-only and verbatim, with
+        # the auto-segmentation toggle riding on the same row (right end).
         originalRow = QHBoxLayout()
         originalRow.addWidget(QLabel("Original", self))
         self._originalEdit = QLineEdit(self)
         self._originalEdit.setObjectName("originalEdit")
         self._originalEdit.setReadOnly(True)
         originalRow.addWidget(self._originalEdit)
+        originalRow.addWidget(QLabel("Auto-Segmentation:", self))
+        self._autoSegCheck = ToggleSwitch(self)
+        self._autoSegCheck.setObjectName("autoSegCheck")
+        self._autoSegCheck.setChecked(True)  # default on; wired in _buildWordReview
+        originalRow.addWidget(self._autoSegCheck)
         root.addLayout(originalRow)
 
         # Preview: the one shaped text run (takes the extra vertical space).
         self._preview = SegmentPreviewWidget(self)
         root.addWidget(self._preview, 1)
-
-        # Auto-segmentation checkbox (wired in Task 6; default checked here).
-        autoSegRow = QHBoxLayout()
-        autoSegRow.addStretch()
-        self._autoSegCheck = QCheckBox("Auto-segmentation", self)
-        self._autoSegCheck.setObjectName("autoSegCheck")
-        self._autoSegCheck.setChecked(True)
-        autoSegRow.addWidget(self._autoSegCheck)
-        autoSegRow.addStretch()
-        root.addLayout(autoSegRow)
 
         # Legend: three static swatches explaining the token states.
         legendRow = QHBoxLayout()
@@ -1159,12 +1213,13 @@ class ProofreadSegmentDialog(QDialog):
     def _buildWordReview(self) -> None:
         """Build the whole word-review surface inside the unknown group.
 
-        The current-word display + word nav, the suggestion pill row, the
-        Manual Edit box, the Learn/Skip/Accept actions, and the (initially
-        empty) learn-feedback label; then wires the auto-seg checkbox, the
-        preview's token toggles, and the Manual Edit box.
+        The current-word display + word nav, the suggestion pill row with the
+        Learn Word button at its right end, the Manual Edit box, the
+        Skip/Accept actions, and the (initially empty) learn-feedback label;
+        then wires the auto-seg toggle, the preview's token toggles, and the
+        Manual Edit box.
 
-        Built at the end of :meth:`_buildUi` so the auto-seg checkbox's initial
+        Built at the end of :meth:`_buildUi` so the auto-seg toggle's initial
         ``setChecked`` (done in :meth:`_buildUi`) does not fire its handler.
         """
         groupLayout = self._unknownGroup.layout()
@@ -1190,7 +1245,11 @@ class ProofreadSegmentDialog(QDialog):
         wordRow.addWidget(self._wordNext)
         groupLayout.addLayout(wordRow)
 
-        # Suggestion pills: a horizontal-scroll area holding one row widget.
+        # Suggestion pills + Learn Word: one horizontal row — the pill scroll
+        # area takes the space and the Learn button sits fixed at the right end
+        # (the reference places '+ Learn Word' beside the pills).
+        pillRow = QHBoxLayout()
+        pillRow.setContentsMargins(0, 0, 0, 0)
         self._suggestionScroll = QScrollArea(self._unknownGroup)
         self._suggestionScroll.setObjectName("suggestionScroll")
         self._suggestionScroll.setWidgetResizable(True)
@@ -1201,7 +1260,13 @@ class ProofreadSegmentDialog(QDialog):
         self._pillRowLayout = QHBoxLayout(self._pillRow)
         self._pillRowLayout.setContentsMargins(0, 0, 0, 0)
         self._suggestionScroll.setWidget(self._pillRow)
-        groupLayout.addWidget(self._suggestionScroll)
+        pillRow.addWidget(self._suggestionScroll, 1)
+        self._learnButton = QPushButton("+ Learn Word", self._unknownGroup)
+        self._learnButton.setObjectName("learnButton")
+        self._learnButton.setEnabled(False)  # gated on a current word + non-blank box
+        self._learnButton.clicked.connect(self._learnCurrentWord)
+        pillRow.addWidget(self._learnButton)
+        groupLayout.addLayout(pillRow)
 
         # Manual Edit: the free-form box feeding Accept and Learn.
         manualRow = QHBoxLayout()
@@ -1211,14 +1276,9 @@ class ProofreadSegmentDialog(QDialog):
         manualRow.addWidget(self._manualEdit)
         groupLayout.addLayout(manualRow)
 
-        # Actions: Learn Word / Skip / Accept Change (gating in Task 8).
+        # Actions: Skip / Accept Change (Learn Word moved to the pill row).
         actionRow = QHBoxLayout()
         actionRow.addStretch()
-        self._learnButton = QPushButton("Learn Word", self._unknownGroup)
-        self._learnButton.setObjectName("learnButton")
-        self._learnButton.setEnabled(False)  # gated on a current word + non-blank box
-        self._learnButton.clicked.connect(self._learnCurrentWord)
-        actionRow.addWidget(self._learnButton)
         self._skipButton = QPushButton("Skip", self._unknownGroup)
         self._skipButton.setObjectName("skipButton")
         self._skipButton.clicked.connect(self._skipCurrentWord)
@@ -1227,7 +1287,6 @@ class ProofreadSegmentDialog(QDialog):
         self._acceptButton.setObjectName("acceptButton")
         self._acceptButton.clicked.connect(self._acceptCurrentWord)
         actionRow.addWidget(self._acceptButton)
-        actionRow.addStretch()
         groupLayout.addLayout(actionRow)
 
         # Learn feedback: the inline failure surface (Task 8 fills it).
