@@ -523,7 +523,7 @@ def _preview(dialog: ProofreadSegmentDialog) -> SegmentPreviewWidget:
 
 
 # ******************************************************************************
-def testAutoSegCheckboxSnapsAllTokens(app: QApplication) -> None:
+def testSwitchSnapsAllNonLockedGaps(app: QApplication) -> None:
     """Unchecking snaps every suggestion token off (original text); checking re-applies."""
     dialog = _dialog(SAMPLE)  # phrase 1: INSERTED + LOCKED
     check = _child(dialog, ToggleSwitch, "autoSegCheck")
@@ -561,16 +561,33 @@ def testLockedGapToggleIsInert(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testAutoSegDerivedStateFollowsManualTweaks(app: QApplication) -> None:
-    """One manual tweak unchecks the box; re-checking re-applies everything."""
-    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
-    check = _child(dialog, ToggleSwitch, "autoSegCheck")
-    assert check.isChecked() is True  # REMOVED default on = space gone
-    assert _preview(dialog).renderedText() == "abcd"
-    _preview(dialog).tokenToggled.emit(0)  # REMOVED off -> space restored
-    assert check.isChecked() is False  # derived: not all suggestion tokens on
-    check.setChecked(True)  # snap all back on
-    assert _preview(dialog).renderedText() == "abcd"
+def testSwitchIsNotDerivedFromGaps(app: QApplication) -> None:
+    """A manual gap tweak does not move the switch — it is not derived."""
+    dialog = _dialog(SAMPLE)
+    assert dialog._autoSegCheck.isChecked() is True  # default ON
+    _preview(dialog).tokenToggled.emit(0)  # flip gap 0 off (the house tweak pattern)
+    assert _preview(dialog).renderedText() == "dogsbark loudly"  # the tweak took effect
+    assert dialog._autoSegCheck.isChecked() is True  # switch stays ON — not derived
+
+
+# ******************************************************************************
+def testSwitchToggleOnAcceptedPhraseResegments(app: QApplication) -> None:
+    """Toggling the switch on an accepted phrase re-segments; the flag is unchanged."""
+    dialog = _dialog(SAMPLE)
+    dialog._phraseStates[0].accepted = True
+    dialog._autoSegCheck.setChecked(False)  # explicit toggle on an accepted phrase
+    gaps = dialog._phraseStates[0].gaps
+    assert all(not g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)
+    assert dialog._phraseStates[0].accepted is True  # the flag is unchanged
+
+
+# ******************************************************************************
+def testSwitchStateCarriesAcrossNavigation(app: QApplication) -> None:
+    """The switch widget holds its state across phrase navigation."""
+    dialog = _dialog(SAMPLE)
+    dialog._autoSegCheck.setChecked(False)
+    _child(dialog, QPushButton, "navNext").click()
+    assert dialog._autoSegCheck.isChecked() is False  # the widget holds its state
 
 
 # ******************************************************************************

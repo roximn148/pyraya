@@ -1392,12 +1392,12 @@ class ProofreadSegmentDialog(QDialog):
     def _rederive(self) -> None:
         """Re-derive everything after a state change.
 
-        Resets the review inputs, then refreshes the derived auto-seg state,
-        the word review, the preview, and the Commit gate — in that order, so
-        the current-word highlight span is fresh before the preview consumes it.
+        Resets the review inputs, then refreshes the word review, the preview,
+        and the Commit gate — in that order, so the current-word highlight span
+        is fresh before the preview consumes it. The auto-seg switch is the
+        source of truth and is never re-derived here.
         """
         self._resetWordReviewInputs()
-        self._refreshAutoSegState()
         self._refreshWordReview()
         self._refreshPreview()
         self._refreshCommitGate()
@@ -1417,11 +1417,10 @@ class ProofreadSegmentDialog(QDialog):
         self._rederive()
 
     def _onAutoSegToggled(self, checked: bool) -> None:
-        """The auto-seg checkbox was toggled: snap every suggestion token.
+        """The auto-seg switch was toggled: snap every suggestion token.
 
-        LOCKED gaps keep their state; the derived checkbox state already equals
-        *checked* after the snap, so :meth:`_refreshAutoSegState` is a no-op
-        here (and signal-blocked regardless).
+        LOCKED gaps keep their state. The switch is the source of truth — its
+        state is whatever the user set, and nothing re-derives it.
         """
         state = self._currentState()
         if state is None:
@@ -1430,23 +1429,6 @@ class ProofreadSegmentDialog(QDialog):
             if gap.kind is not SpaceTokenKind.LOCKED:
                 gap.on = checked
         self._rederive()
-
-    def _refreshAutoSegState(self) -> None:
-        """Set the checkbox to its derived state, signal-blocked.
-
-        Checked only while every INSERTED/REMOVED gap is on; the block keeps a
-        programmatic update from re-triggering the snap handler.
-        """
-        state = self._currentState()
-        if state is None:
-            return
-        suggestionGaps = [g for g in state.gaps if g.kind is not SpaceTokenKind.LOCKED]
-        allOn = all(g.on for g in suggestionGaps)
-        self._autoSegCheck.blockSignals(True)
-        try:
-            self._autoSegCheck.setChecked(allOn)
-        finally:
-            self._autoSegCheck.blockSignals(False)
 
     def _refreshWordReview(self) -> None:
         """Recompute the unknown-word list and refresh the display, nav, and
