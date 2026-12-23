@@ -316,10 +316,12 @@ def testPreviewIsOneShapedRun(app: QApplication) -> None:
     assert len(blocks) == 1
     layout = blocks[0].layout()
     assert layout is not None
-    assert layout.text() == "dogs bark loudly"
+    # QTextDocument never populates QTextLayout.text() for a block's layout
+    # (probed on PySide6 6.12); the block's text is what the run renders.
+    assert blocks[0].text() == "dogs bark loudly"
     assert preview.renderedText() == "dogs bark loudly"
     assert preview.currentWordSpan() == (5, 9)
-    assert preview.gapSpans() == [(4, 5), (10, 11)]
+    assert preview.gapSpans() == [(4, 5), (9, 10)]
 
 
 def testPreviewWrapsAtWordBoundaries(app: QApplication) -> None:
