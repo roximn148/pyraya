@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -885,6 +886,7 @@ class ProofreadSegmentDialog(QDialog):
         self._currentIndex = 0
         self._unknownRuns: list[tuple[int, int, str]] = []
         self._currentWordSpan: tuple[int, int] | None = None
+        self._settingBox = False
         self._buildUi()
         self._showPhrase()
 
@@ -1114,8 +1116,12 @@ class ProofreadSegmentDialog(QDialog):
         return self._phraseStates[self._currentIndex]
 
     def _buildWordReview(self) -> None:
-        """Add the current-word display + word nav to the unknown group and
-        wire the auto-seg checkbox and the preview's token toggles.
+        """Build the whole word-review surface inside the unknown group.
+
+        The current-word display + word nav, the suggestion pill row, the
+        Manual Edit box, the Learn/Skip/Accept actions, and the (initially
+        empty) learn-feedback label; then wires the auto-seg checkbox, the
+        preview's token toggles, and the Manual Edit box.
 
         Built at the end of :meth:`_buildUi` so the auto-seg checkbox's initial
         ``setChecked`` (done in :meth:`_buildUi`) does not fire its handler.
@@ -1143,8 +1149,51 @@ class ProofreadSegmentDialog(QDialog):
         wordRow.addWidget(self._wordNext)
         groupLayout.addLayout(wordRow)
 
+        # Suggestion pills: a horizontal-scroll area holding one row widget.
+        self._suggestionScroll = QScrollArea(self._unknownGroup)
+        self._suggestionScroll.setObjectName("suggestionScroll")
+        self._suggestionScroll.setWidgetResizable(True)
+        self._suggestionScroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._suggestionScroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._pillRow = QWidget()
+        self._pillRow.setObjectName("suggestionRow")
+        self._pillRowLayout = QHBoxLayout(self._pillRow)
+        self._pillRowLayout.setContentsMargins(0, 0, 0, 0)
+        self._suggestionScroll.setWidget(self._pillRow)
+        groupLayout.addWidget(self._suggestionScroll)
+
+        # Manual Edit: the free-form box feeding Accept and Learn.
+        manualRow = QHBoxLayout()
+        manualRow.addWidget(QLabel("Manual edit", self._unknownGroup))
+        self._manualEdit = QLineEdit(self._unknownGroup)
+        self._manualEdit.setObjectName("manualEdit")
+        manualRow.addWidget(self._manualEdit)
+        groupLayout.addLayout(manualRow)
+
+        # Actions: Learn Word / Skip / Accept Change (gating lands in Task 8).
+        actionRow = QHBoxLayout()
+        actionRow.addStretch()
+        self._learnButton = QPushButton("Learn Word", self._unknownGroup)
+        self._learnButton.setObjectName("learnButton")
+        self._learnButton.setEnabled(False)  # gated on a non-blank box
+        actionRow.addWidget(self._learnButton)
+        self._skipButton = QPushButton("Skip", self._unknownGroup)
+        self._skipButton.setObjectName("skipButton")
+        actionRow.addWidget(self._skipButton)
+        self._acceptButton = QPushButton("Accept Change", self._unknownGroup)
+        self._acceptButton.setObjectName("acceptButton")
+        actionRow.addWidget(self._acceptButton)
+        actionRow.addStretch()
+        groupLayout.addLayout(actionRow)
+
+        # Learn feedback: the inline failure surface (Task 8 fills it).
+        self._learnFeedback = QLabel("", self._unknownGroup)
+        self._learnFeedback.setObjectName("learnFeedback")
+        groupLayout.addWidget(self._learnFeedback)
+
         self._autoSegCheck.toggled.connect(self._onAutoSegToggled)
         self._preview.tokenToggled.connect(self._onTokenToggled)
+        self._manualEdit.textChanged.connect(self._onManualTextChanged)
 
     def _rederive(self) -> None:
         """Re-derive everything after a state change.
@@ -1219,6 +1268,7 @@ class ProofreadSegmentDialog(QDialog):
             self._wordCounterLabel.setText("")
             self._wordPrev.setEnabled(False)
             self._wordNext.setEnabled(False)
+            self._rebuildSuggestions()
             return
         text = previewText(state.words, state.gaps)
         self._unknownRuns = unknownWordRuns(text, self.host)
@@ -1235,6 +1285,7 @@ class ProofreadSegmentDialog(QDialog):
             self._wordCounterLabel.setText("")
         self._wordPrev.setEnabled(state.wordIndex > 0)
         self._wordNext.setEnabled(state.wordIndex < count - 1)
+        self._rebuildSuggestions()
 
     def _prevWord(self) -> None:
         """Move to the previous unknown word (end-stop at the first)."""
@@ -1266,7 +1317,69 @@ class ProofreadSegmentDialog(QDialog):
     def _resetWordReviewInputs(self) -> None:
         """Clear the current word's review inputs.
 
-        Task 7 extends this hook with the Manual Edit box and the pill
-        selection; every token toggle, word/phrase navigation, and review
-        action calls it so no stale box survives a boundary shift. Empty here.
+        Empties the Manual Edit box under the ``_settingBox`` guard (so the
+        clear does not read as a user edit) and unchecks every pill. Called on
+        word navigation, phrase navigation, and token toggles — and, from
+        Task 8, on accept/skip/learn — so no stale box survives a boundary
+        shift.
         """
+        self._settingBox = True
+        try:
+            self._manualEdit.clear()
+        finally:
+            self._settingBox = False
+        for pill in self._pills():
+            pill.setChecked(False)
+
+    def _pills(self) -> list[SuggestionPill]:
+        """The suggestion pills currently in the row, in row order."""
+        return self._pillRow.findChildren(SuggestionPill, "suggestionPill")
+
+    def _rebuildSuggestions(self) -> None:
+        """Refill the pill row from the host for the current word.
+
+        Drops the previous pills first — reparenting them out so ``findChildren``
+        stops seeing them at once, then scheduling their deletion — and fills the
+        row from :meth:`ProofreadHost.suggestions` for :meth:`currentWord`. With
+        no current word or no suggestions the row is left empty.
+        """
+        for pill in self._pills():
+            self._pillRowLayout.removeWidget(pill)
+            pill.setParent(None)
+            pill.deleteLater()
+        word = self.currentWord()
+        if word is None:
+            return
+        for option in self.host.suggestions(word):
+            pill = SuggestionPill(option, self._pillRow)
+            self._pillRowLayout.addWidget(pill)
+            pill.chosen.connect(self._onPillChosen)
+
+    def _onPillChosen(self, text: str) -> None:
+        """A pill was clicked: select it exclusively and fill the Manual Edit.
+
+        The sender is re-checked even when the click had just unchecked it
+        (choosing means selecting); every other pill is unchecked. The box write
+        runs under the ``_settingBox`` guard so it does not read as a user edit
+        and clear the selection it just made.
+        """
+        sender = self.sender()
+        for pill in self._pills():
+            pill.setChecked(pill is sender)
+        self._settingBox = True
+        try:
+            self._manualEdit.setText(text)
+        finally:
+            self._settingBox = False
+
+    def _onManualTextChanged(self, text: str) -> None:
+        """The Manual Edit box changed: a real edit clears the pill selection.
+
+        A pill-driven write runs under the ``_settingBox`` guard and leaves the
+        selection intact. The Learn button is enabled only while the box holds a
+        non-blank word.
+        """
+        if not self._settingBox:
+            for pill in self._pills():
+                pill.setChecked(False)
+        self._learnButton.setEnabled(bool(text.strip()))

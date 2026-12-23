@@ -502,3 +502,68 @@ def testCurrentWordDisplayAndHighlight(app: QApplication) -> None:
     assert _child(dialog, QLabel, "wordCounterLabel").text() == "Word 1 of 1"
     # 'bark' occupies characters 5..9 of 'dogs bark loudly'
     assert _preview(dialog).currentWordSpan() == (5, 9)
+
+
+# ******************************************************************************
+def _pills(dialog: ProofreadSegmentDialog) -> list[SuggestionPill]:
+    """The dialog's suggestion pills, in row order."""
+    return dialog.findChildren(SuggestionPill, "suggestionPill")
+
+
+# ******************************************************************************
+def _box(dialog: ProofreadSegmentDialog) -> QLineEdit:
+    """The dialog's Manual Edit box."""
+    return _child(dialog, QLineEdit, "manualEdit")
+
+
+# ******************************************************************************
+def testPillRowRebuildsPerCurrentWord(app: QApplication) -> None:
+    """Pills come from the host for the current word; empty state clears the row."""
+    dialog = _dialog(SAMPLE)
+    assert [p.option.text for p in _pills(dialog)] == ["bark", "barked", "barge"]
+    _child(dialog, QPushButton, "navNext").click()  # 'e mail' -> rendered 'email', known
+    assert _pills(dialog) == []  # no unknown words: no pills
+
+
+# ******************************************************************************
+def testPillSelectionIsExclusiveAndPopulatesTheBox(app: QApplication) -> None:
+    """Clicking a pill selects it exclusively and writes its text to Manual Edit."""
+    dialog = _dialog(SAMPLE)
+    pills = _pills(dialog)
+    pills[1].click()
+    assert _box(dialog).text() == "barked"
+    assert pills[1].isChecked() is True
+    assert pills[0].isChecked() is False
+    pills[2].click()
+    assert _box(dialog).text() == "barge"
+    assert pills[2].isChecked() is True
+    assert pills[1].isChecked() is False
+    # clicking the already-checked pill keeps it checked (choosing means selecting)
+    pills[2].click()
+    assert pills[2].isChecked() is True
+    assert _box(dialog).text() == "barge"
+
+
+# ******************************************************************************
+def testManualEditClearsPillSelection(app: QApplication) -> None:
+    """A real user edit clears the selection; a pill-driven write does not."""
+    dialog = _dialog(SAMPLE)
+    pills = _pills(dialog)
+    pills[0].click()
+    assert pills[0].isChecked() is True
+    _box(dialog).setText("typed")  # user edit
+    assert pills[0].isChecked() is False
+    pills[1].click()  # pill-driven write keeps the selection
+    assert pills[1].isChecked() is True
+
+
+# ******************************************************************************
+def testLearnButtonGatesOnNonBlankBox(app: QApplication) -> None:
+    """Learn Word is enabled only while the box holds a non-blank word."""
+    dialog = _dialog(SAMPLE)
+    learn = _child(dialog, QPushButton, "learnButton")
+    assert learn.isEnabled() is False
+    _box(dialog).setText("   ")
+    assert learn.isEnabled() is False
+    _box(dialog).setText("bark")
+    assert learn.isEnabled() is True
