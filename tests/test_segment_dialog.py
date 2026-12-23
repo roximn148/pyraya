@@ -780,6 +780,37 @@ def testManualEditClearsPillSelection(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testReclickingACheckedPillKeepsItChecked(app: QApplication) -> None:
+    """Choosing means selecting: re-clicking the checked pill keeps its tick."""
+    dialog = _dialog(SAMPLE)
+    pills = _pills(dialog)
+    pills[1].click()  # apply 'barked' -> ticked
+    assert pills[1].isChecked() is True
+    pills[1].click()  # the click unchecks first; the handler re-ticks the sender
+    assert pills[1].isChecked() is True
+    assert pills[1].text() == "✓ barked"
+    assert _box(dialog).text() == "barked"  # re-applied (idempotent), still seeded
+
+
+# ******************************************************************************
+def testWordChangeResetsBoxAndSelection(app: QApplication) -> None:
+    """Spec §6.3: word navigation and a token toggle reset the review inputs."""
+    dialog = _dialog([(0, 8, "ab ab cd")], _UnknownHeavyHost())
+    _pills(dialog)[0].click()  # apply 'ab!' -> box seeded, pill ticked
+    assert _box(dialog).text() == "ab!"
+    assert _pills(dialog)[0].isChecked() is True
+    _child(dialog, QPushButton, "wordNext").click()  # word change: inputs reset
+    assert _box(dialog).text() == ""
+    assert all(not p.isChecked() for p in _pills(dialog))
+    # a token toggle that shifts boundaries resets too (SAMPLE phrase 0's
+    # INSERTED gap merges 'dogs' + 'bark' into one run)
+    other = _dialog(SAMPLE)
+    _box(other).setText("typed")
+    _preview(other).tokenToggled.emit(0)
+    assert _box(other).text() == ""
+
+
+# ******************************************************************************
 def testPillApplyIsPositionalWithDuplicateWords(app: QApplication) -> None:
     """The applied suggestion lands on the current occurrence, not an identical twin."""
     dialog = _dialog([(0, 8, "ab ab cd")], _UnknownHeavyHost())  # three unknown words
