@@ -9,7 +9,7 @@
   pills, a Word-revert pill, Learn-Word-applies), and the preview paints wavy
   unknown-word underlines instead of the current-word wash.
   **Revision 3** (2026-12-24, post-implementation click-through feedback) —
-  each phrase's four states (original / segmentation / spell-checked /
+  each phrase's four states (original / segmented / spell-checked /
   accepted) are owned by a `ProofreadPhrase` class; segmentation is
   **insert-only** (the `REMOVED` token kind is retired — auto-segmentation
   never removes a space, so an already-spaced phrase is a no-op); the Word row
@@ -32,9 +32,9 @@ A new ground-up modal dialog, `ProofreadSegmentDialog`, replacing the flat
 word-walk proofreading UX with a phrase-centric, two-step correction flow:
 **segmentation** (space tokens) followed by **dictionary-based word correction**
 (suggestion pills, manual edit, learn). Each phrase is owned by a
-`ProofreadPhrase` object that preserves its four states (§6.1): the original
-text, the segmentation result, the spell-checked result, and the accepted
-result. Phase 1 builds the dialog's UI and interaction model against an
+`ProofreadPhrase` object that preserves its four states (§6.1.1) —
+**original**, **segmented**, **spell-checked**, **accepted**. Phase 1 builds
+the dialog's UI and interaction model against an
 embedded **mock host** carrying fake data. A clear
 **separation plane** — the `ProofreadHost` protocol — sits between the dialog UI
 and everything Phase 2 will need from the parent (document, engine, learn
@@ -112,10 +112,11 @@ class MockProofreadHost:                    # satisfies ProofreadHost — fake d
     ...
 
 class ProofreadPhrase:                      # one phrase's four preserved states
-    ...                                     # (§6.1): the original text, the space
+    ...                                     # (§6.1.1): original / segmented /
+                                            # spell-checked / accepted — the space
                                             # tokens with their on/off states, the
                                             # word substitutions, the accepted flag,
-                                            # and the derived segmented/rendered texts
+                                            # and the derived rendered texts
 
 class SegmentPreviewWidget(QWidget): ...    # one shaped text run + token hit-testing
 class SuggestionPill(QPushButton): ...      # checkable, tier-coloured pill
@@ -172,25 +173,29 @@ retired in its favour.
 
 #### 6.1.1 The four states
 
-1. **Original text** — the phrase's text as loaded, verbatim. Never mutated.
-2. **Segmentation result** — the original plus the spaces `splitPhrase`
+The four states are `ProofreadPhrase`'s canonical terminology —
+**original / segmented / spell-checked / accepted** — and every state
+reference in this spec uses those names.
+
+1. **Original** — the phrase's text as loaded, verbatim. Never mutated.
+2. **Segmented** — the original plus the spaces `splitPhrase`
    suggested. Each suggested-space position is a token carrying its own on/off
    state (accepted or rejected by the user, individually or through the global
    switch). **Segmentation only adds spaces** — it never removes or moves an
    original space (§6.1.2).
-3. **Spell-checked result** — the segmentation result with per-word corrections
+3. **Spell-checked** — the segmented state with per-word corrections
    applied (suggestion pills, Learn Word substitutions). This is what the
    preview renders: the final layered outcome of both phases.
-4. **Accepted result** — the `accepted` flag (§6.2). Accepting does not freeze
+4. **Accepted** — the `accepted` flag (§6.2). Accepting does not freeze
    bytes: the flag marks the phrase finalised, and the commit queue derives
-   each accepted phrase's output (its spell-checked result) at
+   each accepted phrase's output (its spell-checked text) at
    `queuedChanges()` time.
 
 The rendered text is the concatenation of the word texts + spaces per gap
 state.
-The preview always shows the final layered result (state 3 under the current
-gap states); the four states survive per phrase under the navigation and reset
-contracts (§6.5).
+The preview always shows the final layered result (the spell-checked state
+under the current gap states); the four states survive per phrase under the
+navigation and reset contracts (§6.5).
 
 #### 6.1.2 Insert-only token model
 
@@ -233,7 +238,7 @@ either. Two consequences:
   navigation only re-clamps when a segmentation change re-derives the list.
 - A segmentation change (switch snap, individual gap toggle, reset, navigation
   snap) re-derives the boundaries and the word list and **resets the spell
-  layer** — substitutions revert to the segmentation result's words, and the
+  layer** — substitutions revert to the segmented state's words, and the
   box, tick, and word index reset. (The existing contract already resets the
   box/selection on a boundary-shifting toggle; this generalises it to the
   substitutions.)
@@ -298,7 +303,7 @@ always). Locked gaps are never clickable.
 ### 6.3 Two-step pipeline and word review (step 2)
 
 - **Segmentation first, dictionary-based correction second.** The spell checker
-  edits the segmentation result: each unknown word is offered **three options**
+  edits the segmented state: each unknown word is offered **three options**
   — **the original word** (option one), **the suggestions** (option two), **the
   manually edited word** (option three) — and the original is preserved as
   option one irrespective of how the suggestion or manual editing goes.
@@ -309,7 +314,7 @@ always). Locked gaps are never clickable.
   `Word i of n` counter hold); nav only re-clamps when segmentation changes
   re-derive the list.
 - **Current-word display:** the Word row **always shows the original word** —
-  the current slot's segmentation-result text, never a substituted one — plus
+  the current slot's segmented text, never a substituted one — plus
   a `Word i of n` counter. The preview does **not** single out the current word
   (the wash is gone, §7); every unknown word carries the same wavy underline,
   and the counter row is the only current-word indicator.
@@ -321,8 +326,9 @@ always). Locked gaps are never clickable.
   move** — it keeps showing the original word (option one) no matter which
   suggestion is applied.
 - **The "Word" row is itself a pill** that **reverts** the current slot to its
-  **original** (segmentation-result) form — undoing any applied pill or learned
-  substitution — and seeds the original into the box. A merged run (a rejected
+  **original** text — the slot's word as it stands in the segmented state,
+  before any spell substitution — undoing any applied pill or learned
+  substitution, and seeds the original into the box. A merged run (a rejected
   inserted gap) reverts to the merged form: the slot's original text under the
   current gap states (Reading A), never a split re-insertion.
 - **Manual Edit box** holds a **single word**: free-form typing, but
@@ -336,7 +342,7 @@ always). Locked gaps are never clickable.
   an accepted phrase unnoticed. The box feeds exactly one action:
   - **"+ Learn Word"** — the **dual action**: teaches the box text to the
     vocabulary via `host.learn(text)` (no dialog) **and** substitutes it into
-    the current slot (the spell-checked result updates). It is **the only path
+    the current slot (the spell-checked text updates). It is **the only path
     a manual word takes into the phrase** — suggestions cannot compensate for
     an arbitrary manual word that may be very different from the original or
     the given suggestions. Enabled only when the box is non-empty. The learned
@@ -377,8 +383,8 @@ always reachable (it is gated on the queue, §6.5), never on review progress.
   - **Word Prev/Next** stays inside the phrase — nothing is discarded.
 - **Accept Phrase** (the repurposed "Accept Change" button) sets the current
   phrase's `accepted = True` and **advances to the next phrase** (end-stop at
-  the last). Accepting does not freeze bytes — the accepted result is the
-  phrase's spell-checked result, derived at commit time, so a later edit to an
+  the last). Accepting does not freeze bytes — an accepted phrase's output is
+  its spell-checked text, derived at commit time, so a later edit to an
   accepted phrase (navigating back and correcting it) is reflected in the
   queue. It stays **enabled** even when the phrase is already accepted
   (re-pressing re-finalises and advances). It does **not** commit text —
@@ -387,7 +393,7 @@ always reachable (it is gated on the queue, §6.5), never on review progress.
   to their suggested defaults, substitutions cleared, review inputs reset —
   sets `accepted = False`, and flips the global switch back **ON**.
 - **The commit contract:** each phrase is a pure `str → str` transform — input =
-  the original text, output = the spell-checked result. **The output is `None`
+  the original, output = the spell-checked text. **The output is `None`
   until the phrase is accepted; only accepted phrases are part of the final
   commit.** `queuedChanges()` is a pure derivation, never incremental state:
   it yields one `(start, end, finalText)` entry per **accepted** phrase whose
@@ -492,7 +498,7 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
 A checkable `QPushButton`, tier-coloured (0 green / 1 orange / 2 red), showing a
 tick + emphasis when selected, keyed off the current word's **original** form.
 Emits its text on click; the dialog **applies that suggestion into the current
-slot immediately** (the spell-checked result updates) **and** seeds it into
+slot immediately** (the spell-checked text updates) **and** seeds it into
 Manual Edit, handling selection exclusivity. The Word row keeps showing the
 original word either way.
 
@@ -543,7 +549,7 @@ synthetic phrases. Pinned:
    the original word; suggestions are keyed off the original (the list does not
    change under substitutions); tier colours present.
 5. **Word-revert pill** — click reverts the current slot to its original
-   (segmentation-result) text — undoing an applied pill or a learned
+   text (the segmented state's word) — undoing an applied pill or a learned
    substitution — and seeds the original into the box; a merged run reverts to
    the merged form under the current gap states.
 6. **Learn Word is the dual action** — "+ Learn Word" teaches the box text to
@@ -680,10 +686,11 @@ insertion carries the merged-run and marker-glyph demos.
 
 ### Revision 3 additions (2026-12-24)
 
-- Each phrase is owned by a `ProofreadPhrase` preserving its **four states**:
-  original / segmentation / spell-checked / accepted. The preview renders the
-  spell-checked result; accepting is a flag (no byte-freezing) — the queue
-  derives at Commit.
+- Each phrase is owned by a `ProofreadPhrase` preserving its **four states** —
+  original / segmented / spell-checked / accepted, the class's canonical
+  terminology (tense-aligned past participles; decided in spec review,
+  2026-12-24). The preview renders the spell-checked text; accepting is a flag
+  (no byte-freezing) — the queue derives at Commit.
 - Segmentation is **insert-only**: it never removes or moves an original space;
   an already-spaced phrase is a no-op (`"e mail"`). The `REMOVED` token kind is
   retired; tokens are LOCKED and INSERTED only.
