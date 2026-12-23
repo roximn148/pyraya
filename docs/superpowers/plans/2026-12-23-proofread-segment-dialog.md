@@ -654,21 +654,19 @@ class _UnknownHeavyHost(MockProofreadHost):
     def isKnown(self, word: str) -> bool:
         return False
 
-    def suggestions(self, word: str):  # noqa: ANN201
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
         return (SuggestionOption(word + "!", 1),)
 
 
-def _preview(dialog) -> SegmentPreviewWidget:  # noqa: ANN001
-    widget = dialog.findChild(SegmentPreviewWidget, "segmentPreview")
-    assert widget is not None
-    return widget
+def _preview(dialog: ProofreadSegmentDialog) -> SegmentPreviewWidget:
+    """The dialog's segment preview widget."""
+    return _child(dialog, SegmentPreviewWidget, "segmentPreview")
 
 
 def testAutoSegCheckboxSnapsAllTokens(app: QApplication) -> None:
     """Unchecking snaps every suggestion token off (original text); checking re-applies."""
     dialog = _dialog(SAMPLE)  # phrase 1: INSERTED + LOCKED
-    check = dialog.findChild(QCheckBox, "autoSegCheck")
-    assert check is not None
+    check = _child(dialog, QCheckBox, "autoSegCheck")
     assert check.isChecked() is True
     check.setChecked(False)
     assert _preview(dialog).renderedText() == "dogsbark loudly"  # inserted space gone
@@ -697,13 +695,13 @@ def testLockedGapToggleIsInert(app: QApplication) -> None:
     before = _preview(dialog).renderedText()
     _preview(dialog).tokenToggled.emit(1)  # the LOCKED gap
     assert _preview(dialog).renderedText() == before
-    assert dialog.findChild(QCheckBox, "autoSegCheck").isChecked() is True
+    assert _child(dialog, QCheckBox, "autoSegCheck").isChecked() is True
 
 
 def testAutoSegDerivedStateFollowsManualTweaks(app: QApplication) -> None:
     """One manual tweak unchecks the box; re-checking re-applies everything."""
     dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
-    check = dialog.findChild(QCheckBox, "autoSegCheck")
+    check = _child(dialog, QCheckBox, "autoSegCheck")
     assert check.isChecked() is True  # REMOVED default on = space gone
     assert _preview(dialog).renderedText() == "abcd"
     _preview(dialog).tokenToggled.emit(0)  # REMOVED off -> space restored
@@ -715,11 +713,11 @@ def testAutoSegDerivedStateFollowsManualTweaks(app: QApplication) -> None:
 def testWordNavigationEndStopAndDropOutClamp(app: QApplication) -> None:
     """Word Prev/Next move with end-stop; a dropped current word moves to nearest."""
     dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
-    counter = dialog.findChild(QLabel, "wordCounterLabel")
+    counter = _child(dialog, QLabel, "wordCounterLabel")
     assert dialog.unknownWordCount() == 1  # rendered 'abcd' is one unknown run
     assert counter.text() == "Word 1 of 1"
-    wprev = dialog.findChild(QPushButton, "wordPrev")
-    wnext = dialog.findChild(QPushButton, "wordNext")
+    wprev = _child(dialog, QPushButton, "wordPrev")
+    wnext = _child(dialog, QPushButton, "wordNext")
     assert wprev.isEnabled() is False
     assert wnext.isEnabled() is False
     # space off -> two unknown words; nav to the second
@@ -740,21 +738,21 @@ def testPhraseWithoutUnknownWordsDisablesWordReview(app: QApplication) -> None:
     dialog = _dialog([(0, 7, "run fox")])
     assert dialog.unknownWordCount() == 0
     assert dialog.currentWord() is None
-    assert dialog.findChild(QLabel, "currentWordLabel").text() == "No unknown words"
-    assert dialog.findChild(QPushButton, "wordPrev").isEnabled() is False
-    assert dialog.findChild(QPushButton, "wordNext").isEnabled() is False
+    assert _child(dialog, QLabel, "currentWordLabel").text() == "No unknown words"
+    assert _child(dialog, QPushButton, "wordPrev").isEnabled() is False
+    assert _child(dialog, QPushButton, "wordNext").isEnabled() is False
 
 
 def testCurrentWordDisplayAndHighlight(app: QApplication) -> None:
     """Pin 6: the word text shows prominently and the preview highlights its span."""
     dialog = _dialog(SAMPLE)
-    assert dialog.findChild(QLabel, "currentWordLabel").text() == "bark"
-    assert dialog.findChild(QLabel, "wordCounterLabel").text() == "Word 1 of 1"
+    assert _child(dialog, QLabel, "currentWordLabel").text() == "bark"
+    assert _child(dialog, QLabel, "wordCounterLabel").text() == "Word 1 of 1"
     # 'bark' occupies characters 5..9 of 'dogs bark loudly'
     assert _preview(dialog).currentWordSpan() == (5, 9)
 ```
 
-Imports to add at the top of the test file: `QCheckBox` (QtWidgets), `SegmentPreviewWidget` (already imported in Task 3), `Qt` (QtCore).
+Imports to add at the top of the test file: `QCheckBox` (QtWidgets), `Sequence` (collections.abc). `SegmentPreviewWidget`, `Qt`, `QLabel`, `QPushButton`, `SuggestionOption`, `MockProofreadHost`, `ProofreadSegmentDialog` are already imported; every `findChild` goes through the `_child` helper from Task 5.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
