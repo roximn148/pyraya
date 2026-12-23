@@ -732,7 +732,7 @@ def testAcceptedPhraseShowsMarkersUnderEitherSwitch(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testWordNavigationEndStopAndDropOutClamp(app: QApplication) -> None:
+def testWordNavigationEndStopAndSegmentationChangeResetsSpellLayer(app: QApplication) -> None:
     """Word Prev/Next move with end-stop; a segmentation change resets the spell layer."""
     dialog = _dialog([(0, 4, "abcd")], _MergeHost())
     counter = _child(dialog, QLabel, "wordCounterLabel")
