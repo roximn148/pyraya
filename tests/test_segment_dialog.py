@@ -567,3 +567,105 @@ def testLearnButtonGatesOnNonBlankBox(app: QApplication) -> None:
     assert learn.isEnabled() is False
     _box(dialog).setText("bark")
     assert learn.isEnabled() is True
+
+
+# ******************************************************************************
+class _RejectingLearnHost(MockProofreadHost):
+    """Records learns but refuses them (Review Focus 5)."""
+
+    def learn(self, text: str) -> bool:
+        self.learned.append(text)
+        return False
+
+
+# ******************************************************************************
+def testAcceptChangeAppliesBoxTextAndAdvances(app: QApplication) -> None:
+    """Accept writes the box text into the current run and moves to the next word."""
+    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
+    _preview(dialog).tokenToggled.emit(0)  # space off -> two unknown words
+    assert dialog.currentWord() == "ab"
+    _box(dialog).setText("zz")
+    _child(dialog, QPushButton, "acceptButton").click()
+    assert _preview(dialog).renderedText() == "zz cd"
+    assert dialog.currentWord() == "cd"  # advanced
+    assert dialog.reviewedCount() == 1
+    assert _box(dialog).text() == ""  # reset
+
+
+# ******************************************************************************
+def testAcceptChangeIsPositionalWithDuplicateWords(app: QApplication) -> None:
+    """Review Focus 3: the correction lands on the current occurrence, not an identical twin."""
+    dialog = _dialog([(0, 8, "ab ab cd")], _UnknownHeavyHost())
+    assert dialog.currentWord() == "ab"
+    assert _preview(dialog).currentWordSpan() == (0, 2)  # the FIRST 'ab'
+    _box(dialog).setText("zz")
+    _child(dialog, QPushButton, "acceptButton").click()
+    assert _preview(dialog).renderedText() == "zz ab cd"
+    assert dialog.currentWord() == "ab"  # advanced to the second 'ab'
+    assert _preview(dialog).currentWordSpan() == (3, 5)
+
+
+# ******************************************************************************
+def testAcceptChangeWithSpacesInBoxText(app: QApplication) -> None:
+    """Review Focus 4: a free-form multi-word box text re-derives cleanly."""
+    dialog = _dialog([(0, 5, "ab cd")], _UnknownHeavyHost())
+    _box(dialog).setText("x y")
+    _child(dialog, QPushButton, "acceptButton").click()
+    assert _preview(dialog).renderedText() == "x y cd"  # the run split at the space
+    assert dialog.currentWord() == "y"  # advanced within the re-derived list
+    assert dialog.reviewedCount() == 1
+
+
+# ******************************************************************************
+def testEmptyBoxAcceptCountsAsReviewedWithNoChange(app: QApplication) -> None:
+    """Spec §12 proposal: blank-box Accept = reviewed, no change, advance."""
+    dialog = _dialog([(0, 5, "ab cd")], _UnknownHeavyHost())
+    assert dialog.currentWord() == "ab"
+    _child(dialog, QPushButton, "acceptButton").click()  # box untouched (blank)
+    assert _preview(dialog).renderedText() == "ab cd"  # unchanged
+    assert dialog.currentWord() == "cd"  # advanced
+    assert dialog.reviewedCount() == 1
+
+
+# ******************************************************************************
+def testSkipAdvancesAndStaysAtTheEnd(app: QApplication) -> None:
+    """Skip marks reviewed and advances; at the last word it stays (end-stop)."""
+    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
+    _preview(dialog).tokenToggled.emit(0)  # two unknown words
+    skip = _child(dialog, QPushButton, "skipButton")
+    skip.click()
+    assert dialog.currentWord() == "cd"
+    assert dialog.reviewedCount() == 1
+    skip.click()
+    assert dialog.currentWord() == "cd"  # end-stop: stays
+    assert dialog.reviewedCount() == 2
+
+
+# ******************************************************************************
+def testLearnWordAddsDirectlyAndReEvaluates(app: QApplication) -> None:
+    """Learn grabs the box text, bypasses dialogs, and may drop the current word."""
+    host = MockProofreadHost()
+    dialog = _dialog([(14, 20, "e mail")], host)
+    _preview(dialog).tokenToggled.emit(0)  # REMOVED off -> 'e mail': 'e' unknown
+    assert dialog.currentWord() == "e"
+    _box(dialog).setText("e")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert host.learned == ["e"]
+    assert dialog.unknownWordCount() == 0  # 'e' now known: list empty
+    assert dialog.currentWord() is None
+    assert dialog.reviewedCount() == 0  # learn is not a review
+    assert _box(dialog).text() == ""
+
+
+# ******************************************************************************
+def testLearnFailureShowsInlineFeedback(app: QApplication) -> None:
+    """Review Focus 5: a refused learn shows inline feedback and changes nothing."""
+    host = _RejectingLearnHost()
+    dialog = _dialog(SAMPLE, host)
+    assert dialog.currentWord() == "bark"
+    _box(dialog).setText("bark")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert host.learned == ["bark"]  # recorded, refused
+    assert _child(dialog, QLabel, "learnFeedback").text() != ""
+    assert dialog.currentWord() == "bark"  # unchanged
+    assert dialog.unknownWordCount() == 1

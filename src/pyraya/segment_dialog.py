@@ -1170,18 +1170,21 @@ class ProofreadSegmentDialog(QDialog):
         manualRow.addWidget(self._manualEdit)
         groupLayout.addLayout(manualRow)
 
-        # Actions: Learn Word / Skip / Accept Change (gating lands in Task 8).
+        # Actions: Learn Word / Skip / Accept Change (gating in Task 8).
         actionRow = QHBoxLayout()
         actionRow.addStretch()
         self._learnButton = QPushButton("Learn Word", self._unknownGroup)
         self._learnButton.setObjectName("learnButton")
-        self._learnButton.setEnabled(False)  # gated on a non-blank box
+        self._learnButton.setEnabled(False)  # gated on a current word + non-blank box
+        self._learnButton.clicked.connect(self._learnCurrentWord)
         actionRow.addWidget(self._learnButton)
         self._skipButton = QPushButton("Skip", self._unknownGroup)
         self._skipButton.setObjectName("skipButton")
+        self._skipButton.clicked.connect(self._skipCurrentWord)
         actionRow.addWidget(self._skipButton)
         self._acceptButton = QPushButton("Accept Change", self._unknownGroup)
         self._acceptButton.setObjectName("acceptButton")
+        self._acceptButton.clicked.connect(self._acceptCurrentWord)
         actionRow.addWidget(self._acceptButton)
         actionRow.addStretch()
         groupLayout.addLayout(actionRow)
@@ -1269,6 +1272,7 @@ class ProofreadSegmentDialog(QDialog):
             self._wordPrev.setEnabled(False)
             self._wordNext.setEnabled(False)
             self._rebuildSuggestions()
+            self._refreshActionEnablement()
             return
         text = previewText(state.words, state.gaps)
         self._unknownRuns = unknownWordRuns(text, self.host)
@@ -1286,6 +1290,7 @@ class ProofreadSegmentDialog(QDialog):
         self._wordPrev.setEnabled(state.wordIndex > 0)
         self._wordNext.setEnabled(state.wordIndex < count - 1)
         self._rebuildSuggestions()
+        self._refreshActionEnablement()
 
     def _prevWord(self) -> None:
         """Move to the previous unknown word (end-stop at the first)."""
@@ -1313,6 +1318,11 @@ class ProofreadSegmentDialog(QDialog):
     def unknownWordCount(self) -> int:
         """The number of unknown words in the current phrase's rendered text."""
         return len(self._unknownRuns)
+
+    def reviewedCount(self) -> int:
+        """The current phrase's Accept/Skip press count."""
+        state = self._currentState()
+        return state.reviewed if state is not None else 0
 
     def _resetWordReviewInputs(self) -> None:
         """Clear the current word's review inputs.
@@ -1376,10 +1386,116 @@ class ProofreadSegmentDialog(QDialog):
         """The Manual Edit box changed: a real edit clears the pill selection.
 
         A pill-driven write runs under the ``_settingBox`` guard and leaves the
-        selection intact. The Learn button is enabled only while the box holds a
-        non-blank word.
+        selection intact. The action buttons' enablement (Learn gates on the
+        non-blank box) is refreshed from the shared helper.
         """
         if not self._settingBox:
             for pill in self._pills():
                 pill.setChecked(False)
-        self._learnButton.setEnabled(bool(text.strip()))
+        self._refreshActionEnablement()
+
+    def _refreshActionEnablement(self) -> None:
+        """Set the three action buttons' enabled state.
+
+        Accept and Skip are enabled only while there is a current word; Learn
+        additionally requires a non-blank Manual Edit box (Task 7's gate).
+        """
+        hasWord = self.currentWord() is not None
+        self._acceptButton.setEnabled(hasWord)
+        self._skipButton.setEnabled(hasWord)
+        boxNonBlank = bool(self._manualEdit.text().strip())
+        self._learnButton.setEnabled(hasWord and boxNonBlank)
+
+    # -------------------------------------------------------- review actions
+
+    def _currentRun(self) -> tuple[int, int, str] | None:
+        """The current unknown word's ``(start, end, text)`` run, or `None`.
+
+        The span is in the rendered text's character coordinates; `None` when
+        there is no current word.
+        """
+        state = self._currentState()
+        if state is None or not self._unknownRuns:
+            return None
+        return self._unknownRuns[state.wordIndex]
+
+    def _applyBoxTextToRun(
+        self, state: _PhraseState, run: tuple[int, int, str], boxText: str
+    ) -> None:
+        """Write *boxText* into the word tokens the current run covers.
+
+        Each word token's ``(start, end)`` span in the rendered text is computed
+        by accumulating ``len(word)`` plus each rendering gap's length. A token
+        is covered when its span intersects the run's span; covered tokens are
+        contiguous (a run only merges across off gaps). The box text lands in the
+        first covered token and the rest are emptied.
+        """
+        runStart, runEnd, _ = run
+        pos = 0
+        covered: list[int] = []
+        for i, word in enumerate(state.words):
+            wordStart = pos
+            pos += len(word)
+            wordEnd = pos
+            if wordStart < runEnd and runStart < wordEnd:
+                covered.append(i)
+            if i < len(state.gaps) and gapRenders(state.gaps[i]):
+                pos += len(state.gaps[i].text)
+        if not covered:
+            return
+        state.words[covered[0]] = boxText
+        for i in covered[1:]:
+            state.words[i] = ""
+
+    def _acceptCurrentWord(self) -> None:
+        """Accept Change: write the box text into the current run and advance.
+
+        A blank box counts as reviewed with no change (spec §12). Otherwise the
+        box text replaces the covered word tokens. Either way ``reviewed`` bumps,
+        the index advances to ``oldIndex + 1`` (the re-derivation clamps it), and
+        the review inputs reset.
+        """
+        state = self._currentState()
+        if state is None:
+            return
+        run = self._currentRun()
+        if run is None:
+            return  # no current word: no-op (the button is disabled anyway)
+        oldIndex = state.wordIndex
+        boxText = self._manualEdit.text()
+        if boxText.strip():
+            self._applyBoxTextToRun(state, run, boxText)
+        state.reviewed += 1
+        state.wordIndex = oldIndex + 1
+        self._rederive()
+
+    def _skipCurrentWord(self) -> None:
+        """Skip: mark the current word reviewed and advance (no text change).
+
+        End-stop at the last word: the index clamps back, but ``reviewed`` still
+        bumps on every press.
+        """
+        state = self._currentState()
+        if state is None or self._currentRun() is None:
+            return
+        oldIndex = state.wordIndex
+        state.reviewed += 1
+        state.wordIndex = oldIndex + 1
+        self._rederive()
+
+    def _learnCurrentWord(self) -> None:
+        """Learn Word: hand the box text to the host, bypassing every dialog.
+
+        Success clears the feedback, re-derives (the ``isKnown`` re-evaluation may
+        drop the current word, clamping to the nearest), and resets the inputs —
+        ``reviewed`` does *not* bump (a word is reviewed only via Accept/Skip).
+        Failure shows inline feedback and changes nothing.
+        """
+        boxText = self._manualEdit.text()
+        if not boxText.strip():
+            return  # the button is gated on a non-blank box anyway
+        if self.host.learn(boxText):
+            self._learnFeedback.setText("")
+            self._rederive()
+        else:
+            self._learnFeedback.setText("Could not learn word")
