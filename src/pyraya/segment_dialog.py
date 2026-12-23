@@ -633,6 +633,7 @@ class SegmentPreviewWidget(QWidget):
         self._text = ""
         self._gapSpans: list[GapSpan] = []
         self._unknownSpans: list[tuple[int, int]] = []
+        self._showSuggested = True
         self._scrollOffset = 0
         self._doc = QTextDocument(self)
         options = QTextOption(Qt.AlignmentFlag.AlignHCenter)
@@ -648,6 +649,7 @@ class SegmentPreviewWidget(QWidget):
         text: str,
         gapSpans: Sequence[GapSpan],
         unknownSpans: Sequence[tuple[int, int]],
+        showSuggested: bool = True,
     ) -> None:
         """Render *text* as the phrase's preview.
 
@@ -659,10 +661,14 @@ class SegmentPreviewWidget(QWidget):
                 ``kind`` drives the marker shape drawn for the gap.
             unknownSpans: the character spans of the unknown words; each gets a
                 wavy spell-check underline in the palette's underline colour.
+            showSuggested: whether the suggested-space markers draw at all
+                (spec §6.2). ``False`` hides every INSERTED marker for a clean
+                original view — the LOCKED dots still draw.
         """
         self._text = text
         self._gapSpans = list(gapSpans)
         self._unknownSpans = list(unknownSpans)
+        self._showSuggested = showSuggested
         self._doc.setPlainText(text)
         if self._unknownSpans:
             fmt = QTextCharFormat()
@@ -908,7 +914,10 @@ class SegmentPreviewWidget(QWidget):
         The glyph reads by the gap's kind and state: LOCKED a grey dot,
         INSERTED on (accepted) a green solid line, INSERTED off (rejected) a
         red dashed line. The inserted marker's state is whether the gap's
-        whitespace renders (``start < end``); LOCKED ignores it.
+        whitespace renders (``start < end``); LOCKED ignores it. While the
+        suggested markers are hidden (:attr:`setRender`'s ``showSuggested``
+        False), every INSERTED span skips drawing — the LOCKED dots always
+        draw.
 
         Args:
             painter: the painter to draw with.
@@ -917,6 +926,8 @@ class SegmentPreviewWidget(QWidget):
             offset: the horizontal-scroll shift applied to the run.
         """
         for span in self._gapSpans:
+            if span.kind is SpaceTokenKind.INSERTED and not self._showSuggested:
+                continue
             cursor = layout.lineForTextPosition(span.start)
             if cursor is None or not cursor.isValid():
                 continue
@@ -1229,7 +1240,9 @@ class ProofreadSegmentDialog(QDialog):
         The unknown-word spans come from the word-review layer's
         :attr:`_unknownRuns` (which :meth:`_refreshWordReview` recomputes; it
         runs before this in :meth:`_rederive`), and the preview underlines each
-        of them.
+        of them. The suggested markers show when the phrase is accepted or the
+        auto-seg switch is ON (spec §6.2); otherwise the preview is a clean
+        original.
         """
         if not self._phraseStates:
             self._preview.setRender("", [], [])
@@ -1237,7 +1250,8 @@ class ProofreadSegmentDialog(QDialog):
         state = self._phraseStates[self._currentIndex]
         text = previewText(state.words, state.gaps)
         unknownSpans = [(run[0], run[1]) for run in self._unknownRuns]
-        self._preview.setRender(text, self._gapSpans(state), unknownSpans)
+        showSuggested = state.accepted or self._autoSegCheck.isChecked()
+        self._preview.setRender(text, self._gapSpans(state), unknownSpans, showSuggested)
 
     def _gapSpans(self, state: _PhraseState) -> list[GapSpan]:
         """One :class:`GapSpan` per gap in the rendered text.
@@ -1417,13 +1431,18 @@ class ProofreadSegmentDialog(QDialog):
     def _onTokenToggled(self, index: int) -> None:
         """A preview token was clicked: flip it and re-derive.
 
-        LOCKED gaps are inert — an original space is never removable.
+        LOCKED gaps are inert — an original space is never removable. An
+        INSERTED gap is inert while its marker is hidden (the phrase is
+        unaccepted and the auto-seg switch is OFF): a boundary the user
+        cannot see is not clickable (spec §6.2).
         """
         state = self._currentState()
         if state is None or not 0 <= index < len(state.gaps):
             return
         gap = state.gaps[index]
         if gap.kind is SpaceTokenKind.LOCKED:
+            return
+        if not (state.accepted or self._autoSegCheck.isChecked()):
             return
         gap.on = not gap.on
         self._rederive()

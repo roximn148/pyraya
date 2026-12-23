@@ -666,6 +666,46 @@ def testEnteringUnacceptedPhraseAppliesTheSwitchState(app: QApplication) -> None
 
 
 # ******************************************************************************
+def testSwitchOffHidesAndInertsSuggestedBoundaries(app: QApplication) -> None:
+    """Review Focus 3: unaccepted + switch OFF -> clean original, boundaries inert."""
+    dialog = _dialog(SAMPLE)  # phrase 0: INSERTED gap 0 (dogs|bark)
+    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # snaps gaps off
+    preview = _preview(dialog)
+    assert preview.renderedText() == "dogsbark loudly"  # the inserted space is gone
+    image = preview.grab().toImage()
+    assert not _imageHasColor(image, _PALETTE.tokenInserted)  # no green accepted marker
+    assert not _imageHasColor(image, _PALETTE.tokenRejected)  # no red rejected marker
+    _click(preview, preview.gapPos(0).toPoint())  # click the suggested boundary
+    assert preview.renderedText() == "dogsbark loudly"  # inert: nothing changed
+
+
+# ******************************************************************************
+def testSwitchOnShowsAcceptedAndRejectedMarkers(app: QApplication) -> None:
+    """Unaccepted + switch ON: green at an accepted gap, red at a rejected one."""
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    assert _imageHasColor(preview.grab().toImage(), _PALETTE.tokenInserted)  # gap on
+    preview.tokenToggled.emit(0)  # gap 0 off -> rejected
+    assert _imageHasColor(_preview(dialog).grab().toImage(), _PALETTE.tokenRejected)
+    preview.tokenToggled.emit(0)  # still clickable under switch ON
+    assert _preview(dialog).renderedText() == "dogs bark loudly"
+
+
+# ******************************************************************************
+def testAcceptedPhraseShowsMarkersUnderEitherSwitch(app: QApplication) -> None:
+    """Accepted phrase: markers visible + clickable even with the switch OFF."""
+    dialog = _dialog(SAMPLE)
+    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # snaps phrase 0 off
+    dialog._phraseStates[0].accepted = True
+    dialog._goToPhrase(1)
+    dialog._goToPhrase(0)  # re-enter accepted: kept, switch not re-applied
+    assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is False
+    assert _imageHasColor(_preview(dialog).grab().toImage(), _PALETTE.tokenRejected)  # gap off
+    _preview(dialog).tokenToggled.emit(0)  # clickable despite switch OFF
+    assert _preview(dialog).renderedText() == "dogs bark loudly"
+
+
+# ******************************************************************************
 def testWordNavigationEndStopAndDropOutClamp(app: QApplication) -> None:
     """Word Prev/Next move with end-stop; a dropped current word moves to nearest."""
     dialog = _dialog([(0, 4, "abcd")], _MergeHost())
