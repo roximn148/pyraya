@@ -89,6 +89,17 @@ into this release version.
   frequency-tied arabic suggestions by the Urdu alphabetical collation
   instead of Unicode code point, so tied candidates in the overlay list
   and the dialog's combos read alphabetically.
+- `romanalfaz >= 0.3.0a4`: the engine now constructs `RomanAlfaz` with
+  `includeBuiltIn=False`, so the bundled `UrduWords5k.sym` baseline never
+  seeds the index — 0.3.0a4 composes explicit vocabularies additively with
+  the built-in base by default, and the flag keeps PyRaya's qamoos-only
+  engine (pinned by `testEngineSeedsNoBundledBaseline`). The segmentation
+  wrapper calls the renamed `RomanAlfaz.segmentWords` (the
+  `RomanInputEngine.wordSegmentation` wrapper keeps its name). 0.3.0a4 also
+  brings a precompiled default index (faster cold start, silent fallback to
+  a rebuild), memoized `suggest()` hot paths, per-vocabulary mutation
+  deltas instead of full recompiles, and a positive-integer frequency fence
+  at `Vocabulary` construction (`qamoos.sym` is fence-clean).
 - The context menu's "Add to dictionary" entry is replaced by "Proofread
   word" and "Proofread document"; both require spell check enabled, and the
   document entry appears only while `hasErrors` is true. Learning now goes
