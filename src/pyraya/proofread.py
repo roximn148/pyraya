@@ -190,7 +190,7 @@ class ProofreadDialog(QDialog):
         """The outcome segments for a word under the segmentation setting."""
         if not segmented:
             return [word]
-        split = self._engine.wordSegmentation(word)
+        split = self._engine.segmentPhrase(word)
         if not split:
             return [word]
         return [part for part in split.split(" ") if part]

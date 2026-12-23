@@ -411,7 +411,7 @@ class RomanInputEngine:
         return alfaz.hasWord(arabicWord)
 
     # ==========================================================================
-    def wordSegmentation(self, arabicWord: str) -> str | None:
+    def segmentPhrase(self, arabicWord: str) -> str | None:
         """Segment run-together Arabic-script text by inserting missing spaces.
 
         Thin wrapper over ``RomanAlfaz.segmentWords`` (renamed from

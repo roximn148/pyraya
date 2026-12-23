@@ -31,25 +31,25 @@ def app() -> Generator[QCoreApplication | QApplication]:
 
 
 # ******************************************************************************
-def testWordSegmentationWrapperSplitsRunTogetherWords(app: QApplication) -> None:
-    """The engine wrapper exposes RomanAlfaz.wordSegmentation at distance 0."""
+def testSegmentPhraseWrapperSplitsRunTogetherWords(app: QApplication) -> None:
+    """The engine wrapper exposes RomanAlfaz.segmentWords at distance 0."""
     engine = _sharedEngine.engine()
-    assert engine.wordSegmentation("کےمیں") == "کے میں"
-    assert engine.wordSegmentation("کتابقلم") == "کتاب قلم"
+    assert engine.segmentPhrase("کےمیں") == "کے میں"
+    assert engine.segmentPhrase("کتابقلم") == "کتاب قلم"
     # The original code points are preserved (diacritics ride through).
-    assert engine.wordSegmentation("کِتابقلم") == "کِتاب قلم"
+    assert engine.segmentPhrase("کِتابقلم") == "کِتاب قلم"
     # Nothing to insert returns None, not the unchanged string.
-    assert engine.wordSegmentation("کتاب") is None
-    assert engine.wordSegmentation("خلمق") is None
+    assert engine.segmentPhrase("کتاب") is None
+    assert engine.segmentPhrase("خلمق") is None
 
 
 # ******************************************************************************
-def testWordSegmentationWrapperNoneWhenUnavailable(app: QApplication) -> None:
+def testSegmentPhraseWrapperNoneWhenUnavailable(app: QApplication) -> None:
     """An unavailable engine reports no segmentation."""
     engine = RomanInputEngine()
     engine._alfaz = None
     engine.available = False
-    assert engine.wordSegmentation("کےمیں") is None
+    assert engine.segmentPhrase("کےمیں") is None
 
 
 # ******************************************************************************
