@@ -35,6 +35,8 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QResizeEvent,
+    QTextCharFormat,
+    QTextCursor,
     QTextDocument,
     QTextLayout,
     QTextOption,
@@ -415,7 +417,7 @@ class _Phase1Palette:
     tokenLocked: QColor
     tokenInserted: QColor
     tokenRemoved: QColor
-    currentWord: QColor
+    unknownUnderline: QColor
 
 
 _PALETTE = _Phase1Palette(
@@ -426,7 +428,7 @@ _PALETTE = _Phase1Palette(
     tokenLocked=QColor(0x9C, 0xA3, 0xAF),
     tokenInserted=QColor(0x4F, 0x9D, 0x4F),
     tokenRemoved=QColor(0xE8, 0x5D, 0x75),
-    currentWord=QColor(0x3B, 0x82, 0xF6, 60),
+    unknownUnderline=QColor("#B22222"),
 )
 
 
@@ -642,7 +644,7 @@ class SegmentPreviewWidget(QWidget):
         self.setObjectName("segmentPreview")
         self._text = ""
         self._gapSpans: list[GapSpan] = []
-        self._currentWord: tuple[int, int] | None = None
+        self._unknownSpans: list[tuple[int, int]] = []
         self._scrollOffset = 0
         self._doc = QTextDocument(self)
         options = QTextOption(Qt.AlignmentFlag.AlignHCenter)
@@ -657,7 +659,7 @@ class SegmentPreviewWidget(QWidget):
         self,
         text: str,
         gapSpans: Sequence[GapSpan],
-        currentWord: tuple[int, int] | None,
+        unknownSpans: Sequence[tuple[int, int]],
     ) -> None:
         """Render *text* as the phrase's preview.
 
@@ -667,12 +669,24 @@ class SegmentPreviewWidget(QWidget):
                 rendering gap's whitespace span (``start < end``); an off gap
                 is zero-length at its boundary (``start == end``). Each span's
                 ``kind`` drives the marker shape drawn for the gap.
-            currentWord: the character span to highlight, or `None`.
+            unknownSpans: the character spans of the unknown words; each gets a
+                wavy spell-check underline in the palette's underline colour.
         """
         self._text = text
         self._gapSpans = list(gapSpans)
-        self._currentWord = currentWord
+        self._unknownSpans = list(unknownSpans)
         self._doc.setPlainText(text)
+        if self._unknownSpans:
+            fmt = QTextCharFormat()
+            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
+            fmt.setUnderlineColor(_PALETTE.unknownUnderline)
+            for start, end in self._unknownSpans:
+                if start == end or start < 0 or end > len(text):
+                    continue
+                c = QTextCursor(self._doc)
+                c.setPosition(start)
+                c.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                c.mergeCharFormat(fmt)
         self._relayout()
         self.update()
 
@@ -680,9 +694,9 @@ class SegmentPreviewWidget(QWidget):
         """The text last passed to :meth:`setRender`."""
         return self._text
 
-    def currentWordSpan(self) -> tuple[int, int] | None:
-        """The current-word span last passed to :meth:`setRender`."""
-        return self._currentWord
+    def unknownSpans(self) -> list[tuple[int, int]]:
+        """The unknown-word spans last passed to :meth:`setRender`."""
+        return list(self._unknownSpans)
 
     def gapSpans(self) -> list[GapSpan]:
         """The gap spans last passed to :meth:`setRender`."""
@@ -871,7 +885,7 @@ class SegmentPreviewWidget(QWidget):
     # --------------------------------------------------------------- painting
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        """Draw the run: the current-word wash, the gap markers, the text.
+        """Draw the run: the gap markers, then the text.
 
         The zero-margin, single-block document places the run at the origin,
         so the layout draws at ``(0, 0)`` shifted left by the horizontal
@@ -879,7 +893,6 @@ class SegmentPreviewWidget(QWidget):
         """
         painter = QPainter(self)
         offset = QPointF(-float(self._scrollOffset), 0.0)
-        self._paintCurrentWord(painter, offset)
         y = 0.0
         block = self._doc.firstBlock()
         while block.isValid():
@@ -894,29 +907,6 @@ class SegmentPreviewWidget(QWidget):
                 layout.draw(painter, QPointF(0.0, y) + offset)
                 y += layout.boundingRect().height()
             block = block.next()
-
-    def _paintCurrentWord(self, painter: QPainter, offset: QPointF) -> None:
-        """Wash the current-word span behind the text (spec §7)."""
-        span = self._currentWord
-        layout = self._doc.firstBlock().layout()
-        if span is None or layout is None or span[0] == span[1]:
-            return
-        start, end = span
-        first = layout.lineForTextPosition(start)
-        last = layout.lineForTextPosition(end)
-        if first is None or last is None or not first.isValid() or not last.isValid():
-            return
-        x1, y1 = cast("tuple[float, float]", first.cursorToX(start))
-        x2, y2 = cast("tuple[float, float]", last.cursorToX(end))
-        rect = QRectF(
-            x1 + offset.x(),
-            y1 + first.position().y(),
-            x2 - x1,
-            y2 - y1 + first.height(),
-        )
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_PALETTE.currentWord)
-        painter.drawRect(rect)
 
     def _paintGapMarkers(
         self,
@@ -1067,7 +1057,6 @@ class ProofreadSegmentDialog(QDialog):
         ]
         self._currentIndex = 0
         self._unknownRuns: list[tuple[int, int, str]] = []
-        self._currentWordSpan: tuple[int, int] | None = None
         self._settingBox = False
         self._buildUi()
         self._showPhrase()
@@ -1241,18 +1230,20 @@ class ProofreadSegmentDialog(QDialog):
     # -------------------------------------------------------------- preview
 
     def _refreshPreview(self) -> None:
-        """Re-derive the rendered text + gap spans and hand them to the preview.
+        """Re-derive the rendered text, gap spans, and unknown-word spans.
 
-        The current-word highlight span comes from the word-review layer
-        (:meth:`_refreshWordReview` sets it; it runs before this in
-        :meth:`_rederive`).
+        The unknown-word spans come from the word-review layer's
+        :attr:`_unknownRuns` (which :meth:`_refreshWordReview` recomputes; it
+        runs before this in :meth:`_rederive`), and the preview underlines each
+        of them.
         """
         if not self._phraseStates:
-            self._preview.setRender("", [], None)
+            self._preview.setRender("", [], [])
             return
         state = self._phraseStates[self._currentIndex]
         text = previewText(state.words, state.gaps)
-        self._preview.setRender(text, self._gapSpans(state), self._currentWordSpan)
+        unknownSpans = [(run[0], run[1]) for run in self._unknownRuns]
+        self._preview.setRender(text, self._gapSpans(state), unknownSpans)
 
     def _gapSpans(self, state: _PhraseState) -> list[GapSpan]:
         """One :class:`GapSpan` per gap in the rendered text.
@@ -1489,7 +1480,6 @@ class ProofreadSegmentDialog(QDialog):
         state = self._currentState()
         if state is None:
             self._unknownRuns = []
-            self._currentWordSpan = None
             self._wordRevertButton.setText("No unknown words")
             self._wordRevertButton.setEnabled(False)
             self._wordCounterLabel.setText("")
@@ -1503,12 +1493,10 @@ class ProofreadSegmentDialog(QDialog):
         state.wordIndex = min(state.wordIndex, count - 1) if count else 0
         if count:
             run = self._unknownRuns[state.wordIndex]
-            self._currentWordSpan = (run[0], run[1])
             self._wordRevertButton.setText(run[2])
             self._wordRevertButton.setEnabled(True)
             self._wordCounterLabel.setText(f"Word {state.wordIndex + 1} of {count}")
         else:
-            self._currentWordSpan = None
             self._wordRevertButton.setText("No unknown words")
             self._wordRevertButton.setEnabled(False)
             self._wordCounterLabel.setText("")

@@ -11,7 +11,16 @@ from collections.abc import Generator, Sequence
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QMouseEvent, QPalette, QWheelEvent
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QImage,
+    QMouseEvent,
+    QPalette,
+    QTextCharFormat,
+    QTextCursor,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -170,7 +179,7 @@ def testPreviewIsOneShapedRun(app: QApplication) -> None:
     preview = SegmentPreviewWidget()
     preview.resize(400, 100)
     spans = [GapSpan(4, 5, SpaceTokenKind.INSERTED), GapSpan(9, 10, SpaceTokenKind.LOCKED)]
-    preview.setRender("dogs bark loudly", spans, (5, 9))
+    preview.setRender("dogs bark loudly", spans, [(5, 9)])
     doc = preview.document()
     blocks = []
     blk = doc.firstBlock()
@@ -184,7 +193,7 @@ def testPreviewIsOneShapedRun(app: QApplication) -> None:
     # (probed on PySide6 6.12); the block's text is what the run renders.
     assert blocks[0].text() == "dogs bark loudly"
     assert preview.renderedText() == "dogs bark loudly"
-    assert preview.currentWordSpan() == (5, 9)
+    assert preview.unknownSpans() == [(5, 9)]
     assert preview.gapSpans() == spans
 
 
@@ -197,7 +206,7 @@ def testPreviewWrapsAtWordBoundaries(app: QApplication) -> None:
         GapSpan(s, e, SpaceTokenKind.INSERTED)
         for s, e in [(4, 5), (9, 10), (16, 17), (20, 21), (25, 26), (31, 32), (34, 35)]
     ]
-    preview.setRender("dogs bark loudly and more words to wrap", spans, None)
+    preview.setRender("dogs bark loudly and more words to wrap", spans, [])
     doc = preview.document()
     doc.size()  # force layout
     layout = doc.firstBlock().layout()
@@ -219,7 +228,7 @@ def testPreviewFontChangeRelayouts(app: QApplication) -> None:
         GapSpan(s, e, SpaceTokenKind.INSERTED)
         for s, e in [(4, 5), (9, 10), (16, 17), (20, 21), (25, 26), (31, 32), (34, 35)]
     ]
-    preview.setRender("dogs bark loudly and more words to wrap", spans, None)
+    preview.setRender("dogs bark loudly and more words to wrap", spans, [])
     doc = preview.document()
     doc.size()
     linesSmall = doc.firstBlock().layout().lineCount()
@@ -251,7 +260,7 @@ def testPreviewHitTestFindsTheGapAndClickTogglesIt(app: QApplication) -> None:
     preview.setRender(
         "dogs bark loudly",
         [GapSpan(4, 5, SpaceTokenKind.INSERTED), GapSpan(9, 10, SpaceTokenKind.LOCKED)],
-        None,
+        [],
     )
     fired: list[int] = []
     preview.tokenToggled.connect(fired.append)
@@ -272,7 +281,7 @@ def testPreviewHitTestFindsZeroLengthGap(app: QApplication) -> None:
     preview.setRender(
         "dogsbark loudly",
         [GapSpan(4, 4, SpaceTokenKind.INSERTED), GapSpan(8, 9, SpaceTokenKind.LOCKED)],
-        None,
+        [],
     )
     pos = preview.gapPos(0)
     assert preview.tokenAt(pos.toPoint()) == 0
@@ -284,7 +293,7 @@ def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     """A word wider than the widget scrolls horizontally instead of wrapping."""
     preview = SegmentPreviewWidget()
     preview.resize(100, 60)
-    preview.setRender("supercalifragilisticexpealidocious", [], None)
+    preview.setRender("supercalifragilisticexpealidocious", [], [])
     event = QWheelEvent(
         QPointF(50, 30),
         QPointF(50, 30),
@@ -345,7 +354,7 @@ def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
         GapSpan(7, 8, SpaceTokenKind.REMOVED),
         GapSpan(11, 12, SpaceTokenKind.LOCKED),
     ]
-    preview.setRender("aaa bbb ccc ddd", spans, None)
+    preview.setRender("aaa bbb ccc ddd", spans, [])
     image = preview.grab().toImage()
     assert _imageHasColor(image, _PALETTE.tokenInserted), "inserted (green) missing"
     assert _imageHasColor(image, _PALETTE.tokenRemoved), "removed (pink/red) missing"
@@ -364,7 +373,7 @@ def testPreviewRendersTheTextItself(app: QApplication) -> None:
     preview.setRender(
         "dogs bark loudly",
         [GapSpan(4, 5, SpaceTokenKind.INSERTED), GapSpan(9, 10, SpaceTokenKind.LOCKED)],
-        None,
+        [],
     )
     image = preview.grab().toImage()
     text_color = preview.palette().color(QPalette.ColorRole.WindowText)
@@ -681,12 +690,38 @@ def testPhraseWithoutUnknownWordsDisablesWordReview(app: QApplication) -> None:
 
 # ******************************************************************************
 def testCurrentWordDisplayAndHighlight(app: QApplication) -> None:
-    """Pin 6: the word shows on the revert pill and the preview highlights its span."""
+    """Pin 6: the word shows on the revert pill and the preview underlines the unknown runs."""
     dialog = _dialog(SAMPLE)
     assert _child(dialog, QPushButton, "wordRevertButton").text() == "bark"
     assert _child(dialog, QLabel, "wordCounterLabel").text() == "Word 1 of 1"
     # 'bark' occupies characters 5..9 of 'dogs bark loudly'
-    assert _preview(dialog).currentWordSpan() == (5, 9)
+    assert _preview(dialog).unknownSpans() == [(5, 9)]
+
+
+# ******************************************************************************
+def testPreviewUnderlinesEveryUnknownWord(app: QApplication) -> None:
+    """Every unknown word carries a wavy spell-check underline in the palette colour."""
+    dialog = _dialog(SAMPLE)  # 'dogs bark loudly': only 'bark' is unknown
+    preview = _preview(dialog)
+    assert preview.unknownSpans() == [(5, 9)]
+    cursor = QTextCursor(preview.document())
+    cursor.setPosition(6)  # inside 'bark'
+    fmt = cursor.charFormat()
+    assert fmt.underlineStyle() == QTextCharFormat.UnderlineStyle.SpellCheckUnderline
+    assert fmt.underlineColor() == QColor("#B22222")
+
+
+# ******************************************************************************
+def testCorrectingAWordRemovesItsUnderline(app: QApplication) -> None:
+    """A corrected (now known) word loses its underline; the rest keep theirs."""
+    dialog = _dialog([(0, 5, "xy zz")], _PillMakesKnownHost())  # 'xy' suggests the known 'run'
+    preview = _preview(dialog)
+    assert preview.unknownSpans() == [(0, 2), (3, 5)]  # both underlined
+    _pills(dialog)[0].click()  # apply 'run' -> 'xy' becomes known
+    assert len(preview.unknownSpans()) == 1  # only 'zz' remains underlined
+    cursor = QTextCursor(preview.document())
+    cursor.setPosition(1)  # inside 'run' (corrected, now known)
+    assert cursor.charFormat().underlineStyle() == QTextCharFormat.UnderlineStyle.NoUnderline
 
 
 # ******************************************************************************
