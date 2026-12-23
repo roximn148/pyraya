@@ -28,9 +28,11 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QFontMetrics,
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPalette,
     QPen,
     QResizeEvent,
     QTextDocument,
@@ -41,12 +43,12 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractButton,
     QDialog,
+    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
-    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -215,6 +217,24 @@ def gapRenders(gap: SpaceToken) -> bool:
     if gap.kind is SpaceTokenKind.INSERTED:
         return gap.on
     return not gap.on
+
+
+# ******************************************************************************
+@dataclass(frozen=True)
+class GapSpan:
+    """One gap's character span in the preview's rendered text.
+
+    Attributes:
+        start: the span's start character offset.
+        end: the span's end character offset; ``start == end`` for an off gap
+            (a zero-length span at the merge boundary between two words).
+        kind: the gap's :class:`SpaceTokenKind` — it drives the marker shape
+            the preview paints for the gap.
+    """
+
+    start: int
+    end: int
+    kind: SpaceTokenKind
 
 
 # ******************************************************************************
@@ -396,9 +416,6 @@ class _Phase1Palette:
     tokenInserted: QColor
     tokenRemoved: QColor
     currentWord: QColor
-    stepDone: QColor
-    stepActive: QColor
-    stepPending: QColor
 
 
 _PALETTE = _Phase1Palette(
@@ -408,11 +425,8 @@ _PALETTE = _Phase1Palette(
     tierTintAlpha=40,
     tokenLocked=QColor(0x9C, 0xA3, 0xAF),
     tokenInserted=QColor(0x4F, 0x9D, 0x4F),
-    tokenRemoved=QColor(0xE8, 0x8A, 0x1A),
+    tokenRemoved=QColor(0xE8, 0x5D, 0x75),
     currentWord=QColor(0x3B, 0x82, 0xF6, 60),
-    stepDone=QColor(0x6B, 0x72, 0x80),
-    stepActive=QColor(0x1D, 0x4E, 0x89),
-    stepPending=QColor(0x9C, 0xA3, 0xAF),
 )
 
 
@@ -540,14 +554,62 @@ class ToggleSwitch(QAbstractButton):
 
 
 # ******************************************************************************
-# Hit-test / scroll tuning for the segment preview (spec §7: build-time
-# tunable — the committed pins are structural).
+# Preview tuning for the segment preview (spec §7: build-time tunable — the
+# committed pins are structural): hit-test tolerances, the scroll step, the
+# render-font scale, and the space-glyph geometry.
 _TOKEN_HIT_X_TOLERANCE = 4  # px: a rendered gap hits within its span ± this
 _ZERO_GAP_HIT_X_TOLERANCE = 6  # px: a zero-length (off) gap hits within ± this
 _TOKEN_Y_TOLERANCE = 6  # px: a click's y must be within this of a line's band
 _WHEEL_SCROLL_DIVISOR = 3  # angleDelta units per px of horizontal scroll
-_MARKER_INSET = 2  # px: the marker's inset from the line's bottom edge
-_MARKER_RADIUS = 3  # px: the zero-length gap's hollow-marker radius
+_PREVIEW_FONT_SCALE = 1.7  # the preview run renders at this multiple of the editor font
+_GLYPH_V_INSET = 3  # px: the space glyph's inset from the line band's top/bottom
+_GLYPH_MIN_WIDTH = 6  # px: the narrowest space glyph (an off gap's marker)
+_GLYPH_DOT_RADIUS = 2.5  # px: the locked-space dot's radius
+
+
+# ******************************************************************************
+def _drawSpaceGlyph(
+    painter: QPainter,
+    kind: SpaceTokenKind,
+    center: QPointF,
+    height: float,
+    width: float,
+) -> None:
+    """Draw one space kind's marker glyph centred on *center*.
+
+    The three space kinds draw distinct shapes so the preview and its legend
+    read at a glance: LOCKED a small grey dot, INSERTED a green rounded
+    capsule, REMOVED a pink-red dashed vertical bar. *height* is the glyph's
+    vertical extent and *width* its horizontal extent; the LOCKED dot ignores
+    both and draws at a fixed radius.
+
+    Args:
+        painter: the painter to draw with.
+        kind: the space kind whose shape to draw.
+        center: the glyph's centre point.
+        height: the glyph's vertical extent in pixels.
+        width: the glyph's horizontal extent in pixels.
+    """
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if kind is SpaceTokenKind.LOCKED:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_PALETTE.tokenLocked)
+        painter.drawEllipse(center, _GLYPH_DOT_RADIUS, _GLYPH_DOT_RADIUS)
+    elif kind is SpaceTokenKind.INSERTED:
+        rect = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
+        radius = min(width, height) / 2
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(_PALETTE.tokenInserted, 2))
+        painter.drawRoundedRect(rect, radius, radius)
+    else:  # REMOVED
+        pen = QPen(_PALETTE.tokenRemoved, 2)
+        pen.setStyle(Qt.PenStyle.DashLine)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.drawLine(
+            QPointF(center.x(), center.y() - height / 2),
+            QPointF(center.x(), center.y() + height / 2),
+        )
 
 
 # ******************************************************************************
@@ -579,7 +641,7 @@ class SegmentPreviewWidget(QWidget):
         super().__init__(parent)
         self.setObjectName("segmentPreview")
         self._text = ""
-        self._gapSpans: list[tuple[int, int]] = []
+        self._gapSpans: list[GapSpan] = []
         self._currentWord: tuple[int, int] | None = None
         self._scrollOffset = 0
         self._doc = QTextDocument(self)
@@ -587,25 +649,24 @@ class SegmentPreviewWidget(QWidget):
         options.setWrapMode(QTextOption.WrapMode.WordWrap)
         self._doc.setDefaultTextOption(options)
         self._doc.setDocumentMargin(0.0)
-        self._doc.setDefaultFont(self.font())
-        self._doc.setTextWidth(float(self.width()))
+        self._applyFont()
 
     # ------------------------------------------------------------------ state
 
     def setRender(
         self,
         text: str,
-        gapSpans: Sequence[tuple[int, int]],
+        gapSpans: Sequence[GapSpan],
         currentWord: tuple[int, int] | None,
     ) -> None:
         """Render *text* as the phrase's preview.
 
         Args:
             text: the rendered phrase text.
-            gapSpans: one ``(start, end)`` character span per gap in the
-                rendered text — a rendering gap's whitespace span
-                (``start < end``); an off gap is zero-length at its boundary
-                (``start == end``).
+            gapSpans: one :class:`GapSpan` per gap in the rendered text — a
+                rendering gap's whitespace span (``start < end``); an off gap
+                is zero-length at its boundary (``start == end``). Each span's
+                ``kind`` drives the marker shape drawn for the gap.
             currentWord: the character span to highlight, or `None`.
         """
         self._text = text
@@ -623,7 +684,7 @@ class SegmentPreviewWidget(QWidget):
         """The current-word span last passed to :meth:`setRender`."""
         return self._currentWord
 
-    def gapSpans(self) -> list[tuple[int, int]]:
+    def gapSpans(self) -> list[GapSpan]:
         """The gap spans last passed to :meth:`setRender`."""
         return list(self._gapSpans)
 
@@ -641,14 +702,19 @@ class SegmentPreviewWidget(QWidget):
         layout = self._doc.firstBlock().layout()
         if layout is None or not 0 <= gapIndex < len(self._gapSpans):
             return QPointF(0.0, 0.0)
-        start, _end = self._gapSpans[gapIndex]
-        # The gap's first character sits at ``start`` (an off gap at the
-        # boundary just before ``start``); its marker centres under it.
-        cursor = layout.lineForTextPosition(start)
+        span = self._gapSpans[gapIndex]
+        cursor = layout.lineForTextPosition(span.start)
         if cursor is None or not cursor.isValid():
             return QPointF(0.0, 0.0)
-        x, _y = cast("tuple[float, float]", cursor.cursorToX(start))
-        y = cursor.position().y() + cursor.height() - _MARKER_INSET
+        # The glyph centres on the gap: across its rendered whitespace when the
+        # gap renders, at the merge boundary when it is off.
+        x1, _y1 = cast("tuple[float, float]", cursor.cursorToX(span.start))
+        if span.start < span.end:
+            x2, _y2 = cast("tuple[float, float]", cursor.cursorToX(span.end))
+            x = (x1 + x2) / 2
+        else:
+            x = x1
+        y = cursor.position().y() + cursor.height() / 2
         return QPointF(x - self._scrollOffset, y)
 
     def horizontalScrollOffset(self) -> int:
@@ -676,10 +742,29 @@ class SegmentPreviewWidget(QWidget):
         if event.type() == QEvent.Type.FontChange:
             self._applyFont()
 
+    def _renderFont(self) -> QFont:
+        """The document's render font: the widget font scaled up for the preview.
+
+        Returns:
+            A copy of the widget's font at :data:`_PREVIEW_FONT_SCALE` times
+            its size (point or pixel), so the preview run reads larger than the
+            editor while the widget's own font stays the editor's base.
+        """
+        base = self.font()
+        scaled = QFont(base)
+        if base.pointSizeF() > 0:
+            scaled.setPointSizeF(base.pointSizeF() * _PREVIEW_FONT_SCALE)
+        elif base.pixelSize() > 0:
+            scaled.setPixelSize(max(1, round(base.pixelSize() * _PREVIEW_FONT_SCALE)))
+        return scaled
+
     def _applyFont(self) -> None:
-        """Push the widget's font into the document and re-lay out."""
-        self._doc.setDefaultFont(self.font())
+        """Push the scaled render font into the document, guard one line of
+        height, and re-lay out."""
+        renderFont = self._renderFont()
+        self._doc.setDefaultFont(renderFont)
         self._relayout()
+        self.setMinimumHeight(QFontMetrics(renderFont).height())
         self.update()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -739,7 +824,8 @@ class SegmentPreviewWidget(QWidget):
         if layout is None:
             return None
         for gapIndex in range(len(self._gapSpans)):
-            start, end = self._gapSpans[gapIndex]
+            span = self._gapSpans[gapIndex]
+            start, end = span.start, span.end
             cursor = layout.lineForTextPosition(start)
             if cursor is None or not cursor.isValid():
                 continue
@@ -800,6 +886,11 @@ class SegmentPreviewWidget(QWidget):
             layout = block.layout()
             if layout is not None:
                 self._paintGapMarkers(painter, layout, y, offset)
+                # ``QTextLayout.draw`` paints the run in the painter's current
+                # pen colour, so reset it to the window text colour — the last
+                # space glyph may have left the pen as ``NoPen`` (the locked
+                # dot) or a kind colour, which would swallow or tint the text.
+                painter.setPen(QPen(self.palette().color(QPalette.ColorRole.WindowText)))
                 layout.draw(painter, QPointF(0.0, y) + offset)
                 y += layout.boundingRect().height()
             block = block.next()
@@ -834,7 +925,12 @@ class SegmentPreviewWidget(QWidget):
         y: float,
         offset: QPointF,
     ) -> None:
-        """Draw the rendered/off marker for every gap on this layout.
+        """Draw each gap's space-kind glyph on this layout.
+
+        The glyph's shape is fixed by the gap's :class:`SpaceTokenKind` (green
+        capsule / pink-red dashed bar / grey dot); its width follows whether
+        the gap's whitespace renders — a rendering gap's capsule spans its
+        whitespace, an off gap draws narrow at the merge boundary.
 
         Args:
             painter: the painter to draw with.
@@ -842,32 +938,60 @@ class SegmentPreviewWidget(QWidget):
             y: the layout's top in widget coordinates.
             offset: the horizontal-scroll shift applied to the run.
         """
-        for start, end in self._gapSpans:
-            cursor = layout.lineForTextPosition(start)
+        for span in self._gapSpans:
+            cursor = layout.lineForTextPosition(span.start)
             if cursor is None or not cursor.isValid():
                 continue
-            x, _lineY = cast("tuple[float, float]", cursor.cursorToX(start))
-            bandBottom = y + cursor.position().y() + cursor.height()
-            if start == end:
-                # Off gap: a hollow marker at the boundary.
-                pen = QPen(_PALETTE.tokenRemoved)
-                radius = _MARKER_RADIUS
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(pen)
-                painter.drawEllipse(
-                    QPointF(x + offset.x(), bandBottom - _MARKER_INSET - radius),
-                    2 * radius,
-                    2 * radius,
-                )
+            x1, _lineY = cast("tuple[float, float]", cursor.cursorToX(span.start))
+            bandTop = y + cursor.position().y()
+            bandHeight = cursor.height()
+            if span.start < span.end:
+                x2, _lineY2 = cast("tuple[float, float]", cursor.cursorToX(span.end))
+                centerX = (x1 + x2) / 2
+                glyphWidth = max(x2 - x1, float(_GLYPH_MIN_WIDTH))
             else:
-                # Rendered gap: an underline across the span.
-                pen = QPen(_PALETTE.tokenInserted)
-                last, _lineY2 = cast("tuple[float, float]", cursor.cursorToX(end))
-                painter.setPen(pen)
-                painter.drawLine(
-                    QPointF(x + offset.x(), bandBottom - _MARKER_INSET),
-                    QPointF(last + offset.x(), bandBottom - _MARKER_INSET),
-                )
+                centerX = x1
+                glyphWidth = float(_GLYPH_MIN_WIDTH)
+            centerY = bandTop + bandHeight / 2
+            glyphHeight = max(1.0, bandHeight - 2 * _GLYPH_V_INSET)
+            _drawSpaceGlyph(
+                painter,
+                span.kind,
+                QPointF(centerX + offset.x(), centerY),
+                glyphHeight,
+                glyphWidth,
+            )
+
+
+# ******************************************************************************
+class _LegendGlyph(QWidget):
+    """A small custom-painted glyph showing one space kind's marker shape.
+
+    The legend pairs each glyph with its label so the three space kinds read
+    at a glance, mirroring the shapes the preview paints over the gaps.
+    """
+
+    def __init__(self, kind: SpaceTokenKind, parent: QWidget | None = None) -> None:
+        """Build a glyph for *kind*.
+
+        Args:
+            kind: the space kind whose shape to draw.
+            parent: the optional parent widget.
+        """
+        super().__init__(parent)
+        self._kind = kind
+        self.setFixedSize(18, 18)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        """Paint the kind's glyph centred in the widget."""
+        painter = QPainter(self)
+        _drawSpaceGlyph(
+            painter,
+            self._kind,
+            QPointF(self.width() / 2, self.height() / 2),
+            float(self.height()) - 6.0,
+            8.0,
+        )
 
 
 # ******************************************************************************
@@ -995,60 +1119,69 @@ class ProofreadSegmentDialog(QDialog):
         navBar.addWidget(self._navNext)
         root.addLayout(navBar)
 
-        # Stepper: two status labels (status logic lands in Task 9).
-        stepper = QHBoxLayout()
-        self._stepOneLabel = QLabel("① Segment", self)
-        self._stepOneLabel.setObjectName("stepOneLabel")
-        stepper.addWidget(self._stepOneLabel)
-        stepper.addStretch()
-        self._stepTwoLabel = QLabel("② Correct words", self)
-        self._stepTwoLabel.setObjectName("stepTwoLabel")
-        stepper.addWidget(self._stepTwoLabel)
-        root.addLayout(stepper)
-
-        # Original: the phrase's original text, read-only and verbatim, with
-        # the auto-segmentation toggle riding on the same row (right end).
-        originalRow = QHBoxLayout()
-        originalRow.addWidget(QLabel("Original", self))
+        # Original Text: the label with the read-only original text beneath it.
+        originalSection = QVBoxLayout()
+        originalSection.addWidget(QLabel("Original Text:", self))
         self._originalEdit = QLineEdit(self)
         self._originalEdit.setObjectName("originalEdit")
         self._originalEdit.setReadOnly(True)
-        originalRow.addWidget(self._originalEdit)
-        originalRow.addWidget(QLabel("Auto-Segmentation:", self))
-        self._autoSegCheck = ToggleSwitch(self)
+        originalSection.addWidget(self._originalEdit)
+        root.addLayout(originalSection)
+
+        # 1. Segmentation: the preview section — the 'Preview' label with the
+        # auto-segmentation toggle, the one shaped text run, and the legend —
+        # grouped under the step-1 label (the stepper row is gone; the two
+        # group-box labels now carry the step numbering).
+        self._segmentGroup = QGroupBox("1. Segmentation", self)
+        self._segmentGroup.setObjectName("segmentGroup")
+        segLayout = QVBoxLayout()
+        self._segmentGroup.setLayout(segLayout)
+
+        # Preview row: the 'Preview' label with the auto-segmentation toggle
+        # riding on the right.
+        previewRow = QHBoxLayout()
+        previewRow.addWidget(QLabel("Preview", self._segmentGroup))
+        previewRow.addStretch()
+        previewRow.addWidget(QLabel("Auto-Segmentation:", self._segmentGroup))
+        self._autoSegCheck = ToggleSwitch(self._segmentGroup)
         self._autoSegCheck.setObjectName("autoSegCheck")
         self._autoSegCheck.setChecked(True)  # default on; wired in _buildWordReview
-        originalRow.addWidget(self._autoSegCheck)
-        root.addLayout(originalRow)
+        previewRow.addWidget(self._autoSegCheck)
+        segLayout.addLayout(previewRow)
 
         # Preview: the one shaped text run (takes the extra vertical space).
-        self._preview = SegmentPreviewWidget(self)
-        root.addWidget(self._preview, 1)
+        self._preview = SegmentPreviewWidget(self._segmentGroup)
+        segLayout.addWidget(self._preview, 1)
 
-        # Legend: three static swatches explaining the token states.
+        # Legend: three static glyphs explaining the space kinds' shapes.
         legendRow = QHBoxLayout()
         legendRow.addStretch()
-        legendRow.addWidget(
-            self._makeSwatch("legendLocked", _PALETTE.tokenLocked, "original space")
-        )
-        legendRow.addWidget(self._makeSwatch("legendInserted", _PALETTE.tokenInserted, "inserted"))
-        legendRow.addWidget(self._makeSwatch("legendRemoved", _PALETTE.tokenRemoved, "removed"))
+        for kind, text in (
+            (SpaceTokenKind.INSERTED, "Inserted Space (ON)"),
+            (SpaceTokenKind.REMOVED, "Removed Split (OFF)"),
+            (SpaceTokenKind.LOCKED, "Original Space (Locked)"),
+        ):
+            legendRow.addWidget(_LegendGlyph(kind, self._segmentGroup))
+            legendRow.addWidget(QLabel(text, self._segmentGroup))
         legendRow.addStretch()
-        root.addLayout(legendRow)
+        segLayout.addLayout(legendRow)
+        root.addWidget(self._segmentGroup)
 
-        # Unknown words: the word-review group (contents land in Tasks 6–7).
-        self._unknownGroup = QGroupBox("Unknown words", self)
+        # 2. Spell Check: the word-review group (contents land in Tasks 6–7).
+        # A form layout aligns the row labels ("Word:", "Suggestion(s):",
+        # "Manual Edit:") in a column with their fields to the right.
+        self._unknownGroup = QGroupBox("2. Spell Check", self)
         self._unknownGroup.setObjectName("unknownGroup")
-        self._unknownGroup.setLayout(QVBoxLayout())
+        self._unknownGroup.setLayout(QFormLayout())
         root.addWidget(self._unknownGroup)
 
-        # Footer: Reset Phrase / Cancel / Commit All (Commit gated in Task 9).
+        # Footer: Reset Phrase (left) / Cancel / Commit All (right).
         footer = QHBoxLayout()
-        footer.addStretch()
         self._resetButton = QPushButton("Reset Phrase", self)
         self._resetButton.setObjectName("resetButton")
         self._resetButton.clicked.connect(self._resetPhrase)
         footer.addWidget(self._resetButton)
+        footer.addStretch()
         self._cancelButton = QPushButton("Cancel", self)
         self._cancelButton.setObjectName("cancelButton")
         self._cancelButton.clicked.connect(self.reject)
@@ -1064,13 +1197,6 @@ class ProofreadSegmentDialog(QDialog):
         # the unknown group, plus the auto-seg / token-toggle wiring. Built last
         # so the auto-seg checkbox's initial setChecked does not fire its handler.
         self._buildWordReview()
-
-    def _makeSwatch(self, objectName: str, color: QColor, text: str) -> QLabel:
-        """Build one legend swatch: a coloured square glyph + its label."""
-        label = QLabel(f"<span style='color:{color.name()}'>\u25a0</span> {text}", self)
-        label.setObjectName(objectName)
-        label.setTextFormat(Qt.TextFormat.RichText)
-        return label
 
     # ----------------------------------------------------------- navigation
 
@@ -1093,10 +1219,10 @@ class ProofreadSegmentDialog(QDialog):
         """Refresh the counter, Original edit, nav enablement, and preview."""
         count = len(self._phraseStates)
         if count:
-            self._phraseCounterLabel.setText(f"Phrase {self._currentIndex + 1} of {count}")
+            self._phraseCounterLabel.setText(f"Document Phrase {self._currentIndex + 1} of {count}")
             self._originalEdit.setText(self._phraseStates[self._currentIndex].original)
         else:
-            self._phraseCounterLabel.setText("Phrase 0 of 0")
+            self._phraseCounterLabel.setText("Document Phrase 0 of 0")
             self._originalEdit.setText("")
         self._navPrev.setEnabled(self._currentIndex > 0)
         self._navNext.setEnabled(self._currentIndex < count - 1)
@@ -1118,11 +1244,13 @@ class ProofreadSegmentDialog(QDialog):
         text = previewText(state.words, state.gaps)
         self._preview.setRender(text, self._gapSpans(state), self._currentWordSpan)
 
-    def _gapSpans(self, state: _PhraseState) -> list[tuple[int, int]]:
-        """One ``(start, end)`` character span per gap in the rendered text.
+    def _gapSpans(self, state: _PhraseState) -> list[GapSpan]:
+        """One :class:`GapSpan` per gap in the rendered text.
 
         A rendering gap's span is its whitespace run; an off gap is a
-        zero-length span at the boundary between its two words.
+        zero-length span at the boundary between its two words. Each span
+        carries the gap's :class:`SpaceTokenKind` so the preview draws the
+        matching shape.
 
         Args:
             state: the current phrase's state.
@@ -1130,57 +1258,18 @@ class ProofreadSegmentDialog(QDialog):
         Returns:
             the gap spans in gap order.
         """
-        spans: list[tuple[int, int]] = []
+        spans: list[GapSpan] = []
         pos = 0
         for i, word in enumerate(state.words):
             pos += len(word)
             if i < len(state.gaps):
                 gap = state.gaps[i]
                 if gapRenders(gap):
-                    spans.append((pos, pos + len(gap.text)))
+                    spans.append(GapSpan(pos, pos + len(gap.text), gap.kind))
                     pos += len(gap.text)
                 else:
-                    spans.append((pos, pos))  # zero-length at the boundary
+                    spans.append(GapSpan(pos, pos, gap.kind))  # zero-length boundary
         return spans
-
-    # -------------------------------------------------------------- stepper
-
-    def _refreshStepper(self) -> None:
-        """Update the two step labels' status text and active emphasis.
-
-        ① is done when the phrase carries no INSERTED/REMOVED gap or word review
-        has started; ② is done when every unknown word is reviewed (vacuously at
-        zero). The ``(reviewed/total)`` count is advisory (spec §6.4). Only the
-        first unfinished step carries emphasis; done and pending labels stay plain.
-        """
-        state = self._currentState()
-        if state is None:
-            self._stepOneLabel.setText("① Segment")
-            self._stepTwoLabel.setText("② Correct words")
-            self._stepOneLabel.setStyleSheet("")
-            self._stepTwoLabel.setStyleSheet("")
-            return
-        hasSegGaps = any(g.kind is not SpaceTokenKind.LOCKED for g in state.gaps)
-        oneDone = (not hasSegGaps) or state.reviewed > 0
-        total = len(self._unknownRuns)
-        reviewed = state.reviewed
-        twoDone = reviewed >= total
-        self._stepOneLabel.setText("① Segment ✓" if oneDone else "① Segment")
-        if total == 0:
-            self._stepTwoLabel.setText("② Correct words ✓")
-        elif reviewed == 0:
-            self._stepTwoLabel.setText("② Correct words")
-        else:
-            self._stepTwoLabel.setText(f"② Correct words ({reviewed}/{total})")
-        # The first unfinished step carries the emphasis; later steps stay plain.
-        self._stepOneLabel.setStyleSheet(self._stepStyleSheet(not oneDone))
-        self._stepTwoLabel.setStyleSheet(self._stepStyleSheet(oneDone and not twoDone))
-
-    def _stepStyleSheet(self, active: bool) -> str:
-        """The active step's emphasis stylesheet (empty when not active)."""
-        if not active:
-            return ""
-        return f"color: {_PALETTE.stepActive.name()}; font-weight: bold;"
 
     # ---------------------------------------------------------------- reset
 
@@ -1211,88 +1300,88 @@ class ProofreadSegmentDialog(QDialog):
         return self._phraseStates[self._currentIndex]
 
     def _buildWordReview(self) -> None:
-        """Build the whole word-review surface inside the unknown group.
+        """Build the whole word-review surface inside the Spell Check group.
 
-        The current-word display + word nav, the suggestion pill row with the
-        Learn Word button at its right end, the Manual Edit box, the
-        Skip/Accept actions, and the (initially empty) learn-feedback label;
-        then wires the auto-seg toggle, the preview's token toggles, and the
-        Manual Edit box.
+        The group is a :class:`QFormLayout`: a 'Word:' row (the current word
+        with the word counter and Prev/Next nav riding on its right), a
+        'Suggestion(s):' row holding the compact pill row, a 'Manual Edit:' row
+        (box + the Learn Word button), a full-width right-aligned Skip/Accept
+        row, and the (initially empty) learn-feedback label; then wires the
+        auto-seg toggle, the preview's token toggles, and the Manual Edit box.
 
         Built at the end of :meth:`_buildUi` so the auto-seg toggle's initial
         ``setChecked`` (done in :meth:`_buildUi`) does not fire its handler.
         """
         groupLayout = self._unknownGroup.layout()
-        assert isinstance(groupLayout, QVBoxLayout)
-        wordRow = QHBoxLayout()
+        assert isinstance(groupLayout, QFormLayout)
+
+        # Row 1 — Word: the current word (bold), with the word counter and the
+        # Prev/Next nav riding on the right of the same row.
+        wordField = QWidget(self._unknownGroup)
+        wordFieldLayout = QHBoxLayout(wordField)
+        wordFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._currentWordLabel = QLabel("", self._unknownGroup)
         self._currentWordLabel.setObjectName("currentWordLabel")
         emphasised = self._currentWordLabel.font()
         emphasised.setBold(True)
         self._currentWordLabel.setFont(emphasised)
-        wordRow.addWidget(self._currentWordLabel)
-        wordRow.addStretch()
+        wordFieldLayout.addWidget(self._currentWordLabel)
+        wordFieldLayout.addStretch()
         self._wordCounterLabel = QLabel("", self._unknownGroup)
         self._wordCounterLabel.setObjectName("wordCounterLabel")
-        wordRow.addWidget(self._wordCounterLabel)
+        wordFieldLayout.addWidget(self._wordCounterLabel)
         self._wordPrev = QPushButton("Prev", self._unknownGroup)
         self._wordPrev.setObjectName("wordPrev")
         self._wordPrev.clicked.connect(self._prevWord)
-        wordRow.addWidget(self._wordPrev)
+        wordFieldLayout.addWidget(self._wordPrev)
         self._wordNext = QPushButton("Next", self._unknownGroup)
         self._wordNext.setObjectName("wordNext")
         self._wordNext.clicked.connect(self._nextWord)
-        wordRow.addWidget(self._wordNext)
-        groupLayout.addLayout(wordRow)
+        wordFieldLayout.addWidget(self._wordNext)
+        groupLayout.addRow(QLabel("Word:", self._unknownGroup), wordField)
 
-        # Suggestion pills + Learn Word: one horizontal row — the pill scroll
-        # area takes the space and the Learn button sits fixed at the right end
-        # (the reference places '+ Learn Word' beside the pills).
-        pillRow = QHBoxLayout()
-        pillRow.setContentsMargins(0, 0, 0, 0)
-        self._suggestionScroll = QScrollArea(self._unknownGroup)
-        self._suggestionScroll.setObjectName("suggestionScroll")
-        self._suggestionScroll.setWidgetResizable(True)
-        self._suggestionScroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._suggestionScroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._pillRow = QWidget()
+        # Row 2 — Suggestion(s): the compact pill row; a trailing stretch keeps
+        # the pills at the left (Learn Word sits on the Manual Edit row instead).
+        self._pillRow = QWidget(self._unknownGroup)
         self._pillRow.setObjectName("suggestionRow")
         self._pillRowLayout = QHBoxLayout(self._pillRow)
         self._pillRowLayout.setContentsMargins(0, 0, 0, 0)
-        self._suggestionScroll.setWidget(self._pillRow)
-        pillRow.addWidget(self._suggestionScroll, 1)
+        self._pillRowLayout.addStretch()  # keeps the pills compact at the left
+        groupLayout.addRow(QLabel("Suggestion(s):", self._unknownGroup), self._pillRow)
+
+        # Row 3 — Manual Edit: the box, with the Learn Word button on the right.
+        manualField = QWidget(self._unknownGroup)
+        manualFieldLayout = QHBoxLayout(manualField)
+        manualFieldLayout.setContentsMargins(0, 0, 0, 0)
+        self._manualEdit = QLineEdit(self._unknownGroup)
+        self._manualEdit.setObjectName("manualEdit")
+        manualFieldLayout.addWidget(self._manualEdit)
         self._learnButton = QPushButton("+ Learn Word", self._unknownGroup)
         self._learnButton.setObjectName("learnButton")
         self._learnButton.setEnabled(False)  # gated on a current word + non-blank box
         self._learnButton.clicked.connect(self._learnCurrentWord)
-        pillRow.addWidget(self._learnButton)
-        groupLayout.addLayout(pillRow)
+        manualFieldLayout.addWidget(self._learnButton)
+        groupLayout.addRow(QLabel("Manual Edit:", self._unknownGroup), manualField)
 
-        # Manual Edit: the free-form box feeding Accept and Learn.
-        manualRow = QHBoxLayout()
-        manualRow.addWidget(QLabel("Manual edit", self._unknownGroup))
-        self._manualEdit = QLineEdit(self._unknownGroup)
-        self._manualEdit.setObjectName("manualEdit")
-        manualRow.addWidget(self._manualEdit)
-        groupLayout.addLayout(manualRow)
-
-        # Actions: Skip / Accept Change (Learn Word moved to the pill row).
-        actionRow = QHBoxLayout()
-        actionRow.addStretch()
+        # Row 4 — Skip / Accept Change, right-aligned (spans the full row).
+        actionRow = QWidget(self._unknownGroup)
+        actionLayout = QHBoxLayout(actionRow)
+        actionLayout.setContentsMargins(0, 0, 0, 0)
+        actionLayout.addStretch()
         self._skipButton = QPushButton("Skip", self._unknownGroup)
         self._skipButton.setObjectName("skipButton")
         self._skipButton.clicked.connect(self._skipCurrentWord)
-        actionRow.addWidget(self._skipButton)
+        actionLayout.addWidget(self._skipButton)
         self._acceptButton = QPushButton("Accept Change", self._unknownGroup)
         self._acceptButton.setObjectName("acceptButton")
         self._acceptButton.clicked.connect(self._acceptCurrentWord)
-        actionRow.addWidget(self._acceptButton)
-        groupLayout.addLayout(actionRow)
+        actionLayout.addWidget(self._acceptButton)
+        groupLayout.addRow(actionRow)
 
-        # Learn feedback: the inline failure surface (Task 8 fills it).
+        # Row 5 — learn feedback: the inline failure surface (Task 8 fills it).
         self._learnFeedback = QLabel("", self._unknownGroup)
         self._learnFeedback.setObjectName("learnFeedback")
-        groupLayout.addWidget(self._learnFeedback)
+        groupLayout.addRow(self._learnFeedback)
 
         self._autoSegCheck.toggled.connect(self._onAutoSegToggled)
         self._preview.tokenToggled.connect(self._onTokenToggled)
@@ -1301,16 +1390,14 @@ class ProofreadSegmentDialog(QDialog):
     def _rederive(self) -> None:
         """Re-derive everything after a state change.
 
-        Resets the review inputs, refreshes the derived auto-seg state, the
-        word review, the preview, the stepper, and the Commit gate — in that
-        order, so the current-word highlight span is fresh before the preview
-        consumes it and the stepper reads the fresh unknown-word count.
+        Resets the review inputs, then refreshes the derived auto-seg state,
+        the word review, the preview, and the Commit gate — in that order, so
+        the current-word highlight span is fresh before the preview consumes it.
         """
         self._resetWordReviewInputs()
         self._refreshAutoSegState()
         self._refreshWordReview()
         self._refreshPreview()
-        self._refreshStepper()
         self._refreshCommitGate()
 
     def _onTokenToggled(self, index: int) -> None:
@@ -1472,7 +1559,9 @@ class ProofreadSegmentDialog(QDialog):
             return
         for option in self.host.suggestions(word):
             pill = SuggestionPill(option, self._pillRow)
-            self._pillRowLayout.addWidget(pill)
+            # Insert before the trailing stretch so the pills stay compact and
+            # left-ordered (the stretch must remain the row's last item).
+            self._pillRowLayout.insertWidget(self._pillRowLayout.count() - 1, pill)
             pill.chosen.connect(self._onPillChosen)
 
     def _onPillChosen(self, text: str) -> None:

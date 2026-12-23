@@ -11,7 +11,7 @@ from collections.abc import Generator, Sequence
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QFont, QMouseEvent, QWheelEvent
+from PySide6.QtGui import QColor, QFont, QImage, QMouseEvent, QPalette, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -22,6 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from pyraya.segment_dialog import (
+    _PALETTE,
+    _PREVIEW_FONT_SCALE,
+    GapSpan,
     MockProofreadHost,
     ProofreadHost,
     ProofreadSegmentDialog,
@@ -166,7 +169,8 @@ def testPreviewIsOneShapedRun(app: QApplication) -> None:
     """The whole phrase is one block whose layout is one QTextLayout run."""
     preview = SegmentPreviewWidget()
     preview.resize(400, 100)
-    preview.setRender("dogs bark loudly", [(4, 5), (9, 10)], (5, 9))
+    spans = [GapSpan(4, 5, SpaceTokenKind.INSERTED), GapSpan(9, 10, SpaceTokenKind.LOCKED)]
+    preview.setRender("dogs bark loudly", spans, (5, 9))
     doc = preview.document()
     blocks = []
     blk = doc.firstBlock()
@@ -181,7 +185,7 @@ def testPreviewIsOneShapedRun(app: QApplication) -> None:
     assert blocks[0].text() == "dogs bark loudly"
     assert preview.renderedText() == "dogs bark loudly"
     assert preview.currentWordSpan() == (5, 9)
-    assert preview.gapSpans() == [(4, 5), (9, 10)]
+    assert preview.gapSpans() == spans
 
 
 # ******************************************************************************
@@ -189,7 +193,10 @@ def testPreviewWrapsAtWordBoundaries(app: QApplication) -> None:
     """A narrow widget wraps the phrase into multiple centred lines."""
     preview = SegmentPreviewWidget()
     preview.resize(120, 200)
-    spans = [(4, 5), (9, 10), (16, 17), (20, 21), (25, 26), (31, 32), (34, 35)]
+    spans = [
+        GapSpan(s, e, SpaceTokenKind.INSERTED)
+        for s, e in [(4, 5), (9, 10), (16, 17), (20, 21), (25, 26), (31, 32), (34, 35)]
+    ]
     preview.setRender("dogs bark loudly and more words to wrap", spans, None)
     doc = preview.document()
     doc.size()  # force layout
@@ -204,9 +211,14 @@ def testPreviewFontChangeRelayouts(app: QApplication) -> None:
     from PySide6.QtGui import QFont
 
     preview = SegmentPreviewWidget()
-    preview.resize(120, 400)
+    # Width chosen so the two (scaled) font sizes wrap to different line
+    # counts; at the old 120px both saturated at the same count.
+    preview.resize(200, 400)
     preview.setFont(QFont("Arial", 8))
-    spans = [(4, 5), (9, 10), (16, 17), (20, 21), (25, 26), (31, 32), (34, 35)]
+    spans = [
+        GapSpan(s, e, SpaceTokenKind.INSERTED)
+        for s, e in [(4, 5), (9, 10), (16, 17), (20, 21), (25, 26), (31, 32), (34, 35)]
+    ]
     preview.setRender("dogs bark loudly and more words to wrap", spans, None)
     doc = preview.document()
     doc.size()
@@ -236,7 +248,11 @@ def testPreviewHitTestFindsTheGapAndClickTogglesIt(app: QApplication) -> None:
     """A click at a gap's marker hit-tests that gap and emits tokenToggled."""
     preview = SegmentPreviewWidget()
     preview.resize(400, 100)
-    preview.setRender("dogs bark loudly", [(4, 5), (9, 10)], None)
+    preview.setRender(
+        "dogs bark loudly",
+        [GapSpan(4, 5, SpaceTokenKind.INSERTED), GapSpan(9, 10, SpaceTokenKind.LOCKED)],
+        None,
+    )
     fired: list[int] = []
     preview.tokenToggled.connect(fired.append)
     for index in (0, 1):
@@ -253,7 +269,11 @@ def testPreviewHitTestFindsZeroLengthGap(app: QApplication) -> None:
     preview.resize(400, 100)
     # gap 0 is off: zero-length span at the dogs|bark merge boundary;
     # gap 1 is the rendered whitespace of 'dogsbark loudly'
-    preview.setRender("dogsbark loudly", [(4, 4), (8, 9)], None)
+    preview.setRender(
+        "dogsbark loudly",
+        [GapSpan(4, 4, SpaceTokenKind.INSERTED), GapSpan(8, 9, SpaceTokenKind.LOCKED)],
+        None,
+    )
     pos = preview.gapPos(0)
     assert preview.tokenAt(pos.toPoint()) == 0
     assert preview.tokenAt(QPoint(5, 500)) is None  # far outside: no token
@@ -277,6 +297,99 @@ def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     )
     QApplication.sendEvent(preview, event)
     assert preview.horizontalScrollOffset() > 0  # test surface accessor
+
+
+# ******************************************************************************
+def testPreviewRendersAtScaledFont(app: QApplication) -> None:
+    """The preview run renders larger than the widget's base font."""
+    preview = SegmentPreviewWidget()
+    preview.setFont(QFont("Arial", 16))
+    docFont = preview.document().defaultFont()
+    assert docFont.pointSizeF() == pytest.approx(16 * _PREVIEW_FONT_SCALE, rel=0.01)
+    assert preview.font().pointSize() == 16  # the widget font stays the base
+
+
+# ******************************************************************************
+def testPreviewMinimumHeightGuardsOneLine(app: QApplication) -> None:
+    """The preview reserves at least one line of height; a bigger font raises it."""
+    preview = SegmentPreviewWidget()
+    preview.setFont(QFont("Arial", 16))
+    guard = preview.minimumHeight()
+    assert guard > 0
+    preview.setFont(QFont("Arial", 30))
+    assert preview.minimumHeight() > guard
+
+
+# ******************************************************************************
+def _imageHasColor(image: QImage, color: QColor, tolerance: int = 48) -> bool:
+    """Whether *image* holds at least one pixel close to *color*."""
+    for y in range(image.height()):
+        for x in range(image.width()):
+            px = image.pixelColor(x, y)
+            if (
+                abs(px.red() - color.red()) <= tolerance
+                and abs(px.green() - color.green()) <= tolerance
+                and abs(px.blue() - color.blue()) <= tolerance
+            ):
+                return True
+    return False
+
+
+# ******************************************************************************
+def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
+    """Each space kind paints its own colour: green / pink-red / grey."""
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    spans = [
+        GapSpan(3, 4, SpaceTokenKind.INSERTED),
+        GapSpan(7, 8, SpaceTokenKind.REMOVED),
+        GapSpan(11, 12, SpaceTokenKind.LOCKED),
+    ]
+    preview.setRender("aaa bbb ccc ddd", spans, None)
+    image = preview.grab().toImage()
+    assert _imageHasColor(image, _PALETTE.tokenInserted), "inserted (green) missing"
+    assert _imageHasColor(image, _PALETTE.tokenRemoved), "removed (pink/red) missing"
+    assert _imageHasColor(image, _PALETTE.tokenLocked), "locked (grey) missing"
+
+
+# ******************************************************************************
+def testPreviewRendersTheTextItself(app: QApplication) -> None:
+    """The phrase text is actually painted — the space glyphs' pens must not
+    swallow it (``QTextLayout.draw`` paints in the painter's current pen, and
+    the locked dot leaves it as ``NoPen``)."""
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    # The LOCKED gap is drawn last, leaving the pen as NoPen; the text must
+    # still render because the paint pass resets the pen before drawing it.
+    preview.setRender(
+        "dogs bark loudly",
+        [GapSpan(4, 5, SpaceTokenKind.INSERTED), GapSpan(9, 10, SpaceTokenKind.LOCKED)],
+        None,
+    )
+    image = preview.grab().toImage()
+    text_color = preview.palette().color(QPalette.ColorRole.WindowText)
+    assert _imageHasColor(image, text_color), "preview text not rendered"
+
+
+# ******************************************************************************
+def testDialogPassesGapKindsToThePreview(app: QApplication) -> None:
+    """The dialog's space-token kinds reach the preview's gap spans."""
+    dialog = _dialog(SAMPLE)  # phrase 0: INSERTED (dogs|bark) + LOCKED (bark|loudly)
+    preview = _preview(dialog)
+    spans = preview.gapSpans()
+    assert [s.kind for s in spans] == [SpaceTokenKind.INSERTED, SpaceTokenKind.LOCKED]
+    assert all(s.start < s.end for s in spans)  # both render
+
+
+# ******************************************************************************
+def testDialogRemovedGapIsZeroLengthInPreview(app: QApplication) -> None:
+    """A REMOVED token (space gone) reaches the preview as a zero-length span."""
+    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
+    preview = _preview(dialog)
+    spans = preview.gapSpans()
+    assert len(spans) == 1
+    assert spans[0].kind is SpaceTokenKind.REMOVED
+    assert spans[0].start == spans[0].end  # space gone -> boundary span
 
 
 # ******************************************************************************
@@ -311,7 +424,7 @@ def testDialogTitleDefaultsAndCounter(app: QApplication) -> None:
     assert dialog.itemCount() == 3
     assert dialog.currentIndex() == 0
     counter = _child(dialog, QLabel, "phraseCounterLabel")
-    assert counter.text() == "Phrase 1 of 3"
+    assert counter.text() == "Document Phrase 1 of 3"
 
 
 # ******************************************************************************
@@ -351,7 +464,7 @@ def testEmptyItemsOpensGracefully(app: QApplication) -> None:
     assert _child(dialog, QPushButton, "navNext").isEnabled() is False
     assert _child(dialog, QPushButton, "commitButton").isEnabled() is False
     counter = _child(dialog, QLabel, "phraseCounterLabel")
-    assert counter.text() == "Phrase 0 of 0"
+    assert counter.text() == "Document Phrase 0 of 0"
 
 
 # ******************************************************************************
@@ -670,38 +783,6 @@ def testLearnFailureShowsInlineFeedback(app: QApplication) -> None:
     assert _child(dialog, QLabel, "learnFeedback").text() != ""
     assert dialog.currentWord() == "bark"  # unchanged
     assert dialog.unknownWordCount() == 1
-
-
-# ******************************************************************************
-def testStepperStatusTransitions(app: QApplication) -> None:
-    """① completes when review starts or the phrase has no suggestions; ② counts."""
-    dialog = _dialog(SAMPLE)
-    one = _child(dialog, QLabel, "stepOneLabel")
-    two = _child(dialog, QLabel, "stepTwoLabel")
-    # phrase 1 has an INSERTED token: ① pending until review starts
-    assert one.text() == "① Segment"
-    assert two.text() == "② Correct words"
-    _child(dialog, QPushButton, "skipButton").click()  # review started
-    assert one.text() == "① Segment ✓"
-    assert two.text() == "② Correct words (1/1)"  # advisory count while active
-    # a phrase with no suggestions completes ① immediately
-    dialog2 = _dialog([(0, 7, "run fox")])
-    assert _child(dialog2, QLabel, "stepOneLabel").text() == "① Segment ✓"
-    assert _child(dialog2, QLabel, "stepTwoLabel").text() == "② Correct words ✓"
-
-
-# ******************************************************************************
-def testStepperHighlightsTheFirstUnfinishedStep(app: QApplication) -> None:
-    """The first unfinished step carries the emphasis; later steps stay plain."""
-    dialog = _dialog(SAMPLE)
-    one = _child(dialog, QLabel, "stepOneLabel")
-    two = _child(dialog, QLabel, "stepTwoLabel")
-    assert one.styleSheet() != ""  # ① unfinished: active
-    assert two.styleSheet() == ""  # ② pending: plain
-    _child(dialog, QPushButton, "skipButton").click()
-    # ① done (review started), ② done (1/1): no unfinished step remains
-    assert one.styleSheet() == ""
-    assert two.styleSheet() == ""
 
 
 # ******************************************************************************
