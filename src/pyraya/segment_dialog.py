@@ -1008,7 +1008,6 @@ class _PhraseState:
         gaps: the space tokens between consecutive word tokens.
         initialWords: the word tokens at load (Reset restores these).
         initialGapOn: the per-gap ``on`` values at load (Reset restores these).
-        reviewed: the current phrase's Accept/Skip press count.
         accepted: whether this phrase's rendered result is committed to the queue.
         wordIndex: the current word's index into the unknown-word list.
     """
@@ -1021,7 +1020,6 @@ class _PhraseState:
     gaps: list[SpaceToken]
     initialWords: list[str]
     initialGapOn: list[bool]
-    reviewed: int = 0
     accepted: bool = False
     wordIndex: int = 0
 
@@ -1288,14 +1286,13 @@ class ProofreadSegmentDialog(QDialog):
     def _discardPhraseEdits(self, state: _PhraseState) -> None:
         """Restore a phrase's working state to its load-time tokens.
 
-        Words and gaps go back to their initial values and the review
-        counters reset. Navigation calls this when entering an unaccepted
-        phrase, before the switch is applied to it.
+        Words and gaps go back to their initial values and the word index
+        resets. Navigation calls this when entering an unaccepted phrase,
+        before the switch is applied to it.
         """
         state.words = list(state.initialWords)
         for gap, on in zip(state.gaps, state.initialGapOn, strict=True):
             gap.on = on
-        state.reviewed = 0
         state.wordIndex = 0
 
     def _resetPhrase(self) -> None:
@@ -1311,7 +1308,6 @@ class ProofreadSegmentDialog(QDialog):
         state.words = list(state.initialWords)
         for gap, on in zip(state.gaps, state.initialGapOn, strict=True):
             gap.on = on
-        state.reviewed = 0
         state.wordIndex = 0
         self._learnFeedback.setText("")
         self._rederive()
@@ -1330,7 +1326,7 @@ class ProofreadSegmentDialog(QDialog):
         The group is a :class:`QFormLayout`: a 'Word:' row (the current word
         with the word counter and Prev/Next nav riding on its right), a
         'Suggestion(s):' row holding the compact pill row, a 'Manual Edit:' row
-        (box + the Learn Word button), a full-width right-aligned Skip/Accept
+        (box + the Learn Word button), a full-width right-aligned Accept Phrase
         row, and the (initially empty) learn-feedback label; then wires the
         auto-seg toggle, the preview's token toggles, and the Manual Edit box.
 
@@ -1388,18 +1384,14 @@ class ProofreadSegmentDialog(QDialog):
         manualFieldLayout.addWidget(self._learnButton)
         groupLayout.addRow(QLabel("Manual Edit:", self._unknownGroup), manualField)
 
-        # Row 4 — Skip / Accept Change, right-aligned (spans the full row).
+        # Row 4 — Accept Phrase, right-aligned (spans the full row).
         actionRow = QWidget(self._unknownGroup)
         actionLayout = QHBoxLayout(actionRow)
         actionLayout.setContentsMargins(0, 0, 0, 0)
         actionLayout.addStretch()
-        self._skipButton = QPushButton("Skip", self._unknownGroup)
-        self._skipButton.setObjectName("skipButton")
-        self._skipButton.clicked.connect(self._skipCurrentWord)
-        actionLayout.addWidget(self._skipButton)
-        self._acceptButton = QPushButton("Accept Change", self._unknownGroup)
+        self._acceptButton = QPushButton("Accept Phrase", self._unknownGroup)
         self._acceptButton.setObjectName("acceptButton")
-        self._acceptButton.clicked.connect(self._acceptCurrentWord)
+        self._acceptButton.clicked.connect(self._acceptPhrase)
         actionLayout.addWidget(self._acceptButton)
         groupLayout.addRow(actionRow)
 
@@ -1531,19 +1523,13 @@ class ProofreadSegmentDialog(QDialog):
         """The number of unknown words in the current phrase's rendered text."""
         return len(self._unknownRuns)
 
-    def reviewedCount(self) -> int:
-        """The current phrase's Accept/Skip press count."""
-        state = self._currentState()
-        return state.reviewed if state is not None else 0
-
     def _resetWordReviewInputs(self) -> None:
         """Clear the current word's review inputs.
 
         Empties the Manual Edit box under the ``_settingBox`` guard (so the
         clear does not read as a user edit) and unchecks every pill. Called on
-        word navigation, phrase navigation, and token toggles — and, from
-        Task 8, on accept/skip/learn — so no stale box survives a boundary
-        shift.
+        word navigation, phrase navigation, and token toggles — every action
+        funnel re-derives — so no stale box survives a boundary shift.
         """
         self._settingBox = True
         try:
@@ -1609,14 +1595,14 @@ class ProofreadSegmentDialog(QDialog):
         self._refreshActionEnablement()
 
     def _refreshActionEnablement(self) -> None:
-        """Set the three action buttons' enabled state.
+        """Set the action buttons' enabled state.
 
-        Accept and Skip are enabled only while there is a current word; Learn
-        additionally requires a non-blank Manual Edit box (Task 7's gate).
+        Accept Phrase is enabled whenever the dialog holds at least one
+        phrase — regardless of the accepted flag or a current word; Learn
+        additionally requires a current word and a non-blank Manual Edit box.
         """
         hasWord = self.currentWord() is not None
-        self._acceptButton.setEnabled(hasWord)
-        self._skipButton.setEnabled(hasWord)
+        self._acceptButton.setEnabled(bool(self._phraseStates))
         boxNonBlank = bool(self._manualEdit.text().strip())
         self._learnButton.setEnabled(hasWord and boxNonBlank)
 
@@ -1664,49 +1650,26 @@ class ProofreadSegmentDialog(QDialog):
         for i in covered[1:]:
             state.words[i] = ""
 
-    def _acceptCurrentWord(self) -> None:
-        """Accept Change: write the box text into the current run and advance.
+    def _acceptPhrase(self) -> None:
+        """Accept Phrase: commit the current phrase's outcome and advance.
 
-        A blank box counts as reviewed with no change (spec §12). Otherwise the
-        box text replaces the covered word tokens. Either way ``reviewed`` bumps,
-        the index advances to ``oldIndex + 1`` (the re-derivation clamps it), and
-        the review inputs reset.
+        Sets the phrase's ``accepted`` flag — the derived queue picks up its
+        rendered text on the next refresh — and advances to the next phrase,
+        end-stop at the last (the clamp stays). It does not write any text:
+        the phrase's rendered outcome *is* its change.
         """
         state = self._currentState()
         if state is None:
             return
-        run = self._currentRun()
-        if run is None:
-            return  # no current word: no-op (the button is disabled anyway)
-        oldIndex = state.wordIndex
-        boxText = self._manualEdit.text()
-        if boxText.strip():
-            self._applyBoxTextToRun(state, run, boxText)
-        state.reviewed += 1
-        state.wordIndex = oldIndex + 1
-        self._rederive()
-
-    def _skipCurrentWord(self) -> None:
-        """Skip: mark the current word reviewed and advance (no text change).
-
-        End-stop at the last word: the index clamps back, but ``reviewed`` still
-        bumps on every press.
-        """
-        state = self._currentState()
-        if state is None or self._currentRun() is None:
-            return
-        oldIndex = state.wordIndex
-        state.reviewed += 1
-        state.wordIndex = oldIndex + 1
-        self._rederive()
+        state.accepted = True
+        self._goToPhrase(self._currentIndex + 1)
 
     def _learnCurrentWord(self) -> None:
         """Learn Word: hand the box text to the host, bypassing every dialog.
 
-        Success clears the feedback, re-derives (the ``isKnown`` re-evaluation may
-        drop the current word, clamping to the nearest), and resets the inputs —
-        ``reviewed`` does *not* bump (a word is reviewed only via Accept/Skip).
-        Failure shows inline feedback and changes nothing.
+        Success clears the feedback, re-derives (the ``isKnown`` re-evaluation
+        may drop the current word, clamping to the nearest), and resets the
+        inputs. Failure shows inline feedback and changes nothing.
         """
         boxText = self._manualEdit.text()
         if not boxText.strip():

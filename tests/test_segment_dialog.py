@@ -752,66 +752,53 @@ class _RejectingLearnHost(MockProofreadHost):
 
 
 # ******************************************************************************
-def testAcceptChangeAppliesBoxTextAndAdvances(app: QApplication) -> None:
-    """Accept writes the box text into the current run and moves to the next word."""
-    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
-    _preview(dialog).tokenToggled.emit(0)  # space off -> two unknown words
-    assert dialog.currentWord() == "ab"
-    _box(dialog).setText("zz")
+def testAcceptPhraseSetsFlagAndAdvances(app: QApplication) -> None:
+    """Accept Phrase sets the accepted flag and advances to the next phrase."""
+    dialog = _dialog(SAMPLE)
+    dialog._phraseStates[0].accepted = False
     _child(dialog, QPushButton, "acceptButton").click()
-    assert _preview(dialog).renderedText() == "zz cd"
-    assert dialog.currentWord() == "cd"  # advanced
-    assert dialog.reviewedCount() == 1
-    assert _box(dialog).text() == ""  # reset
+    assert dialog._phraseStates[0].accepted is True  # flag set
+    assert dialog.currentIndex() == 1  # advanced
+    assert dialog._phraseStates[0].accepted is True  # survived navigation
 
 
 # ******************************************************************************
-def testAcceptChangeIsPositionalWithDuplicateWords(app: QApplication) -> None:
-    """Review Focus 3: the correction lands on the current occurrence, not an identical twin."""
-    dialog = _dialog([(0, 8, "ab ab cd")], _UnknownHeavyHost())
-    assert dialog.currentWord() == "ab"
-    assert _preview(dialog).currentWordSpan() == (0, 2)  # the FIRST 'ab'
-    _box(dialog).setText("zz")
+def testAcceptPhraseQueuesTheRenderedText(app: QApplication) -> None:
+    """Accepting queues the phrase's whole rendered str -> str outcome."""
+    dialog = _dialog(SAMPLE)
+    _child(dialog, QPushButton, "acceptButton").click()  # accept phrase 0, advance to 1
+    # accepting the segmented phrase queues its segmented text — the whole
+    # phrase's str -> str outcome, not a per-word edit
+    assert dialog.queuedChanges() == [(0, 15, "dogs bark loudly")]
+
+
+# ******************************************************************************
+def testAcceptPhraseStaysEnabledWhenAlreadyAccepted(app: QApplication) -> None:
+    """An accepted phrase's Accept Phrase stays enabled; re-press re-finalises."""
+    dialog = _dialog(SAMPLE)
+    _child(dialog, QPushButton, "acceptButton").click()  # accept 0, now at 1
+    dialog._goToPhrase(0)  # back to the accepted phrase
+    assert dialog._acceptButton.isEnabled() is True  # still enabled
+    _child(dialog, QPushButton, "acceptButton").click()  # re-press re-finalises...
+    assert dialog._phraseStates[0].accepted is True
+    assert dialog.currentIndex() == 1  # ...and advances again
+
+
+# ******************************************************************************
+def testAcceptPhraseOnLastPhraseStays(app: QApplication) -> None:
+    """Accept Phrase at the last phrase end-stops (stays) and still accepts."""
+    dialog = _dialog(SAMPLE)
+    dialog._goToPhrase(2)  # last phrase
     _child(dialog, QPushButton, "acceptButton").click()
-    assert _preview(dialog).renderedText() == "zz ab cd"
-    assert dialog.currentWord() == "ab"  # advanced to the second 'ab'
-    assert _preview(dialog).currentWordSpan() == (3, 5)
+    assert dialog.currentIndex() == 2  # end-stop
+    assert dialog._phraseStates[2].accepted is True
 
 
 # ******************************************************************************
-def testAcceptChangeWithSpacesInBoxText(app: QApplication) -> None:
-    """Review Focus 4: a free-form multi-word box text re-derives cleanly."""
-    dialog = _dialog([(0, 5, "ab cd")], _UnknownHeavyHost())
-    _box(dialog).setText("x y")
-    _child(dialog, QPushButton, "acceptButton").click()
-    assert _preview(dialog).renderedText() == "x y cd"  # the run split at the space
-    assert dialog.currentWord() == "y"  # advanced within the re-derived list
-    assert dialog.reviewedCount() == 1
-
-
-# ******************************************************************************
-def testEmptyBoxAcceptCountsAsReviewedWithNoChange(app: QApplication) -> None:
-    """Spec §12 proposal: blank-box Accept = reviewed, no change, advance."""
-    dialog = _dialog([(0, 5, "ab cd")], _UnknownHeavyHost())
-    assert dialog.currentWord() == "ab"
-    _child(dialog, QPushButton, "acceptButton").click()  # box untouched (blank)
-    assert _preview(dialog).renderedText() == "ab cd"  # unchanged
-    assert dialog.currentWord() == "cd"  # advanced
-    assert dialog.reviewedCount() == 1
-
-
-# ******************************************************************************
-def testSkipAdvancesAndStaysAtTheEnd(app: QApplication) -> None:
-    """Skip marks reviewed and advances; at the last word it stays (end-stop)."""
-    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
-    _preview(dialog).tokenToggled.emit(0)  # two unknown words
-    skip = _child(dialog, QPushButton, "skipButton")
-    skip.click()
-    assert dialog.currentWord() == "cd"
-    assert dialog.reviewedCount() == 1
-    skip.click()
-    assert dialog.currentWord() == "cd"  # end-stop: stays
-    assert dialog.reviewedCount() == 2
+def testSkipButtonIsGone(app: QApplication) -> None:
+    """The Skip button no longer exists."""
+    dialog = _dialog(SAMPLE)
+    assert dialog.findChild(QPushButton, "skipButton") is None
 
 
 # ******************************************************************************
@@ -826,7 +813,6 @@ def testLearnWordAddsDirectlyAndReEvaluates(app: QApplication) -> None:
     assert host.learned == ["e"]
     assert dialog.unknownWordCount() == 0  # 'e' now known: list empty
     assert dialog.currentWord() is None
-    assert dialog.reviewedCount() == 0  # learn is not a review
     assert _box(dialog).text() == ""
 
 
@@ -846,18 +832,14 @@ def testLearnFailureShowsInlineFeedback(app: QApplication) -> None:
 
 # ******************************************************************************
 def testResetPhraseRestoresInitialState(app: QApplication) -> None:
-    """Reset restores tokens, corrections, review flags — per phrase."""
+    """Reset restores the phrase's tokens and review state."""
     dialog = _dialog(SAMPLE)
     _preview(dialog).tokenToggled.emit(0)  # INSERTED off -> the run merges to 'dogsbark'
-    _box(dialog).setText("barked")
-    _child(dialog, QPushButton, "acceptButton").click()  # a correction + review
-    assert _preview(dialog).renderedText() == "barked loudly"  # the merged run corrected
-    assert dialog.reviewedCount() == 1
-    _child(dialog, QPushButton, "navNext").click()  # phrase 2
-    _child(dialog, QPushButton, "navPrev").click()  # back to phrase 1
+    _child(dialog, QPushButton, "acceptButton").click()  # accept phrase 1, advance
+    _child(dialog, QPushButton, "navPrev").click()  # back to the accepted phrase 1
+    assert _preview(dialog).renderedText() == "dogsbark loudly"  # accepted: kept untouched
     _child(dialog, QPushButton, "resetButton").click()
     assert _preview(dialog).renderedText() == "dogs bark loudly"  # tokens restored
-    assert dialog.reviewedCount() == 0
     assert dialog.currentWord() == "bark"  # word index reset
     assert _box(dialog).text() == ""
     assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is True
@@ -916,8 +898,8 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     host = MockProofreadHost()
     dialog = _dialog(SAMPLE, host)
     assert _child(dialog, QPushButton, "commitButton").isEnabled() is False  # none accepted
-    dialog._phraseStates[0].accepted = True
-    dialog._rederive()
+    _child(dialog, QPushButton, "acceptButton").click()  # accept phrase 1, advance
+    assert _child(dialog, QPushButton, "commitButton").isEnabled() is True  # queue non-empty
     _child(dialog, QPushButton, "commitButton").click()
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert host.learned == []  # nothing learned en route
@@ -927,7 +909,7 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     _box(other).setText("bark")
     _child(other, QPushButton, "learnButton").click()
     assert otherHost.learned == ["bark"]
-    other._phraseStates[0].accepted = True  # so the queue is non-empty after the learn
+    _child(other, QPushButton, "acceptButton").click()  # so the queue is non-empty
     _child(other, QPushButton, "cancelButton").click()
     assert other.result() == QDialog.DialogCode.Rejected
     # discarding means no further state changes: the queue is still derivable,
