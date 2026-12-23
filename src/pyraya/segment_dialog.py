@@ -626,10 +626,10 @@ class SegmentPreviewWidget(QWidget):
 
     The widget follows the editor font: :meth:`setFont` and the Qt font
     cascade (``QEvent.Type.FontChange``) both re-lay out the run, because
-    font metrics drive wrapping, centring, marker positions, and the
-    highlight rect (spec §7). The document margin is zeroed so the wrap
-    width equals the widget width and layout-local coordinates map straight
-    onto widget coordinates (Task 4's hit-testing).
+    font metrics drive wrapping, centring, and marker positions. The
+    document margin is zeroed so the wrap width equals the widget width
+    and layout-local coordinates map straight onto widget coordinates
+    (Task 4's hit-testing).
     """
 
     tokenToggled = Signal(int)
@@ -1179,7 +1179,7 @@ class ProofreadSegmentDialog(QDialog):
         self._commitButton = QPushButton("Commit All", self)
         self._commitButton.setObjectName("commitButton")
         self._commitButton.clicked.connect(self.accept)
-        self._commitButton.setEnabled(False)  # gate lands in Task 9
+        self._commitButton.setEnabled(False)  # _refreshCommitGate enables it
         footer.addWidget(self._commitButton)
         root.addLayout(footer)
 
@@ -1383,7 +1383,7 @@ class ProofreadSegmentDialog(QDialog):
         manualFieldLayout.addWidget(self._manualEdit)
         self._learnButton = QPushButton("+ Learn Word", self._unknownGroup)
         self._learnButton.setObjectName("learnButton")
-        self._learnButton.setEnabled(False)  # gated on a current word + non-blank box
+        self._learnButton.setEnabled(False)  # gated on a non-blank box
         self._learnButton.clicked.connect(self._learnCurrentWord)
         manualFieldLayout.addWidget(self._learnButton)
         groupLayout.addRow(QLabel("Manual Edit:", self._unknownGroup), manualField)
@@ -1412,8 +1412,8 @@ class ProofreadSegmentDialog(QDialog):
         """Re-derive everything after a state change.
 
         Resets the review inputs, then refreshes the word review, the preview,
-        and the Commit gate — in that order, so the current-word highlight span
-        is fresh before the preview consumes it. The auto-seg switch is the
+        and the Commit gate — in that order, so the unknown-word spans are
+        fresh before the preview consumes them. The auto-seg switch is the
         source of truth and is never re-derived here.
         """
         self._resetWordReviewInputs()
@@ -1473,7 +1473,7 @@ class ProofreadSegmentDialog(QDialog):
 
         Recomputes the unknown runs, clamps the word index, and refreshes the
         Word row (the revert pill's text and enablement), the counter, the nav,
-        the highlight span, and the action enablement. The pill-click path
+        and the action enablement. The pill-click path
         calls this alone so a clicked pill keeps its tick — the row rebuilds on
         word navigation, a segmentation change, or a word dropping out, never
         on a pill click.
