@@ -1,0 +1,301 @@
+# ******************************************************************************
+# Copyright (c) 2026, RoXimn. All rights reserved.
+# ******************************************************************************
+"""The phrase-centric, two-step proofreading segment dialog.
+
+Phase 1 builds the dialog's UI and interaction model against an embedded mock
+host (`MockProofreadHost`) carrying fake data. The `ProofreadHost` protocol is
+the separation plane between the dialog and everything Phase 2 will need from
+the parent (document, engine, learn funnel); Phase 2 maps the seam onto the
+real engine and document. The dialog is pure UI with respect to the document:
+it queues accepted corrections and the host applies them once. This module
+imports nothing from the engine — only the seam.
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from enum import Enum
+from typing import Protocol, runtime_checkable
+
+# ******************************************************************************
+
+
+@dataclass(frozen=True)
+class SuggestionOption:
+    """One dictionary suggestion, shown as a pill.
+
+    Attributes:
+        text: the suggested word.
+        tier: the edit-distance tier (0 = exact, 1 = distance 1, 2 = distance 2).
+    """
+
+    text: str
+    tier: int
+
+
+# ******************************************************************************
+class SpaceTokenKind(Enum):
+    """The kind of a space token in the preview's token stream."""
+
+    #: An original space, never clickable.
+    LOCKED = "locked"
+    #: A suggested space; default on (the space is present).
+    INSERTED = "inserted"
+    #: A suggested removal of an original space; default on (the space is gone).
+    REMOVED = "removed"
+
+
+# ******************************************************************************
+@dataclass
+class SpaceToken:
+    """One space token in the preview's token stream.
+
+    Attributes:
+        kind: the token kind.
+        on: whether the token's suggestion is currently applied.
+        text: the whitespace run this token contributes when it renders —
+            LOCKED/REMOVED carry the original's whitespace verbatim;
+            INSERTED carries the split outcome's.
+    """
+
+    kind: SpaceTokenKind
+    on: bool
+    text: str
+
+
+# ******************************************************************************
+@runtime_checkable
+class ProofreadHost(Protocol):
+    """The separation plane between the dialog and its parent.
+
+    Phase 1 is served by `MockProofreadHost`; Phase 2 replaces it with the
+    engine-backed adapter. The dialog talks only to this protocol — never to
+    the engine or the document directly.
+    """
+
+    def splitPhrase(self, text: str) -> str | None:
+        """Return the segmentation outcome for *text*.
+
+        Args:
+            text: the phrase's original text.
+
+        Returns:
+            The split outcome (spaces inserted where missing), or `None` when
+            there is nothing to insert.
+        """
+        ...
+
+    def isKnown(self, word: str) -> bool:
+        """Whether *word* is a known word in the dictionary.
+
+        Args:
+            word: the word to look up.
+
+        Returns:
+            True when the dictionary knows *word*.
+        """
+        ...
+
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
+        """The tiered suggestions for *word*.
+
+        Args:
+            word: the unknown word to look up.
+
+        Returns:
+            The suggestions in ascending tier order (empty when none).
+        """
+        ...
+
+    def learn(self, text: str) -> bool:
+        """Add *text* straight into the vocabulary.
+
+        Args:
+            text: the word to learn.
+
+        Returns:
+            True when the word was learned, False otherwise.
+        """
+        ...
+
+
+# ******************************************************************************
+_MOCK_KNOWN = frozenset({"dogs", "loudly", "mail", "email", "run", "fox"})
+_MOCK_SUGGESTIONS: dict[str, tuple[SuggestionOption, ...]] = {
+    "bark": (
+        SuggestionOption("bark", 0),
+        SuggestionOption("barked", 1),
+        SuggestionOption("barge", 2),
+    ),
+}
+_MOCK_SPLITS: dict[str, str] = {
+    "dogsbark loudly": "dogs bark loudly",  # inserted space between dogs/bark
+    "e mail": "email",  # removed space between e/mail
+}
+
+
+class MockProofreadHost:
+    """A :class:`ProofreadHost` over fixture data — Phase 1's fake parent.
+
+    Attributes:
+        learned: every word passed to :meth:`learn`, in order.
+    """
+
+    def __init__(self) -> None:
+        """Start from a private copy of the fixture's known words."""
+        self._known = set(_MOCK_KNOWN)
+        self.learned: list[str] = []
+
+    def splitPhrase(self, text: str) -> str | None:
+        """Return the fixture's hard-coded split outcome, or `None`."""
+        return _MOCK_SPLITS.get(text)
+
+    def isKnown(self, word: str) -> bool:
+        """Whether *word* is in this host's known set."""
+        return word in self._known
+
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
+        """Return the fixture's suggestions for *word* (empty when unmapped)."""
+        return _MOCK_SUGGESTIONS.get(word, ())
+
+    def learn(self, text: str) -> bool:
+        """Record *text*, mark it known (instance-level), and succeed."""
+        self.learned.append(text)
+        self._known.add(text)
+        return True
+
+
+# ******************************************************************************
+def gapRenders(gap: SpaceToken) -> bool:
+    """Whether *gap*'s whitespace renders in the preview's text.
+
+    Args:
+        gap: the space token.
+
+    Returns:
+        True for LOCKED, for INSERTED while on, and for REMOVED while off
+        (the original space restored).
+    """
+    if gap.kind is SpaceTokenKind.LOCKED:
+        return True
+    if gap.kind is SpaceTokenKind.INSERTED:
+        return gap.on
+    return not gap.on
+
+
+# ******************************************************************************
+def alignTokens(original: str, split: str | None) -> tuple[list[str], list[SpaceToken]]:
+    """Derive the preview's token stream from the original and its split outcome.
+
+    The word tokens are the split outcome's word runs; a whitespace run in the
+    split outcome is classified against the original's whitespace at the same
+    position (both non-empty → LOCKED rendering the original's whitespace
+    verbatim; split-only → INSERTED). Wherever the split outcome removed
+    original whitespace mid-word, the current word token closes there and a
+    REMOVED token plus a new word token take its place. Gaps commit only when
+    a following word exists — leading/trailing whitespace runs are dropped
+    (Phase 1 phrases carry no edge whitespace). All tokens default `on=True`.
+
+    Args:
+        original: the phrase's original text.
+        split: the segmentation outcome, or `None` when there is nothing to
+            insert (every gap then becomes LOCKED).
+
+    Returns:
+        The word tokens and the gap tokens, with `len(gaps) == len(words) - 1`.
+    """
+    if split is None:
+        words: list[str] = []
+        lockedGaps: list[SpaceToken] = []
+        i = 0
+        n = len(original)
+        while i < n:
+            if original[i].isspace():
+                start = i
+                while i < n and original[i].isspace():
+                    i += 1
+                if words:
+                    lockedGaps.append(SpaceToken(SpaceTokenKind.LOCKED, True, original[start:i]))
+                continue
+            start = i
+            while i < n and not original[i].isspace():
+                i += 1
+            words.append(original[start:i])
+        return words, lockedGaps
+
+    words = []
+    gaps: list[SpaceToken] = []
+    pending: SpaceToken | None = None
+    oi = 0
+    si = 0
+    n = len(split)
+    m = len(original)
+    while si < n:
+        if split[si].isspace():
+            start = si
+            while si < n and split[si].isspace():
+                si += 1
+            ws = split[start:si]
+            ostart = oi
+            while oi < m and original[oi].isspace():
+                oi += 1
+            wo = original[ostart:oi]
+            if wo and ws:
+                pending = SpaceToken(SpaceTokenKind.LOCKED, True, wo)
+            elif ws:
+                pending = SpaceToken(SpaceTokenKind.INSERTED, True, ws)
+            continue
+        start = si
+        while si < n and not split[si].isspace():
+            si += 1
+        word = split[start:si]
+        # A pending gap commits only when a word follows it; a leading gap is
+        # dropped (Phase 1 phrases carry no edge whitespace).
+        if pending is not None:
+            if words:
+                gaps.append(pending)
+            pending = None
+        cur: list[str] = []
+        for ch in word:
+            if oi < m and original[oi].isspace():
+                # Original whitespace the split outcome removed: close the
+                # current word token, emit a REMOVED gap, start a new token.
+                ostart = oi
+                while oi < m and original[oi].isspace():
+                    oi += 1
+                if cur:
+                    words.append("".join(cur))
+                    gaps.append(SpaceToken(SpaceTokenKind.REMOVED, True, original[ostart:oi]))
+                cur = []
+            if oi < m:
+                cur.append(original[oi])
+                oi += 1
+            else:
+                cur.append(ch)  # mock leniency: the original is exhausted
+        if cur:
+            words.append("".join(cur))
+    return words, gaps
+
+
+# ******************************************************************************
+def previewText(words: Sequence[str], gaps: Sequence[SpaceToken]) -> str:
+    """Derive the rendered phrase text from the word tokens and space tokens.
+
+    Args:
+        words: the current text for each word token.
+        gaps: one space token per gap between consecutive word tokens.
+
+    Returns:
+        The concatenation of word tokens and each rendering gap's text.
+
+    Raises:
+        ValueError: when *gaps* does not hold exactly one token per gap.
+    """
+    if len(gaps) != max(len(words) - 1, 0):
+        raise ValueError("gaps must hold exactly one token per gap between words")
+    parts: list[str] = []
+    for i, word in enumerate(words):
+        parts.append(word)
+        if i < len(gaps) and gapRenders(gaps[i]):
+            parts.append(gaps[i].text)
+    return "".join(parts)
