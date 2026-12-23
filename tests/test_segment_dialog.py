@@ -808,28 +808,46 @@ def testResetPhraseRestoresInitialState(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testQueuedChangesDerivesAcrossPhrases(app: QApplication) -> None:
-    """Entries exist exactly where a phrase's final text differs from its original."""
+def testQueuedChangesFiltersByAccepted(app: QApplication) -> None:
+    """The queue holds only accepted phrases whose rendered text differs."""
     dialog = _dialog(SAMPLE)
-    # phrase 1: applied segmentation changes the text; phrase 2: 'e mail' -> 'email';
-    # phrase 3: 'run fox' renders unchanged
+    assert dialog.queuedChanges() == []  # nothing accepted yet
+    dialog._phraseStates[0].accepted = True  # renders as "dogs bark loudly"
+    assert dialog.queuedChanges() == [(0, 15, "dogs bark loudly")]
+
+
+# ******************************************************************************
+def testAcceptedPhraseWithoutChangesIsNotQueued(app: QApplication) -> None:
+    """An accepted phrase whose rendered text equals its original is not queued."""
+    dialog = _dialog(SAMPLE)
+    dialog._phraseStates[2].accepted = True  # "run fox": known, rendered == original
+    assert dialog.queuedChanges() == []
+
+
+# ******************************************************************************
+def testQueuedChangesDerivesAcrossPhrases(app: QApplication) -> None:
+    """Accepted phrases contribute entries where their final text differs."""
+    dialog = _dialog(SAMPLE)
+    # phrase 0: applied segmentation changes the text; phrase 1: 'e mail' -> 'email';
+    # phrase 2: 'run fox' renders unchanged and is not accepted
+    dialog._phraseStates[0].accepted = True
+    dialog._phraseStates[1].accepted = True
     assert dialog.queuedChanges() == [
         (0, 15, "dogs bark loudly"),
         (15, 21, "email"),
     ]
-    # a correction joins the queue
-    _box(dialog).setText("barked")
-    _child(dialog, QPushButton, "acceptButton").click()
-    assert dialog.queuedChanges()[0] == (0, 15, "dogs barked loudly")
 
 
 # ******************************************************************************
 def testCommitEnabledOnlyWhenTheQueueIsNonEmpty(app: QApplication) -> None:
-    """Commit gates on 'at least one edit' — the derived queue's non-emptiness."""
+    """Commit gates on the accepted queue's non-emptiness."""
     dialog = _dialog([(0, 7, "run fox")])  # renders unchanged: empty queue
     assert _child(dialog, QPushButton, "commitButton").isEnabled() is False
     assert dialog.queuedChanges() == []
     dialog2 = _dialog(SAMPLE)
+    assert _child(dialog2, QPushButton, "commitButton").isEnabled() is False  # none accepted
+    dialog2._phraseStates[0].accepted = True
+    dialog2._rederive()  # the gate refreshes there
     assert _child(dialog2, QPushButton, "commitButton").isEnabled() is True
 
 
@@ -838,6 +856,9 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     """Commit All closes Accepted; Cancel closes Rejected and discards."""
     host = MockProofreadHost()
     dialog = _dialog(SAMPLE, host)
+    assert _child(dialog, QPushButton, "commitButton").isEnabled() is False  # none accepted
+    dialog._phraseStates[0].accepted = True
+    dialog._rederive()
     _child(dialog, QPushButton, "commitButton").click()
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert host.learned == []  # nothing learned en route
@@ -847,6 +868,7 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     _box(other).setText("bark")
     _child(other, QPushButton, "learnButton").click()
     assert otherHost.learned == ["bark"]
+    other._phraseStates[0].accepted = True  # so the queue is non-empty after the learn
     _child(other, QPushButton, "cancelButton").click()
     assert other.result() == QDialog.DialogCode.Rejected
     # discarding means no further state changes: the queue is still derivable,

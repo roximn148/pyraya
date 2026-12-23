@@ -1009,6 +1009,7 @@ class _PhraseState:
         initialWords: the word tokens at load (Reset restores these).
         initialGapOn: the per-gap ``on`` values at load (Reset restores these).
         reviewed: the current phrase's Accept/Skip press count.
+        accepted: whether this phrase's rendered result is committed to the queue.
         wordIndex: the current word's index into the unknown-word list.
     """
 
@@ -1021,6 +1022,7 @@ class _PhraseState:
     initialWords: list[str]
     initialGapOn: list[bool]
     reviewed: int = 0
+    accepted: bool = False
     wordIndex: int = 0
 
 
@@ -1707,16 +1709,18 @@ class ProofreadSegmentDialog(QDialog):
     def queuedChanges(self) -> list[tuple[int, int, str]]:
         """The derived edit queue across all phrases, in document order.
 
-        A pure derivation (spec §6.1), never incremental state: one
-        ``(start, end, finalText)`` entry per phrase whose rendered text differs
-        from its original. A phrase whose default-applied segmentation already
-        changes the text contributes an entry too.
+        A pure derivation (spec §6.1/§6.5), never incremental state: one
+        ``(start, end, finalText)`` entry per **accepted** phrase whose rendered
+        text differs from its original. A phrase whose default-applied
+        segmentation already changes the text contributes an entry too.
 
         Returns:
             the queue entries, in phrase order.
         """
         queue: list[tuple[int, int, str]] = []
         for state in self._phraseStates:
+            if not state.accepted:
+                continue
             finalText = previewText(state.words, state.gaps)
             if finalText != state.original:
                 queue.append((state.start, state.end, finalText))
