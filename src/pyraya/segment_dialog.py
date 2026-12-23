@@ -1089,13 +1089,53 @@ class ProofreadSegmentDialog(QDialog):
                     spans.append((pos, pos))  # zero-length at the boundary
         return spans
 
+    # -------------------------------------------------------------- stepper
+
+    def _refreshStepper(self) -> None:
+        """Update the two step labels' status text and active emphasis.
+
+        ① is done when the phrase carries no INSERTED/REMOVED gap or word review
+        has started; ② is done when every unknown word is reviewed (vacuously at
+        zero). The ``(reviewed/total)`` count is advisory (spec §6.4). Only the
+        first unfinished step carries emphasis; done and pending labels stay plain.
+        """
+        state = self._currentState()
+        if state is None:
+            self._stepOneLabel.setText("① Segment")
+            self._stepTwoLabel.setText("② Correct words")
+            self._stepOneLabel.setStyleSheet("")
+            self._stepTwoLabel.setStyleSheet("")
+            return
+        hasSegGaps = any(g.kind is not SpaceTokenKind.LOCKED for g in state.gaps)
+        oneDone = (not hasSegGaps) or state.reviewed > 0
+        total = len(self._unknownRuns)
+        reviewed = state.reviewed
+        twoDone = reviewed >= total
+        self._stepOneLabel.setText("① Segment ✓" if oneDone else "① Segment")
+        if total == 0:
+            self._stepTwoLabel.setText("② Correct words ✓")
+        elif reviewed == 0:
+            self._stepTwoLabel.setText("② Correct words")
+        else:
+            self._stepTwoLabel.setText(f"② Correct words ({reviewed}/{total})")
+        # The first unfinished step carries the emphasis; later steps stay plain.
+        self._stepOneLabel.setStyleSheet(self._stepStyleSheet(not oneDone))
+        self._stepTwoLabel.setStyleSheet(self._stepStyleSheet(oneDone and not twoDone))
+
+    def _stepStyleSheet(self, active: bool) -> str:
+        """The active step's emphasis stylesheet (empty when not active)."""
+        if not active:
+            return ""
+        return f"color: {_PALETTE.stepActive.name()}; font-weight: bold;"
+
     # ---------------------------------------------------------------- reset
 
     def _resetPhrase(self) -> None:
         """Restore the current phrase's initial tokens and review flags.
 
-        Per-phrase: other phrases keep their state. Task 9 extends this with
-        the review-input and derived-checkbox resets.
+        Per-phrase: other phrases keep their state. The review inputs (the
+        Manual Edit box, the pill selection, the learn feedback) and the
+        derived auto-seg checkbox reset with it, then everything re-derives.
         """
         if not self._phraseStates:
             return
@@ -1105,7 +1145,8 @@ class ProofreadSegmentDialog(QDialog):
             gap.on = on
         state.reviewed = 0
         state.wordIndex = 0
-        self._refreshPreview()
+        self._learnFeedback.setText("")
+        self._rederive()
 
     # -------------------------------------------------------- word review
 
@@ -1202,13 +1243,16 @@ class ProofreadSegmentDialog(QDialog):
         """Re-derive everything after a state change.
 
         Resets the review inputs, refreshes the derived auto-seg state, the
-        word review, and the preview — in that order, so the current-word
-        highlight span is fresh before the preview consumes it.
+        word review, the preview, the stepper, and the Commit gate — in that
+        order, so the current-word highlight span is fresh before the preview
+        consumes it and the stepper reads the fresh unknown-word count.
         """
         self._resetWordReviewInputs()
         self._refreshAutoSegState()
         self._refreshWordReview()
         self._refreshPreview()
+        self._refreshStepper()
+        self._refreshCommitGate()
 
     def _onTokenToggled(self, index: int) -> None:
         """A preview token was clicked: flip it and re-derive.
@@ -1309,9 +1353,16 @@ class ProofreadSegmentDialog(QDialog):
         self._rederive()
 
     def currentWord(self) -> str | None:
-        """The current unknown word's text, or `None` when there are none."""
+        """The current unknown word's text, or `None` when there are none.
+
+        A ``wordIndex`` past the list's end reads as `None`: Accept/Skip advance
+        the index before :meth:`_rederive` rebuilds the list, so a review-input
+        reset inside that window would otherwise index a stale, shorter list.
+        """
         state = self._currentState()
         if state is None or not self._unknownRuns:
+            return None
+        if state.wordIndex >= len(self._unknownRuns):
             return None
         return self._unknownRuns[state.wordIndex][2]
 
@@ -1412,10 +1463,13 @@ class ProofreadSegmentDialog(QDialog):
         """The current unknown word's ``(start, end, text)`` run, or `None`.
 
         The span is in the rendered text's character coordinates; `None` when
-        there is no current word.
+        there is no current word (including a transient index past the list's
+        end during re-derivation — see :meth:`currentWord`).
         """
         state = self._currentState()
         if state is None or not self._unknownRuns:
+            return None
+        if state.wordIndex >= len(self._unknownRuns):
             return None
         return self._unknownRuns[state.wordIndex]
 
@@ -1499,3 +1553,27 @@ class ProofreadSegmentDialog(QDialog):
             self._rederive()
         else:
             self._learnFeedback.setText("Could not learn word")
+
+    # -------------------------------------------------------- queue & commit
+
+    def queuedChanges(self) -> list[tuple[int, int, str]]:
+        """The derived edit queue across all phrases, in document order.
+
+        A pure derivation (spec §6.1), never incremental state: one
+        ``(start, end, finalText)`` entry per phrase whose rendered text differs
+        from its original. A phrase whose default-applied segmentation already
+        changes the text contributes an entry too.
+
+        Returns:
+            the queue entries, in phrase order.
+        """
+        queue: list[tuple[int, int, str]] = []
+        for state in self._phraseStates:
+            finalText = previewText(state.words, state.gaps)
+            if finalText != state.original:
+                queue.append((state.start, state.end, finalText))
+        return queue
+
+    def _refreshCommitGate(self) -> None:
+        """Enable Commit All only while the derived queue is non-empty."""
+        self._commitButton.setEnabled(bool(self.queuedChanges()))
