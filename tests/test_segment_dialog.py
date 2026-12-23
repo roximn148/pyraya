@@ -10,8 +10,9 @@ import os
 from collections.abc import Generator
 
 import pytest
-from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtWidgets import QApplication, QWidget
 
 from pyraya.segment_dialog import (
     MockProofreadHost,
@@ -205,3 +206,65 @@ def testPreviewFontChangeRelayouts(app: QApplication) -> None:
     doc.size()
     linesBig = doc.firstBlock().layout().lineCount()
     assert linesBig > linesSmall  # bigger font, more wrapped lines
+
+
+# ******************************************************************************
+def _click(widget: QWidget, pos: QPoint) -> None:
+    """Send a left-button press at ``pos`` (widget coordinates)."""
+    event = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        QPointF(pos),
+        widget.mapToGlobal(pos),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+# ******************************************************************************
+def testPreviewHitTestFindsTheGapAndClickTogglesIt(app: QApplication) -> None:
+    """A click at a gap's marker hit-tests that gap and emits tokenToggled."""
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [(4, 5), (9, 10)], None)
+    fired: list[int] = []
+    preview.tokenToggled.connect(fired.append)
+    for index in (0, 1):
+        pos = preview.gapPos(index)
+        assert preview.tokenAt(pos.toPoint()) == index
+        _click(preview, pos.toPoint())
+    assert fired == [0, 1]
+
+
+# ******************************************************************************
+def testPreviewHitTestFindsZeroLengthGap(app: QApplication) -> None:
+    """An off gap (zero-length span) is still hit-testable at its boundary."""
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    # gap 0 is off: zero-length span at the dogs|bark merge boundary;
+    # gap 1 is the rendered whitespace of 'dogsbark loudly'
+    preview.setRender("dogsbark loudly", [(4, 4), (8, 9)], None)
+    pos = preview.gapPos(0)
+    assert preview.tokenAt(pos.toPoint()) == 0
+    assert preview.tokenAt(QPoint(5, 500)) is None  # far outside: no token
+
+
+# ******************************************************************************
+def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
+    """A word wider than the widget scrolls horizontally instead of wrapping."""
+    preview = SegmentPreviewWidget()
+    preview.resize(100, 60)
+    preview.setRender("supercalifragilisticexpealidocious", [], None)
+    event = QWheelEvent(
+        QPointF(50, 30),
+        QPointF(50, 30),
+        QPoint(0, 0),
+        QPoint(0, -120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(preview, event)
+    assert preview.horizontalScrollOffset() > 0  # test surface accessor

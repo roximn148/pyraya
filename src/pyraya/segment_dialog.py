@@ -15,17 +15,28 @@ imports nothing from the engine — only the seam.
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
-from PySide6.QtCore import QEvent, QPointF, Qt, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QPoint,
+    QPointF,
+    QRectF,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QMouseEvent,
     QPainter,
     QPaintEvent,
+    QPen,
     QResizeEvent,
     QTextDocument,
+    QTextLayout,
     QTextOption,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import QPushButton, QWidget
 
@@ -418,6 +429,17 @@ class SuggestionPill(QPushButton):
 
 
 # ******************************************************************************
+# Hit-test / scroll tuning for the segment preview (spec §7: build-time
+# tunable — the committed pins are structural).
+_TOKEN_HIT_X_TOLERANCE = 4  # px: a rendered gap hits within its span ± this
+_ZERO_GAP_HIT_X_TOLERANCE = 6  # px: a zero-length (off) gap hits within ± this
+_TOKEN_Y_TOLERANCE = 6  # px: a click's y must be within this of a line's band
+_WHEEL_SCROLL_DIVISOR = 3  # angleDelta units per px of horizontal scroll
+_MARKER_INSET = 2  # px: the marker's inset from the line's bottom edge
+_MARKER_RADIUS = 3  # px: the zero-length gap's hollow-marker radius
+
+
+# ******************************************************************************
 class SegmentPreviewWidget(QWidget):
     """The phrase's segmentation preview: one shaped text run.
 
@@ -435,6 +457,8 @@ class SegmentPreviewWidget(QWidget):
     onto widget coordinates (Task 4's hit-testing).
     """
 
+    tokenToggled = Signal(int)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         """Build an empty preview.
 
@@ -446,6 +470,7 @@ class SegmentPreviewWidget(QWidget):
         self._text = ""
         self._gapSpans: list[tuple[int, int]] = []
         self._currentWord: tuple[int, int] | None = None
+        self._scrollOffset = 0
         self._doc = QTextDocument(self)
         options = QTextOption(Qt.AlignmentFlag.AlignHCenter)
         options.setWrapMode(QTextOption.WrapMode.WordWrap)
@@ -491,6 +516,38 @@ class SegmentPreviewWidget(QWidget):
         """The gap spans last passed to :meth:`setRender`."""
         return list(self._gapSpans)
 
+    def gapPos(self, gapIndex: int) -> QPointF:
+        """The widget-space centre of gap *gapIndex*'s marker.
+
+        Args:
+            gapIndex: the gap index (the span's index in ``setRender``).
+
+        Returns:
+            the marker's centre point in widget coordinates. An out-of-range
+            index reports the layout's origin (never raises — the dialog may
+            hold a stale index across a segmentation change).
+        """
+        layout = self._doc.firstBlock().layout()
+        if layout is None or not 0 <= gapIndex < len(self._gapSpans):
+            return QPointF(0.0, 0.0)
+        start, _end = self._gapSpans[gapIndex]
+        # The gap's first character sits at ``start`` (an off gap at the
+        # boundary just before ``start``); its marker centres under it.
+        cursor = layout.lineForTextPosition(start)
+        if cursor is None or not cursor.isValid():
+            return QPointF(0.0, 0.0)
+        x, _y = cast("tuple[float, float]", cursor.cursorToX(start))
+        y = cursor.position().y() + cursor.height() - _MARKER_INSET
+        return QPointF(x - self._scrollOffset, y)
+
+    def horizontalScrollOffset(self) -> int:
+        """The horizontal scroll offset applied by :meth:`wheelEvent`.
+
+        Returns:
+            the offset in pixels (0 when nothing overflows).
+        """
+        return self._scrollOffset
+
     def document(self) -> QTextDocument:
         """The preview's backing document (test surface)."""
         return self._doc
@@ -521,25 +578,182 @@ class SegmentPreviewWidget(QWidget):
         self.update()
 
     def _relayout(self) -> None:
-        """Refresh the wrap width and force the layout to resolve."""
+        """Refresh the wrap width, clamp the scroll offset, re-lay out."""
         self._doc.setTextWidth(float(self.width()))
         self._doc.size()  # force the layout so block.layout() is ready
+        self._scrollOffset = min(self._scrollOffset, self._maxScrollOffset())
+
+    def _maxScrollOffset(self) -> int:
+        """The largest scroll offset that keeps the widest line's tail in view.
+
+        Returns:
+            ``0`` when every line fits the wrap width, otherwise the widest
+            line's overflow in pixels (its natural width minus the widget's).
+        """
+        layout = self._doc.firstBlock().layout()
+        if layout is None:
+            return 0
+        widest = 0.0
+        for index in range(layout.lineCount()):
+            line = layout.lineAt(index)
+            widest = max(widest, line.naturalTextWidth())
+        return max(0, int(widest) - self.width())
+
+    # ------------------------------------------------------------ interaction
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        """Toggle the token under a left press; swallow the press."""
+        if event.button() == Qt.MouseButton.LeftButton:
+            index = self.tokenAt(event.position().toPoint())
+            if index is not None:
+                self.tokenToggled.emit(index)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def tokenAt(self, pos: QPoint) -> int | None:
+        """The gap index whose marker covers widget point *pos*.
+
+        Args:
+            pos: the point in widget coordinates.
+
+        Returns:
+            the gap index, or ``None`` when no marker covers *pos*. A
+            rendered span hits within its span ± the x tolerance; a
+            zero-length (off) gap hits within the boundary x ± the zero-gap
+            tolerance. Every gap is reported — the dialog owns the inertness
+            of locked gaps (Task 6).
+        """
+        layout = self._doc.firstBlock().layout()
+        if layout is None:
+            return None
+        for gapIndex in range(len(self._gapSpans)):
+            start, end = self._gapSpans[gapIndex]
+            cursor = layout.lineForTextPosition(start)
+            if cursor is None or not cursor.isValid():
+                continue
+            band = QRectF(
+                0.0,
+                cursor.position().y(),
+                float(self.width()),
+                cursor.height(),
+            )
+            if not band.contains(QPointF(pos)):
+                continue
+            if start == end:
+                # Off gap: the boundary x between the two merged words.
+                x, _y = cast("tuple[float, float]", cursor.cursorToX(start))
+                if abs(pos.x() + self._scrollOffset - x) <= _ZERO_GAP_HIT_X_TOLERANCE:
+                    return gapIndex
+                continue
+            # Rendered gap: hit within the rendered span, shifted by scroll.
+            first, _y1 = cast("tuple[float, float]", cursor.cursorToX(start))
+            last, _y2 = cast("tuple[float, float]", cursor.cursorToX(end))
+            if (
+                first - _TOKEN_HIT_X_TOLERANCE
+                <= pos.x() + self._scrollOffset
+                <= last + _TOKEN_HIT_X_TOLERANCE
+            ):
+                return gapIndex
+        return None
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        """Scroll the run horizontally when a line overflows the width."""
+        if self._maxScrollOffset() <= 0:
+            super().wheelEvent(event)
+            return
+        delta = event.angleDelta().y()
+        step = max(1, abs(delta) // _WHEEL_SCROLL_DIVISOR)
+        if delta < 0:
+            self._scrollOffset = min(self._maxScrollOffset(), self._scrollOffset + step)
+        else:
+            self._scrollOffset = max(0, self._scrollOffset - step)
+        self.update()
+        event.accept()
 
     # --------------------------------------------------------------- painting
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        """Draw the run: one shaped layout per block.
+        """Draw the run: the current-word wash, the gap markers, the text.
 
         The zero-margin, single-block document places the run at the origin,
-        so the layout draws at ``(0, 0)``; Task 4 shifts it by the
-        horizontal-scroll offset and adds the token markers.
+        so the layout draws at ``(0, 0)`` shifted left by the horizontal
+        scroll offset; the markers follow the same shift.
         """
         painter = QPainter(self)
+        offset = QPointF(-float(self._scrollOffset), 0.0)
+        self._paintCurrentWord(painter, offset)
         y = 0.0
         block = self._doc.firstBlock()
         while block.isValid():
             layout = block.layout()
             if layout is not None:
-                layout.draw(painter, QPointF(0.0, y))
+                self._paintGapMarkers(painter, layout, y, offset)
+                layout.draw(painter, QPointF(0.0, y) + offset)
                 y += layout.boundingRect().height()
             block = block.next()
+
+    def _paintCurrentWord(self, painter: QPainter, offset: QPointF) -> None:
+        """Wash the current-word span behind the text (spec §7)."""
+        span = self._currentWord
+        layout = self._doc.firstBlock().layout()
+        if span is None or layout is None or span[0] == span[1]:
+            return
+        start, end = span
+        first = layout.lineForTextPosition(start)
+        last = layout.lineForTextPosition(end)
+        if first is None or last is None or not first.isValid() or not last.isValid():
+            return
+        x1, y1 = cast("tuple[float, float]", first.cursorToX(start))
+        x2, y2 = cast("tuple[float, float]", last.cursorToX(end))
+        rect = QRectF(
+            x1 + offset.x(),
+            y1 + first.position().y(),
+            x2 - x1,
+            y2 - y1 + first.height(),
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(_PALETTE.currentWord)
+        painter.drawRect(rect)
+
+    def _paintGapMarkers(
+        self,
+        painter: QPainter,
+        layout: QTextLayout,
+        y: float,
+        offset: QPointF,
+    ) -> None:
+        """Draw the rendered/off marker for every gap on this layout.
+
+        Args:
+            painter: the painter to draw with.
+            layout: the block's layout (the line geometry source).
+            y: the layout's top in widget coordinates.
+            offset: the horizontal-scroll shift applied to the run.
+        """
+        for start, end in self._gapSpans:
+            cursor = layout.lineForTextPosition(start)
+            if cursor is None or not cursor.isValid():
+                continue
+            x, _lineY = cast("tuple[float, float]", cursor.cursorToX(start))
+            bandBottom = y + cursor.position().y() + cursor.height()
+            if start == end:
+                # Off gap: a hollow marker at the boundary.
+                pen = QPen(_PALETTE.tokenRemoved)
+                radius = _MARKER_RADIUS
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(pen)
+                painter.drawEllipse(
+                    QPointF(x + offset.x(), bandBottom - _MARKER_INSET - radius),
+                    2 * radius,
+                    2 * radius,
+                )
+            else:
+                # Rendered gap: an underline across the span.
+                pen = QPen(_PALETTE.tokenInserted)
+                last, _lineY2 = cast("tuple[float, float]", cursor.cursorToX(end))
+                painter.setPen(pen)
+                painter.drawLine(
+                    QPointF(x + offset.x(), bandBottom - _MARKER_INSET),
+                    QPointF(last + offset.x(), bandBottom - _MARKER_INSET),
+                )
