@@ -469,7 +469,11 @@ def testEmptyItemsOpensGracefully(app: QApplication) -> None:
 
 # ******************************************************************************
 def testPhraseStatePersistsAcrossNavigation(app: QApplication) -> None:
-    """Each phrase keeps its own state while navigating (Reset is per-phrase)."""
+    """An unedited phrase survives navigation unchanged.
+
+    Accepted-phrase durability is pinned by
+    ``testEnteringAcceptedPhraseKeepsItUntouched``.
+    """
     dialog = _dialog(SAMPLE)
     nxt = _child(dialog, QPushButton, "navNext")
     nxt.click()
@@ -588,6 +592,44 @@ def testSwitchStateCarriesAcrossNavigation(app: QApplication) -> None:
     dialog._autoSegCheck.setChecked(False)
     _child(dialog, QPushButton, "navNext").click()
     assert dialog._autoSegCheck.isChecked() is False  # the widget holds its state
+
+
+# ******************************************************************************
+def testLeavingUnacceptedPhraseDiscardsEdits(app: QApplication) -> None:
+    """Leaving an unaccepted phrase and coming back discards its edits."""
+    dialog = _dialog(SAMPLE)
+    _preview(dialog).tokenToggled.emit(0)  # gap 0 off -> merged 'dogsbark' (switch stays ON)
+    assert _preview(dialog).renderedText() == "dogsbark loudly"
+    dialog._goToPhrase(1)  # navigate away
+    dialog._goToPhrase(0)  # come back (unaccepted)
+    assert _preview(dialog).renderedText() == "dogs bark loudly"  # discarded + switch re-applied
+    assert dialog._autoSegCheck.isChecked() is True  # switch state carried
+    assert _box(dialog).text() == ""  # review inputs reset
+
+
+# ******************************************************************************
+def testEnteringAcceptedPhraseKeepsItUntouched(app: QApplication) -> None:
+    """An accepted phrase is shown as-is on entry — no discard, no re-apply."""
+    dialog = _dialog(SAMPLE)
+    dialog._autoSegCheck.setChecked(False)  # switch OFF -> snaps phrase 0's gaps off
+    dialog._phraseStates[0].accepted = True  # ...but phrase 0 is accepted
+    dialog._goToPhrase(1)
+    dialog._goToPhrase(0)
+    assert dialog._autoSegCheck.isChecked() is False  # switch untouched
+    gaps = dialog._phraseStates[0].gaps
+    assert all(not g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)  # kept off
+
+
+# ******************************************************************************
+def testEnteringUnacceptedPhraseAppliesTheSwitchState(app: QApplication) -> None:
+    """Re-entering an unaccepted phrase applies the switch's current state (OFF)."""
+    dialog = _dialog(SAMPLE)
+    dialog._autoSegCheck.setChecked(False)  # switch OFF
+    dialog._goToPhrase(1)  # leave phrase 0 (unaccepted)
+    dialog._goToPhrase(0)  # re-enter: discard + apply the switch (OFF)
+    gaps = dialog._phraseStates[0].gaps
+    assert all(not g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)
+    assert dialog._autoSegCheck.isChecked() is False  # navigation never moves the switch
 
 
 # ******************************************************************************

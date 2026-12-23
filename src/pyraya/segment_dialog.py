@@ -1218,11 +1218,21 @@ class ProofreadSegmentDialog(QDialog):
         self._showPhrase()
 
     def _showPhrase(self) -> None:
-        """Refresh the counter, Original edit, nav enablement, and preview."""
+        """Refresh the counter, Original edit, nav enablement, and preview.
+
+        Entering an **unaccepted** phrase discards its working state and
+        applies the auto-seg switch's current state to its gaps; entering an
+        **accepted** phrase keeps it untouched. Navigation never moves the
+        switch widget itself — its state carries globally.
+        """
         count = len(self._phraseStates)
         if count:
+            state = self._phraseStates[self._currentIndex]
+            if not state.accepted:
+                self._discardPhraseEdits(state)
+                self._applySwitchToGaps(state, self._autoSegCheck.isChecked())
             self._phraseCounterLabel.setText(f"Document Phrase {self._currentIndex + 1} of {count}")
-            self._originalEdit.setText(self._phraseStates[self._currentIndex].original)
+            self._originalEdit.setText(state.original)
         else:
             self._phraseCounterLabel.setText("Document Phrase 0 of 0")
             self._originalEdit.setText("")
@@ -1274,6 +1284,19 @@ class ProofreadSegmentDialog(QDialog):
         return spans
 
     # ---------------------------------------------------------------- reset
+
+    def _discardPhraseEdits(self, state: _PhraseState) -> None:
+        """Restore a phrase's working state to its load-time tokens.
+
+        Words and gaps go back to their initial values and the review
+        counters reset. Navigation calls this when entering an unaccepted
+        phrase, before the switch is applied to it.
+        """
+        state.words = list(state.initialWords)
+        for gap, on in zip(state.gaps, state.initialGapOn, strict=True):
+            gap.on = on
+        state.reviewed = 0
+        state.wordIndex = 0
 
     def _resetPhrase(self) -> None:
         """Restore the current phrase's initial tokens and review flags.
@@ -1425,10 +1448,18 @@ class ProofreadSegmentDialog(QDialog):
         state = self._currentState()
         if state is None:
             return
+        self._applySwitchToGaps(state, checked)
+        self._rederive()
+
+    def _applySwitchToGaps(self, state: _PhraseState, checked: bool) -> None:
+        """Snap every non-LOCKED gap's ``on`` to *checked*.
+
+        LOCKED gaps keep their state. Shared by the switch's toggle handler
+        and by phrase entry, which applies the switch to unaccepted phrases.
+        """
         for gap in state.gaps:
             if gap.kind is not SpaceTokenKind.LOCKED:
                 gap.on = checked
-        self._rederive()
 
     def _refreshWordReview(self) -> None:
         """Recompute the unknown-word list and refresh the display, nav, and
