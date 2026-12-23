@@ -141,7 +141,7 @@ def testEngineUnavailable(monkeypatch) -> None:
     """A DictionaryNotFoundError yields an unavailable, non-crashing engine."""
 
     class _Missing:
-        def __init__(self, vocabularies=None) -> None:
+        def __init__(self, vocabularies=None, includeBuiltIn=True) -> None:
             raise DictionaryNotFoundError("missing")
 
     monkeypatch.setattr("pyraya.roman_input.RomanAlfaz", _Missing)
@@ -169,6 +169,23 @@ def testDefaultWordlistIsQamoos() -> None:
     assert alfaz.vocabularies[0].counter == Vocabulary.load(str(_DefaultVocabulary)).counter
     assert engine.hasWord("کے")
     assert engine.suggest("ke")[0].arabic == "کے"
+
+
+# ******************************************************************************
+def testEngineSeedsNoBundledBaseline() -> None:
+    """The engine is qamoos-only: no bundled baseline is seeded.
+
+    romanalfaz 0.3.0a4 composes explicit vocabularies additively with the
+    built-in ``UrduWords5k.sym`` baseline unless ``includeBuiltIn=False``;
+    pyraya's construction passes the flag, so the engine-private base
+    counter stays ``None`` and the index holds qamoos (plus any attached
+    host Vocabulary) and nothing else.
+    """
+    engine = RomanInputEngine()
+    assert engine.available is True
+    alfaz = engine._alfaz
+    assert alfaz is not None
+    assert alfaz._builtInCounter is None
 
 
 # ******************************************************************************
@@ -267,7 +284,7 @@ def testMaxInputLengthUnavailable(monkeypatch) -> None:
     """An unavailable engine's maxInputLength is distance plus margin."""
 
     class _Missing:
-        def __init__(self, vocabularies=None) -> None:
+        def __init__(self, vocabularies=None, includeBuiltIn=True) -> None:
             raise DictionaryNotFoundError("missing")
 
     monkeypatch.setattr("pyraya.roman_input.RomanAlfaz", _Missing)
@@ -979,7 +996,7 @@ def testOverlayUnavailableOffersNothing(app: QApplication, monkeypatch) -> None:
     """An unavailable engine offers no rows, no undefined-word row, and no crash."""
 
     class _Missing:
-        def __init__(self, vocabularies=None) -> None:
+        def __init__(self, vocabularies=None, includeBuiltIn=True) -> None:
             raise DictionaryNotFoundError("missing")
 
     monkeypatch.setattr("pyraya.roman_input.RomanAlfaz", _Missing)

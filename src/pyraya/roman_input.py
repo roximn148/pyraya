@@ -18,8 +18,9 @@ pure-UI learn-word dialog with live mappability feedback.
 The engine (and its ~0.3 s cold dictionary load) is created on the first
 overlay activation, or the first spell-check re-highlight whose block
 contains a candidate word — never during widget construction. The
-package's own ``qamoos.sym`` wordlist is the engine's default Vocabulary
-(replacing romanalfaz's bundled ``UrduWords5k.sym``); if it is missing or
+package's own ``qamoos.sym`` wordlist is the engine's only source —
+loaded with ``includeBuiltIn=False``, so romanalfaz's bundled
+``UrduWords5k.sym`` baseline never seeds the index; if it is missing or
 malformed (:class:`romanalfaz.DictionaryNotFoundError`), the engine
 surfaces an unavailable state rather than raising: suggestions are empty
 and :meth:`RomanInputEngine.learnRomanWord` still works.
@@ -76,8 +77,8 @@ __all__ = [
 
 # ******************************************************************************
 #: The package's own roman wordlist (SymSpell ``word$frequency`` lines),
-#: loaded as the engine's default Vocabulary on construction, replacing
-#: romanalfaz's bundled ``UrduWords5k.sym`` fallback.
+#: loaded as the engine's only source on construction — ``includeBuiltIn=False``
+#: keeps romanalfaz's bundled ``UrduWords5k.sym`` baseline out of the index.
 _DefaultVocabulary = Path(__file__).with_name("qamoos.sym")
 
 # ******************************************************************************
@@ -207,12 +208,12 @@ class RomanInputEngine:
     """Thin wrapper around a :class:`romanalfaz.RomanAlfaz` engine.
 
     The package's own wordlist (:data:`_DefaultVocabulary`, ``qamoos.sym``)
-    is loaded on construction as the engine's default Vocabulary — passed
-    as a starter vocabulary to :class:`RomanAlfaz`, replacing the bundled
-    ``UrduWords5k.sym`` fallback — and the attached in-memory
-    :class:`Vocabulary` is added to it via
+    is loaded on construction as the engine's only source — passed to
+    :class:`RomanAlfaz` with ``includeBuiltIn=False``, so the bundled
+    ``UrduWords5k.sym`` baseline never seeds the index — and the attached
+    in-memory :class:`Vocabulary` is added via
     :meth:`RomanAlfaz.addVocabulary` (so local mutations automatically
-    recompile the lookup index). The attached Vocabulary is the
+    update the lookup index). The attached Vocabulary is the
     application-wide shared one, and :meth:`learnRomanWord` learns into
     it, guarded by full mappability.
 
@@ -240,13 +241,14 @@ class RomanInputEngine:
         self._alfaz: RomanAlfaz | None = None
         self.available = False
         try:
-            # The package's own wordlist is the engine's default
-            # Vocabulary: passed as a starter vocabulary to RomanAlfaz,
-            # which skips its bundled UrduWords5k.sym fallback. A missing
-            # or malformed file surfaces as the same unavailable state
-            # as a bundled-wordlist miss.
+            # The package's own wordlist is the engine's only source:
+            # passed to RomanAlfaz with includeBuiltIn=False, which keeps
+            # the bundled UrduWords5k.sym baseline out of the index (0.3.0a4
+            # composes explicit vocabularies additively with the built-in
+            # base by default). A missing or malformed file surfaces as the
+            # same unavailable state as a bundled-wordlist miss.
             defaultVocabulary = Vocabulary.load(str(_DefaultVocabulary))
-            alfaz = RomanAlfaz(vocabularies=[defaultVocabulary])
+            alfaz = RomanAlfaz(vocabularies=[defaultVocabulary], includeBuiltIn=False)
             if localVocabulary is not None:
                 alfaz.addVocabulary(localVocabulary)
             self._alfaz = alfaz
@@ -412,8 +414,9 @@ class RomanInputEngine:
     def wordSegmentation(self, arabicWord: str) -> str | None:
         """Segment run-together Arabic-script text by inserting missing spaces.
 
-        Thin wrapper over ``RomanAlfaz.wordSegmentation`` at edit distance
-        zero: the input is preserved code point for code point (positional
+        Thin wrapper over ``RomanAlfaz.segmentWords`` (renamed from
+        ``wordSegmentation`` in romanalfaz 0.3.0a4) at edit distance zero:
+        the input is preserved code point for code point (positional
         variants, tatweel, diacritics, punctuation, digits, and existing
         spacing all ride through) with a space inserted at each boundary.
         The index stays in sync with the attached Vocabulary, so learned
@@ -429,7 +432,7 @@ class RomanInputEngine:
         alfaz = self._alfaz
         if not self.available or alfaz is None:
             return None
-        return alfaz.wordSegmentation(arabicWord)
+        return alfaz.segmentWords(arabicWord)
 
     # ==========================================================================
     def romanizeArabic(self, arabicWord: str) -> str:
@@ -582,9 +585,9 @@ class _SharedEngine:
     singleton). Owns the shared :class:`romanalfaz.Vocabulary` and the
     shared :class:`RomanInputEngine` (which wraps the shared
     :class:`romanalfaz.RomanAlfaz` and attaches the shared Vocabulary) —
-    so one ``Vocabulary.add`` triggers exactly one ``recompileLookup``
-    regardless of widget count, and the ~0.3 s dictionary cold load
-    happens once per process.
+    so one ``Vocabulary.add`` triggers exactly one change notification
+    and one index update regardless of widget count, and the ~0.3 s
+    dictionary cold load happens once per process.
     """
 
     def __init__(self) -> None:
