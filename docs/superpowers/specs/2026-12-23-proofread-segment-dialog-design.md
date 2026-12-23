@@ -223,7 +223,9 @@ positional, so there are no identity-matching problems with duplicate words.
 
 **Word boundaries follow the rendered spaces and stay fixed as long as the
 segmentation does not change.** Spell corrections replace a single word slot's
-text without moving any other boundary. Two consequences:
+text without moving any other boundary — and substitution text is always a
+single space-free word (§6.3), so a correction can never introduce whitespace
+either. Two consequences:
 
 - The unknown-word list is derived from the segmentation and is **stable across
   spell edits** — correcting a word never drops it from the list (its underline
@@ -323,10 +325,15 @@ always). Locked gaps are never clickable.
   substitution — and seeds the original into the box. A merged run (a rejected
   inserted gap) reverts to the merged form: the slot's original text under the
   current gap states (Reading A), never a split re-insertion.
-- **Manual Edit box** is free-form, but **typing in it never mutates the
-  phrase** — no per-keystroke application, no Enter application: a half-typed
-  word must never reach the preview, and an unlearned manual word must never
-  slip into an accepted phrase unnoticed. The box feeds exactly one action:
+- **Manual Edit box** holds a **single word**: free-form typing, but
+  whitespace is stripped at input — the underlying dictionary mandates
+  space-free vocabulary entries, so a manual word containing a space could
+  never be learned, and Learn is the only path a manual word takes into the
+  phrase. Stripping at input keeps every bit of box text learnable (no
+  dead-end text). **Typing in it never mutates the phrase** — no
+  per-keystroke application, no Enter application: a half-typed word must
+  never reach the preview, and an unlearned manual word must never slip into
+  an accepted phrase unnoticed. The box feeds exactly one action:
   - **"+ Learn Word"** — the **dual action**: teaches the box text to the
     vocabulary via `host.learn(text)` (no dialog) **and** substitutes it into
     the current slot (the spell-checked result updates). It is **the only path
@@ -409,7 +416,7 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
 │ 2. Spell Check                              Word 2 of 3     │
 │   (bark)  ← Word pill (revert)   [ Prev ]  [ Next ]         │  word row
 │   Suggestions: (bark✓) (barked) (barge) (dark) …            │  SuggestionPill row
-│   Manual Edit   [____________________]   [+ Learn Word]     │  free-form + learn
+│   Manual Edit   [____________________]   [+ Learn Word]     │  single word + learn
 │                                       [ Accept Phrase ]     │  actions
 ├────────────────────────────────────────────────────────────┤
 │              [ Reset Phrase ]  [ Cancel ]  [ Commit All ]   │  footer
@@ -428,7 +435,7 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
 | Spell Check group | `QGroupBox` ("2. Spell Check") | holds the word row, suggestions, Manual Edit, Accept Phrase |
 | Word | pill-styled revert `QPushButton` + `Word i of n` + Prev/Next | the row **always shows the original word** (option one of three); the pill reverts the slot to it; the counter row is the only current-word indicator |
 | Suggestions | row of `SuggestionPill`s | tier-coloured; keyed off the original word; click **applies the suggestion into the slot immediately** + seeds the box; exclusive tick; the Word row does not move |
-| Manual Edit | `QLineEdit` + `QPushButton` | free-form; **typing never mutates the phrase**; "+ Learn Word" is the dual action — teaches **and** substitutes (the only path a manual word takes into the phrase) |
+| Manual Edit | `QLineEdit` + `QPushButton` | a single space-free word (whitespace stripped at input); **typing never mutates the phrase**; "+ Learn Word" is the dual action — teaches **and** substitutes (the only path a manual word takes into the phrase) |
 | Actions | `QPushButton` | Accept Phrase (sets `accepted`, advances) — **no Skip** |
 | Footer | three `QPushButton`s | Reset Phrase / Cancel / Commit All (Commit = primary) |
 
@@ -545,8 +552,9 @@ synthetic phrases. Pinned:
    blank box; the learned word stays in the list with its underline gone. The
    dictionary entry persists even if the phrase is discarded.
 7. **Manual edit never mutates directly** — typing in the box changes neither
-   the phrase nor the preview; unapplied box text is discarded on word change /
-   navigation; manual box edits clear the pill tick.
+   the phrase nor the preview; the box holds a single space-free word
+   (whitespace stripped at input); unapplied box text is discarded on word
+   change / navigation; manual box edits clear the pill tick.
 8. **Current-word display + wavy underline** — the Word row shows the original
    word + `Word i of n`; the preview paints a wavy underline under **every
    unknown word** (no current-word wash); a corrected or learned word's
@@ -618,11 +626,13 @@ insertion carries the merged-run and marker-glyph demos.
   **primary source of truth** for split application — not derived from the gap
   tokens; an individual space click never moves it, and its state carries across
   phrase navigation.
-- Learn Word grabs the Manual Edit box's text directly (the box is free-form);
-  it incorporates straight into the underlying vocabulary, bypassing both the
-  built-in and parent-defined dialogs, **and writes the edited text into the
-  current word** (one button does both). The dictionary entry is global and
-  persists; the word's text in the phrase still obeys the accept/discard rule.
+- Learn Word grabs the Manual Edit box's text directly (the box is free-form;
+  revision 3 pins it to a single space-free word — see the revision-3
+  additions); it incorporates straight into the underlying vocabulary,
+  bypassing both the built-in and parent-defined dialogs, **and writes the
+  edited text into the current word** (one button does both). The dictionary
+  entry is global and persists; the word's text in the phrase still obeys the
+  accept/discard rule.
 - Suggestions carry the overlay suggestion list's styling (distance 0/1/2), with a
   highlight/tick for selection, scrollable on overflow.
 - Suggestion pills **apply to the current word immediately** (and seed Manual
@@ -695,6 +705,11 @@ insertion carries the merged-run and marker-glyph demos.
   takes into the phrase** — suggestions cannot compensate for an arbitrary
   manual word that may be very different from the original or the given
   suggestions.
+- The Manual Edit box is pinned to a **single space-free word** (whitespace
+  stripped at input): the underlying dictionary mandates space-free vocabulary
+  entries, so substitution text can never contain whitespace and a spell
+  correction can never shift a word boundary (decided in spec review,
+  2026-12-24).
 - Markers are **state-driven glyphs**: a thick green vertical solid line (pen
   width 4 — twice the red line's — centred in the rendered space it
   represents) for an accepted space; the current red line (pen 2, dashed,
@@ -720,9 +735,6 @@ insertion carries the merged-run and marker-glyph demos.
 - The space-token marker glyph shapes are decided (green/red vertical lines,
   grey dot — §6.2/§7); the pixel geometry (line heights, insets, how the pens
   render at small sizes) and the hit-test tolerance are build-time tuning.
-- Whether Learn Word's substitution text may contain whitespace (verbatim
-  substitution — which the word-run derivation would then see as a split — vs.
-  pinning the box to a single word), a build-time decision.
 - `learn(text)` failure feedback presentation (inline status vs. tooltip).
 - Wavy-underline paint mechanism (Qt `SpellCheckUnderline` char format on the
   preview document vs. a custom `QPainterPath` wave) — a build-time choice.
