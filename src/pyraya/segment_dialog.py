@@ -1156,7 +1156,8 @@ class ProofreadSegmentDialog(QDialog):
         segLayout.addLayout(legendRow)
         root.addWidget(self._segmentGroup)
 
-        # 2. Spell Check: the word-review group (contents land in Tasks 6–7).
+        # 2. Spell Check: the word-review group — the current word as a revert
+        # pill, the suggestion pills, and the Manual Edit / Learn row.
         # A form layout aligns the row labels ("Word:", "Suggestion(s):",
         # "Manual Edit:") in a column with their fields to the right.
         self._unknownGroup = QGroupBox("2. Spell Check", self)
@@ -1523,9 +1524,10 @@ class ProofreadSegmentDialog(QDialog):
     def currentWord(self) -> str | None:
         """The current unknown word's text, or `None` when there are none.
 
-        A ``wordIndex`` past the list's end reads as `None`: Accept/Skip advance
-        the index before :meth:`_rederive` rebuilds the list, so a review-input
-        reset inside that window would otherwise index a stale, shorter list.
+        A ``wordIndex`` past the list's end reads as `None`. The clamp in
+        :meth:`_refreshWordDisplay` keeps the index in range, so this is a
+        defensive guard against a read inside a rebuild window indexing a
+        stale, shorter list.
         """
         state = self._currentState()
         if state is None or not self._unknownRuns:
