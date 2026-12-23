@@ -11,12 +11,13 @@ from collections.abc import Generator
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent, QWheelEvent
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtGui import QFont, QMouseEvent, QWheelEvent
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton, QWidget
 
 from pyraya.segment_dialog import (
     MockProofreadHost,
     ProofreadHost,
+    ProofreadSegmentDialog,
     SegmentPreviewWidget,
     SpaceToken,
     SpaceTokenKind,
@@ -268,3 +269,103 @@ def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     )
     QApplication.sendEvent(preview, event)
     assert preview.horizontalScrollOffset() > 0  # test surface accessor
+
+
+# ******************************************************************************
+def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
+    """`findChild` with the house None-assertion (narrowed for pyrefly)."""
+    widget = parent.findChild(type_, name)
+    assert widget is not None
+    return widget
+
+
+# ******************************************************************************
+def _dialog(
+    items: list[tuple[int, int, str]], host: ProofreadHost | None = None
+) -> ProofreadSegmentDialog:
+    """Build a segment dialog over the mock host (house helper pattern)."""
+    return ProofreadSegmentDialog(items, host)
+
+
+SAMPLE: list[tuple[int, int, str]] = [
+    (0, 15, "dogsbark loudly"),
+    (15, 21, "e mail"),
+    (21, 28, "run fox"),
+]
+
+
+# ******************************************************************************
+def testDialogTitleDefaultsAndCounter(app: QApplication) -> None:
+    """Title 'Proofread Text'; the mock host is the default; the counter reads."""
+    dialog = _dialog(SAMPLE)
+    assert dialog.windowTitle() == "Proofread Text"
+    assert isinstance(dialog.host, MockProofreadHost)
+    assert dialog.itemCount() == 3
+    assert dialog.currentIndex() == 0
+    counter = _child(dialog, QLabel, "phraseCounterLabel")
+    assert counter.text() == "Phrase 1 of 3"
+
+
+# ******************************************************************************
+def testPhraseNavigationEndStop(app: QApplication) -> None:
+    """Prev/Next move through the phrases and disable at each end."""
+    dialog = _dialog(SAMPLE)
+    prev = _child(dialog, QPushButton, "navPrev")
+    nxt = _child(dialog, QPushButton, "navNext")
+    assert prev.isEnabled() is False  # at phrase 0
+    nxt.click()
+    assert dialog.currentIndex() == 1
+    nxt.click()
+    assert dialog.currentIndex() == 2
+    assert nxt.isEnabled() is False  # at the last phrase
+    prev.click()
+    assert dialog.currentIndex() == 1
+    assert prev.isEnabled() is True
+
+
+# ******************************************************************************
+def testOriginalEditShowsThePhraseVerbatim(app: QApplication) -> None:
+    """The read-only Original line edit carries the phrase's original text."""
+    dialog = _dialog(SAMPLE)
+    original = _child(dialog, QLineEdit, "originalEdit")
+    assert original.isReadOnly() is True
+    assert original.text() == "dogsbark loudly"
+    _child(dialog, QPushButton, "navNext").click()
+    assert original.text() == "e mail"
+
+
+# ******************************************************************************
+def testEmptyItemsOpensGracefully(app: QApplication) -> None:
+    """Review Focus 1: zero phrases open without crashing; nav/Commit disabled."""
+    dialog = _dialog([])
+    assert dialog.itemCount() == 0
+    assert _child(dialog, QPushButton, "navPrev").isEnabled() is False
+    assert _child(dialog, QPushButton, "navNext").isEnabled() is False
+    assert _child(dialog, QPushButton, "commitButton").isEnabled() is False
+    counter = _child(dialog, QLabel, "phraseCounterLabel")
+    assert counter.text() == "Phrase 0 of 0"
+
+
+# ******************************************************************************
+def testPhraseStatePersistsAcrossNavigation(app: QApplication) -> None:
+    """Each phrase keeps its own state while navigating (Reset is per-phrase)."""
+    dialog = _dialog(SAMPLE)
+    nxt = _child(dialog, QPushButton, "navNext")
+    nxt.click()
+    nxt.click()
+    nxt.click()  # end-stop: stays at the last phrase
+    assert dialog.currentIndex() == 2
+    _child(dialog, QPushButton, "navPrev").click()
+    _child(dialog, QPushButton, "navPrev").click()
+    assert dialog.currentIndex() == 0
+    state = dialog._phraseStates[2]
+    assert state.words == ["run", "fox"]  # untouched by the trip
+
+
+# ******************************************************************************
+def testDialogFontPropagatesToThePreview(app: QApplication) -> None:
+    """Pin 12 at the dialog level: the dialog's font reaches the preview widget."""
+    dialog = _dialog(SAMPLE)
+    dialog.setFont(QFont("Arial", 16))
+    preview = _child(dialog, SegmentPreviewWidget, "segmentPreview")
+    assert preview.font().pointSize() == 16

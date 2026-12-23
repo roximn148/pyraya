@@ -38,7 +38,17 @@ from PySide6.QtGui import (
     QTextOption,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 # ******************************************************************************
 
@@ -757,3 +767,290 @@ class SegmentPreviewWidget(QWidget):
                     QPointF(x + offset.x(), bandBottom - _MARKER_INSET),
                     QPointF(last + offset.x(), bandBottom - _MARKER_INSET),
                 )
+
+
+# ******************************************************************************
+@dataclass
+class _PhraseState:
+    """One phrase's editable state, kept intact across navigation.
+
+    Attributes:
+        start: the phrase's document start offset.
+        end: the phrase's document end offset.
+        original: the phrase's original text, verbatim.
+        split: the segmentation outcome, or `None` when nothing to insert.
+        words: the current word-token texts (mutable across review).
+        gaps: the space tokens between consecutive word tokens.
+        initialWords: the word tokens at load (Reset restores these).
+        initialGapOn: the per-gap ``on`` values at load (Reset restores these).
+        reviewed: the current phrase's Accept/Skip press count.
+        wordIndex: the current word's index into the unknown-word list.
+    """
+
+    start: int
+    end: int
+    original: str
+    split: str | None
+    words: list[str]
+    gaps: list[SpaceToken]
+    initialWords: list[str]
+    initialGapOn: list[bool]
+    reviewed: int = 0
+    wordIndex: int = 0
+
+
+# ******************************************************************************
+class ProofreadSegmentDialog(QDialog):
+    """The phrase-centric, two-step proofreading dialog (Phase 1: mock data).
+
+    Each phrase is reviewed in two steps: **segmentation** (the preview's space
+    tokens decide where words split) and then **dictionary-based word
+    correction** (the unknown words of the *rendered* text — Model A: a space
+    toggle re-derives the word list). The dialog talks only to its
+    :class:`ProofreadHost` seam — never to the engine or a document.
+
+    The layout is all box layouts (spec §7), direction-agnostic: Phase 2's RTL
+    flip is one :meth:`setLayoutDirection` call. The dialog takes the editor
+    font at creation (a parent's font when given) so Phase 2's font
+    propagation hook keeps working; nothing hard-codes a font.
+    """
+
+    def __init__(
+        self,
+        items: Sequence[tuple[int, int, str]],
+        host: ProofreadHost | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        """Build the dialog over *items*.
+
+        Args:
+            items: one ``(start, end, original)`` triple per phrase, in
+                document order. An empty sequence opens gracefully (Review
+                Focus 1): no phrases, nav and Commit disabled.
+            host: the separation-plane instance; defaults to a fresh
+                :class:`MockProofreadHost` (Phase 1's fake parent).
+            parent: the optional parent widget. When given, the dialog takes
+                the parent's font at creation (Phase 2's propagation hook).
+        """
+        super().__init__(parent)
+        self.setWindowTitle("Proofread Text")
+        if parent is not None:
+            self.setFont(parent.font())
+        self.host: ProofreadHost = host if host is not None else MockProofreadHost()
+        self._phraseStates: list[_PhraseState] = [
+            self._buildState(start, end, original) for start, end, original in items
+        ]
+        self._currentIndex = 0
+        self._buildUi()
+        self._showPhrase()
+
+    # ------------------------------------------------------------------ state
+
+    def _buildState(self, start: int, end: int, original: str) -> _PhraseState:
+        """Build one phrase's state from the host's segmentation outcome."""
+        split = self.host.splitPhrase(original)
+        words, gaps = alignTokens(original, split)
+        return _PhraseState(
+            start=start,
+            end=end,
+            original=original,
+            split=split,
+            words=words,
+            gaps=gaps,
+            initialWords=list(words),
+            initialGapOn=[gap.on for gap in gaps],
+        )
+
+    def itemCount(self) -> int:
+        """The number of phrases in the dialog."""
+        return len(self._phraseStates)
+
+    def currentIndex(self) -> int:
+        """The index of the phrase currently shown."""
+        return self._currentIndex
+
+    # ------------------------------------------------------------------- ui
+
+    def _buildUi(self) -> None:
+        """Lay out the dialog per spec §7 — all box layouts, pinned names."""
+        root = QVBoxLayout(self)
+
+        # Nav bar: the phrase counter + Prev/Next (end-stop at each end).
+        navBar = QHBoxLayout()
+        self._phraseCounterLabel = QLabel(self)
+        self._phraseCounterLabel.setObjectName("phraseCounterLabel")
+        navBar.addWidget(self._phraseCounterLabel)
+        navBar.addStretch()
+        self._navPrev = QPushButton("Prev", self)
+        self._navPrev.setObjectName("navPrev")
+        self._navPrev.clicked.connect(self._prevPhrase)
+        navBar.addWidget(self._navPrev)
+        self._navNext = QPushButton("Next", self)
+        self._navNext.setObjectName("navNext")
+        self._navNext.clicked.connect(self._nextPhrase)
+        navBar.addWidget(self._navNext)
+        root.addLayout(navBar)
+
+        # Stepper: two status labels (status logic lands in Task 9).
+        stepper = QHBoxLayout()
+        self._stepOneLabel = QLabel("① Segment", self)
+        self._stepOneLabel.setObjectName("stepOneLabel")
+        stepper.addWidget(self._stepOneLabel)
+        stepper.addStretch()
+        self._stepTwoLabel = QLabel("② Correct words", self)
+        self._stepTwoLabel.setObjectName("stepTwoLabel")
+        stepper.addWidget(self._stepTwoLabel)
+        root.addLayout(stepper)
+
+        # Original: the phrase's original text, read-only and verbatim.
+        originalRow = QHBoxLayout()
+        originalRow.addWidget(QLabel("Original", self))
+        self._originalEdit = QLineEdit(self)
+        self._originalEdit.setObjectName("originalEdit")
+        self._originalEdit.setReadOnly(True)
+        originalRow.addWidget(self._originalEdit)
+        root.addLayout(originalRow)
+
+        # Preview: the one shaped text run (takes the extra vertical space).
+        self._preview = SegmentPreviewWidget(self)
+        root.addWidget(self._preview, 1)
+
+        # Auto-segmentation checkbox (wired in Task 6; default checked here).
+        autoSegRow = QHBoxLayout()
+        autoSegRow.addStretch()
+        self._autoSegCheck = QCheckBox("Auto-segmentation", self)
+        self._autoSegCheck.setObjectName("autoSegCheck")
+        self._autoSegCheck.setChecked(True)
+        autoSegRow.addWidget(self._autoSegCheck)
+        autoSegRow.addStretch()
+        root.addLayout(autoSegRow)
+
+        # Legend: three static swatches explaining the token states.
+        legendRow = QHBoxLayout()
+        legendRow.addStretch()
+        legendRow.addWidget(
+            self._makeSwatch("legendLocked", _PALETTE.tokenLocked, "original space")
+        )
+        legendRow.addWidget(self._makeSwatch("legendInserted", _PALETTE.tokenInserted, "inserted"))
+        legendRow.addWidget(self._makeSwatch("legendRemoved", _PALETTE.tokenRemoved, "removed"))
+        legendRow.addStretch()
+        root.addLayout(legendRow)
+
+        # Unknown words: the word-review group (contents land in Tasks 6–7).
+        self._unknownGroup = QGroupBox("Unknown words", self)
+        self._unknownGroup.setObjectName("unknownGroup")
+        self._unknownGroup.setLayout(QVBoxLayout())
+        root.addWidget(self._unknownGroup)
+
+        # Footer: Reset Phrase / Cancel / Commit All (Commit gated in Task 9).
+        footer = QHBoxLayout()
+        footer.addStretch()
+        self._resetButton = QPushButton("Reset Phrase", self)
+        self._resetButton.setObjectName("resetButton")
+        self._resetButton.clicked.connect(self._resetPhrase)
+        footer.addWidget(self._resetButton)
+        self._cancelButton = QPushButton("Cancel", self)
+        self._cancelButton.setObjectName("cancelButton")
+        self._cancelButton.clicked.connect(self.reject)
+        footer.addWidget(self._cancelButton)
+        self._commitButton = QPushButton("Commit All", self)
+        self._commitButton.setObjectName("commitButton")
+        self._commitButton.clicked.connect(self.accept)
+        self._commitButton.setEnabled(False)  # gate lands in Task 9
+        footer.addWidget(self._commitButton)
+        root.addLayout(footer)
+
+    def _makeSwatch(self, objectName: str, color: QColor, text: str) -> QLabel:
+        """Build one legend swatch: a coloured square glyph + its label."""
+        label = QLabel(f"<span style='color:{color.name()}'>\u25a0</span> {text}", self)
+        label.setObjectName(objectName)
+        label.setTextFormat(Qt.TextFormat.RichText)
+        return label
+
+    # ----------------------------------------------------------- navigation
+
+    def _prevPhrase(self) -> None:
+        """Move to the previous phrase (end-stop at phrase 0)."""
+        self._goToPhrase(self._currentIndex - 1)
+
+    def _nextPhrase(self) -> None:
+        """Move to the next phrase (end-stop at the last)."""
+        self._goToPhrase(self._currentIndex + 1)
+
+    def _goToPhrase(self, index: int) -> None:
+        """Clamp *index* into range and show that phrase."""
+        if not self._phraseStates:
+            return
+        self._currentIndex = max(0, min(index, len(self._phraseStates) - 1))
+        self._showPhrase()
+
+    def _showPhrase(self) -> None:
+        """Refresh the counter, Original edit, nav enablement, and preview."""
+        count = len(self._phraseStates)
+        if count:
+            self._phraseCounterLabel.setText(f"Phrase {self._currentIndex + 1} of {count}")
+            self._originalEdit.setText(self._phraseStates[self._currentIndex].original)
+        else:
+            self._phraseCounterLabel.setText("Phrase 0 of 0")
+            self._originalEdit.setText("")
+        self._navPrev.setEnabled(self._currentIndex > 0)
+        self._navNext.setEnabled(self._currentIndex < count - 1)
+        self._refreshPreview()
+
+    # -------------------------------------------------------------- preview
+
+    def _refreshPreview(self) -> None:
+        """Re-derive the rendered text + gap spans and hand them to the preview.
+
+        The current-word highlight span is ``None`` here; Task 6 wires it from
+        the word-review layer.
+        """
+        if not self._phraseStates:
+            self._preview.setRender("", [], None)
+            return
+        state = self._phraseStates[self._currentIndex]
+        text = previewText(state.words, state.gaps)
+        self._preview.setRender(text, self._gapSpans(state), None)
+
+    def _gapSpans(self, state: _PhraseState) -> list[tuple[int, int]]:
+        """One ``(start, end)`` character span per gap in the rendered text.
+
+        A rendering gap's span is its whitespace run; an off gap is a
+        zero-length span at the boundary between its two words.
+
+        Args:
+            state: the current phrase's state.
+
+        Returns:
+            the gap spans in gap order.
+        """
+        spans: list[tuple[int, int]] = []
+        pos = 0
+        for i, word in enumerate(state.words):
+            pos += len(word)
+            if i < len(state.gaps):
+                gap = state.gaps[i]
+                if gapRenders(gap):
+                    spans.append((pos, pos + len(gap.text)))
+                    pos += len(gap.text)
+                else:
+                    spans.append((pos, pos))  # zero-length at the boundary
+        return spans
+
+    # ---------------------------------------------------------------- reset
+
+    def _resetPhrase(self) -> None:
+        """Restore the current phrase's initial tokens and review flags.
+
+        Per-phrase: other phrases keep their state. Task 9 extends this with
+        the review-input and derived-checkbox resets.
+        """
+        if not self._phraseStates:
+            return
+        state = self._phraseStates[self._currentIndex]
+        state.words = list(state.initialWords)
+        for gap, on in zip(state.gaps, state.initialGapOn, strict=True):
+            gap.on = on
+        state.reviewed = 0
+        state.wordIndex = 0
+        self._refreshPreview()
