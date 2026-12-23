@@ -503,9 +503,16 @@ git commit -m "feat(widget): add token hit-testing and markers to the segment pr
 
 - [ ] **Step 1: Write the failing tests**
 
-Append to `tests/test_segment_dialog.py` (imports add `ProofreadSegmentDialog`, `QPushButton`, `QLabel`, `QLineEdit`):
+Append to `tests/test_segment_dialog.py` (imports add `ProofreadSegmentDialog`, `QPushButton`, `QLabel`, `QLineEdit`, `QFont`, `QWidget`). Every `findChild` call goes through the `_child` helper — a PEP 695 generic carrying the house None-assertion — so pyrefly stays clean; reuse this helper in Tasks 6–9:
 
 ```python
+def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
+    """`findChild` with the house None-assertion (narrowed for pyrefly)."""
+    widget = parent.findChild(type_, name)
+    assert widget is not None
+    return widget
+
+
 def _dialog(items, host=None) -> ProofreadSegmentDialog:
     """Build a segment dialog over the mock host (house helper pattern)."""
     return ProofreadSegmentDialog(items, host)
@@ -521,16 +528,15 @@ def testDialogTitleDefaultsAndCounter(app: QApplication) -> None:
     assert isinstance(dialog.host, MockProofreadHost)
     assert dialog.itemCount() == 3
     assert dialog.currentIndex() == 0
-    counter = dialog.findChild(QLabel, "phraseCounterLabel")
-    assert counter is not None
+    counter = _child(dialog, QLabel, "phraseCounterLabel")
     assert counter.text() == "Phrase 1 of 3"
 
 
 def testPhraseNavigationEndStop(app: QApplication) -> None:
     """Prev/Next move through the phrases and disable at each end."""
     dialog = _dialog(SAMPLE)
-    prev = dialog.findChild(QPushButton, "navPrev")
-    nxt = dialog.findChild(QPushButton, "navNext")
+    prev = _child(dialog, QPushButton, "navPrev")
+    nxt = _child(dialog, QPushButton, "navNext")
     assert prev.isEnabled() is False  # at phrase 0
     nxt.click()
     assert dialog.currentIndex() == 1
@@ -545,11 +551,10 @@ def testPhraseNavigationEndStop(app: QApplication) -> None:
 def testOriginalEditShowsThePhraseVerbatim(app: QApplication) -> None:
     """The read-only Original line edit carries the phrase's original text."""
     dialog = _dialog(SAMPLE)
-    original = dialog.findChild(QLineEdit, "originalEdit")
-    assert original is not None
+    original = _child(dialog, QLineEdit, "originalEdit")
     assert original.isReadOnly() is True
     assert original.text() == "dogsbark loudly"
-    dialog.findChild(QPushButton, "navNext").click()
+    _child(dialog, QPushButton, "navNext").click()
     assert original.text() == "e mail"
 
 
@@ -557,23 +562,23 @@ def testEmptyItemsOpensGracefully(app: QApplication) -> None:
     """Review Focus 1: zero phrases open without crashing; nav/Commit disabled."""
     dialog = _dialog([])
     assert dialog.itemCount() == 0
-    assert dialog.findChild(QPushButton, "navPrev").isEnabled() is False
-    assert dialog.findChild(QPushButton, "navNext").isEnabled() is False
-    assert dialog.findChild(QPushButton, "commitButton").isEnabled() is False
-    counter = dialog.findChild(QLabel, "phraseCounterLabel")
+    assert _child(dialog, QPushButton, "navPrev").isEnabled() is False
+    assert _child(dialog, QPushButton, "navNext").isEnabled() is False
+    assert _child(dialog, QPushButton, "commitButton").isEnabled() is False
+    counter = _child(dialog, QLabel, "phraseCounterLabel")
     assert counter.text() == "Phrase 0 of 0"
 
 
 def testPhraseStatePersistsAcrossNavigation(app: QApplication) -> None:
     """Each phrase keeps its own state while navigating (Reset is per-phrase)."""
     dialog = _dialog(SAMPLE)
-    nxt = dialog.findChild(QPushButton, "navNext")
+    nxt = _child(dialog, QPushButton, "navNext")
     nxt.click()
     nxt.click()
     nxt.click()  # end-stop: stays at the last phrase
     assert dialog.currentIndex() == 2
-    dialog.findChild(QPushButton, "navPrev").click()
-    dialog.findChild(QPushButton, "navPrev").click()
+    _child(dialog, QPushButton, "navPrev").click()
+    _child(dialog, QPushButton, "navPrev").click()
     assert dialog.currentIndex() == 0
     state = dialog._phraseStates[2]
     assert state.words == ["run", "fox"]  # untouched by the trip
@@ -581,12 +586,9 @@ def testPhraseStatePersistsAcrossNavigation(app: QApplication) -> None:
 
 def testDialogFontPropagatesToThePreview(app: QApplication) -> None:
     """Pin 12 at the dialog level: the dialog's font reaches the preview widget."""
-    from PySide6.QtGui import QFont
-
     dialog = _dialog(SAMPLE)
     dialog.setFont(QFont("Arial", 16))
-    preview = dialog.findChild(SegmentPreviewWidget, "segmentPreview")
-    assert preview is not None
+    preview = _child(dialog, SegmentPreviewWidget, "segmentPreview")
     assert preview.font().pointSize() == 16
 ```
 
