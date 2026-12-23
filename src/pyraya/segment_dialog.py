@@ -17,8 +17,16 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, runtime_checkable
 
-from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QEvent, QPointF, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QPainter,
+    QPaintEvent,
+    QResizeEvent,
+    QTextDocument,
+    QTextOption,
+)
 from PySide6.QtWidgets import QPushButton, QWidget
 
 # ******************************************************************************
@@ -407,3 +415,131 @@ class SuggestionPill(QPushButton):
             f" border: {width}px solid {colour.name()};"
             " border-radius: 9px; padding: 3px 10px;"
         )
+
+
+# ******************************************************************************
+class SegmentPreviewWidget(QWidget):
+    """The phrase's segmentation preview: one shaped text run.
+
+    The preview is a single-block :class:`QTextDocument` whose block's
+    ``layout()`` *is* the one ``QTextLayout`` run (spec §7): the whole
+    phrase shapes as one centred run, wrapping at word boundaries when the
+    widget is too narrow. A word wider than the widget stays on one
+    overflowing line — Task 4's horizontal-scroll fallback covers it.
+
+    The widget follows the editor font: :meth:`setFont` and the Qt font
+    cascade (``QEvent.Type.FontChange``) both re-lay out the run, because
+    font metrics drive wrapping, centring, marker positions, and the
+    highlight rect (spec §7). The document margin is zeroed so the wrap
+    width equals the widget width and layout-local coordinates map straight
+    onto widget coordinates (Task 4's hit-testing).
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        """Build an empty preview.
+
+        Args:
+            parent: the optional parent widget.
+        """
+        super().__init__(parent)
+        self.setObjectName("segmentPreview")
+        self._text = ""
+        self._gapSpans: list[tuple[int, int]] = []
+        self._currentWord: tuple[int, int] | None = None
+        self._doc = QTextDocument(self)
+        options = QTextOption(Qt.AlignmentFlag.AlignHCenter)
+        options.setWrapMode(QTextOption.WrapMode.WordWrap)
+        self._doc.setDefaultTextOption(options)
+        self._doc.setDocumentMargin(0.0)
+        self._doc.setDefaultFont(self.font())
+        self._doc.setTextWidth(float(self.width()))
+
+    # ------------------------------------------------------------------ state
+
+    def setRender(
+        self,
+        text: str,
+        gapSpans: Sequence[tuple[int, int]],
+        currentWord: tuple[int, int] | None,
+    ) -> None:
+        """Render *text* as the phrase's preview.
+
+        Args:
+            text: the rendered phrase text.
+            gapSpans: one ``(start, end)`` character span per gap in the
+                rendered text — a rendering gap's whitespace span
+                (``start < end``); an off gap is zero-length at its boundary
+                (``start == end``).
+            currentWord: the character span to highlight, or `None`.
+        """
+        self._text = text
+        self._gapSpans = list(gapSpans)
+        self._currentWord = currentWord
+        self._doc.setPlainText(text)
+        self._relayout()
+        self.update()
+
+    def renderedText(self) -> str:
+        """The text last passed to :meth:`setRender`."""
+        return self._text
+
+    def currentWordSpan(self) -> tuple[int, int] | None:
+        """The current-word span last passed to :meth:`setRender`."""
+        return self._currentWord
+
+    def gapSpans(self) -> list[tuple[int, int]]:
+        """The gap spans last passed to :meth:`setRender`."""
+        return list(self._gapSpans)
+
+    def document(self) -> QTextDocument:
+        """The preview's backing document (test surface)."""
+        return self._doc
+
+    # ------------------------------------------------------------------- font
+
+    def setFont(self, font: QFont) -> None:  # pyrefly: ignore [bad-override]
+        """Set the preview font and re-lay out the run with its metrics."""
+        super().setFont(font)
+        self._applyFont()
+
+    def changeEvent(self, event: QEvent) -> None:
+        """Follow the Qt font cascade: a parent font change re-lays out."""
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._applyFont()
+
+    def _applyFont(self) -> None:
+        """Push the widget's font into the document and re-lay out."""
+        self._doc.setDefaultFont(self.font())
+        self._relayout()
+        self.update()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Refresh the wrap width and re-lay out when resized."""
+        super().resizeEvent(event)
+        self._relayout()
+        self.update()
+
+    def _relayout(self) -> None:
+        """Refresh the wrap width and force the layout to resolve."""
+        self._doc.setTextWidth(float(self.width()))
+        self._doc.size()  # force the layout so block.layout() is ready
+
+    # --------------------------------------------------------------- painting
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        """Draw the run: one shaped layout per block.
+
+        The zero-margin, single-block document places the run at the origin,
+        so the layout draws at ``(0, 0)``; Task 4 shifts it by the
+        horizontal-scroll offset and adds the token markers.
+        """
+        painter = QPainter(self)
+        y = 0.0
+        block = self._doc.firstBlock()
+        while block.isValid():
+            layout = block.layout()
+            if layout is not None:
+                layout.draw(painter, QPointF(0.0, y))
+                y += layout.boundingRect().height()
+            block = block.next()

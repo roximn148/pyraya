@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 from pyraya.segment_dialog import (
     MockProofreadHost,
     ProofreadHost,
+    SegmentPreviewWidget,
     SpaceToken,
     SpaceTokenKind,
     SuggestionOption,
@@ -148,3 +149,59 @@ def testSuggestionPillTierColoursDiffer(app: QApplication) -> None:
     styles = [SuggestionPill(SuggestionOption(f"w{t}", t)).styleSheet() for t in (0, 1, 2)]
     assert len(set(styles)) == 3
     assert all(styles)
+
+
+# ******************************************************************************
+def testPreviewIsOneShapedRun(app: QApplication) -> None:
+    """The whole phrase is one block whose layout is one QTextLayout run."""
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [(4, 5), (9, 10)], (5, 9))
+    doc = preview.document()
+    blocks = []
+    blk = doc.firstBlock()
+    while blk.isValid():
+        blocks.append(blk)
+        blk = blk.next()
+    assert len(blocks) == 1
+    layout = blocks[0].layout()
+    assert layout is not None
+    # QTextDocument never populates QTextLayout.text() for a block's layout
+    # (probed on PySide6 6.12); the block's text is what the run renders.
+    assert blocks[0].text() == "dogs bark loudly"
+    assert preview.renderedText() == "dogs bark loudly"
+    assert preview.currentWordSpan() == (5, 9)
+    assert preview.gapSpans() == [(4, 5), (9, 10)]
+
+
+# ******************************************************************************
+def testPreviewWrapsAtWordBoundaries(app: QApplication) -> None:
+    """A narrow widget wraps the phrase into multiple centred lines."""
+    preview = SegmentPreviewWidget()
+    preview.resize(120, 200)
+    spans = [(4, 5), (9, 10), (16, 17), (20, 21), (25, 26), (31, 32), (34, 35)]
+    preview.setRender("dogs bark loudly and more words to wrap", spans, None)
+    doc = preview.document()
+    doc.size()  # force layout
+    layout = doc.firstBlock().layout()
+    assert layout is not None
+    assert layout.lineCount() > 1
+
+
+# ******************************************************************************
+def testPreviewFontChangeRelayouts(app: QApplication) -> None:
+    """A font change re-lays out the run with the new metrics."""
+    from PySide6.QtGui import QFont
+
+    preview = SegmentPreviewWidget()
+    preview.resize(120, 400)
+    preview.setFont(QFont("Arial", 8))
+    spans = [(4, 5), (9, 10), (16, 17), (20, 21), (25, 26), (31, 32), (34, 35)]
+    preview.setRender("dogs bark loudly and more words to wrap", spans, None)
+    doc = preview.document()
+    doc.size()
+    linesSmall = doc.firstBlock().layout().lineCount()
+    preview.setFont(QFont("Arial", 24))
+    doc.size()
+    linesBig = doc.firstBlock().layout().lineCount()
+    assert linesBig > linesSmall  # bigger font, more wrapped lines
