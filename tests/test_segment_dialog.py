@@ -18,6 +18,8 @@ from pyraya.segment_dialog import (
     ProofreadHost,
     SpaceToken,
     SpaceTokenKind,
+    SuggestionOption,
+    SuggestionPill,
     alignTokens,
     gapRenders,
     previewText,
@@ -114,3 +116,35 @@ def testDialogModuleImportsNothingFromTheEngine() -> None:
     source = inspect.getsource(seg)
     for banned in ("romanalfaz", "roman_input", "RomanInputEngine", "pyraya.proofread"):
         assert banned not in source
+
+
+# ******************************************************************************
+def testSuggestionPillIsCheckableAndEmitsItsText(app: QApplication) -> None:
+    """A pill is checkable, shows its text, and emits chosen on click."""
+    pill = SuggestionPill(SuggestionOption("barked", 1))
+    assert pill.isCheckable() is True
+    assert pill.text() == "barked"
+    fired: list[str] = []
+    pill.chosen.connect(fired.append)
+    pill.click()
+    assert fired == ["barked"]
+    assert pill.isChecked() is True
+
+
+# ******************************************************************************
+def testSuggestionPillSelectedShowsTick(app: QApplication) -> None:
+    """Selection shows a tick prefix; unchecking restores the plain text."""
+    pill = SuggestionPill(SuggestionOption("barge", 2))
+    pill.click()
+    assert pill.text().endswith("barge")
+    assert pill.text().startswith("✓")
+    pill.setChecked(False)
+    assert pill.text() == "barge"
+
+
+# ******************************************************************************
+def testSuggestionPillTierColoursDiffer(app: QApplication) -> None:
+    """The three tiers carry distinct colours (green / orange / red)."""
+    styles = [SuggestionPill(SuggestionOption(f"w{t}", t)).styleSheet() for t in (0, 1, 2)]
+    assert len(set(styles)) == 3
+    assert all(styles)

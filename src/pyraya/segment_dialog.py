@@ -17,6 +17,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol, runtime_checkable
 
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QPushButton, QWidget
+
 # ******************************************************************************
 
 
@@ -299,3 +303,107 @@ def previewText(words: Sequence[str], gaps: Sequence[SpaceToken]) -> str:
         if i < len(gaps) and gapRenders(gaps[i]):
             parts.append(gaps[i].text)
     return "".join(parts)
+
+
+# ******************************************************************************
+# Phase 1 palette — migrates to `theme.py` tokens in Phase 2.
+@dataclass(frozen=True)
+class _Phase1Palette:
+    """The Phase 1 colour set — first-guess values, tuned to the mock during
+    the build (spec §12). The tier hues are the light stop's (theme.py).
+
+    The values live at the `_PALETTE` construction site: dataclasses reject
+    unhashable (mutable-by-contract) `QColor` defaults.
+    """
+
+    tierExact: QColor
+    tierNear: QColor
+    tierFar: QColor
+    tierTintAlpha: int
+    tokenLocked: QColor
+    tokenInserted: QColor
+    tokenRemoved: QColor
+    currentWord: QColor
+    stepDone: QColor
+    stepActive: QColor
+    stepPending: QColor
+
+
+_PALETTE = _Phase1Palette(
+    tierExact=QColor(0x4F, 0x9D, 0x4F),
+    tierNear=QColor(0xE8, 0x8A, 0x1A),
+    tierFar=QColor(0xC4, 0x3B, 0x3B),
+    tierTintAlpha=40,
+    tokenLocked=QColor(0x9C, 0xA3, 0xAF),
+    tokenInserted=QColor(0x4F, 0x9D, 0x4F),
+    tokenRemoved=QColor(0xE8, 0x8A, 0x1A),
+    currentWord=QColor(0x3B, 0x82, 0xF6, 60),
+    stepDone=QColor(0x6B, 0x72, 0x80),
+    stepActive=QColor(0x1D, 0x4E, 0x89),
+    stepPending=QColor(0x9C, 0xA3, 0xAF),
+)
+
+
+# ******************************************************************************
+def tierColor(tier: int) -> QColor:
+    """The palette colour for a suggestion tier.
+
+    Args:
+        tier: the edit-distance tier (0 = exact, 1 = distance 1).
+
+    Returns:
+        The exact green for tier 0, the near orange for tier 1, the far red
+        for anything else.
+    """
+    if tier == 0:
+        return _PALETTE.tierExact
+    if tier == 1:
+        return _PALETTE.tierNear
+    return _PALETTE.tierFar
+
+
+# ******************************************************************************
+class SuggestionPill(QPushButton):
+    """A checkable, tier-coloured suggestion pill.
+
+    Clicking emits :attr:`chosen` with the option's text; the dialog owns
+    selection exclusivity and Manual Edit population (spec §7). A checked
+    (selected) pill shows a tick prefix and a thickened border.
+
+    Attributes:
+        option: the suggestion this pill offers.
+    """
+
+    chosen = Signal(str)
+
+    def __init__(self, option: SuggestionOption, parent: QWidget | None = None) -> None:
+        """Build a pill for *option*.
+
+        Args:
+            option: the suggestion to offer.
+            parent: the optional parent widget.
+        """
+        super().__init__(option.text, parent)
+        self.option = option
+        self.setObjectName("suggestionPill")
+        self.setCheckable(True)
+        self.clicked.connect(self._emitChosen)
+        self.toggled.connect(lambda _on: self._refreshStyle())
+        self._refreshStyle()
+
+    def _emitChosen(self, _checked: bool) -> None:
+        """Emit :attr:`chosen` with the option's text on a click."""
+        self.chosen.emit(self.option.text)
+
+    def _refreshStyle(self) -> None:
+        """Keep the tick prefix and the tier stylesheet in sync with the state."""
+        colour = tierColor(self.option.tier)
+        width = 2 if self.isChecked() else 1
+        self.setText(("✓ " if self.isChecked() else "") + self.option.text)
+        self.setStyleSheet(
+            "background-color: rgba("
+            f"{colour.red()}, {colour.green()}, {colour.blue()},"
+            f" {_PALETTE.tierTintAlpha / 255.0:.2f});"
+            f" border: {width}px solid {colour.name()};"
+            " border-radius: 9px; padding: 3px 10px;"
+        )
