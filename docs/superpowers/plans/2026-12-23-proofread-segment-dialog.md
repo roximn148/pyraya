@@ -1041,28 +1041,28 @@ Append to `tests/test_segment_dialog.py`:
 def testStepperStatusTransitions(app: QApplication) -> None:
     """① completes when review starts or the phrase has no suggestions; ② counts."""
     dialog = _dialog(SAMPLE)
-    one = dialog.findChild(QLabel, "stepOneLabel")
-    two = dialog.findChild(QLabel, "stepTwoLabel")
+    one = _child(dialog, QLabel, "stepOneLabel")
+    two = _child(dialog, QLabel, "stepTwoLabel")
     # phrase 1 has an INSERTED token: ① pending until review starts
     assert one.text() == "① Segment"
     assert two.text() == "② Correct words"
-    dialog.findChild(QPushButton, "skipButton").click()  # review started
+    _child(dialog, QPushButton, "skipButton").click()  # review started
     assert one.text() == "① Segment ✓"
     assert two.text() == "② Correct words (1/1)"  # advisory count while active
     # a phrase with no suggestions completes ① immediately
     dialog2 = _dialog([(0, 7, "run fox")])
-    assert dialog2.findChild(QLabel, "stepOneLabel").text() == "① Segment ✓"
-    assert dialog2.findChild(QLabel, "stepTwoLabel").text() == "② Correct words ✓"
+    assert _child(dialog2, QLabel, "stepOneLabel").text() == "① Segment ✓"
+    assert _child(dialog2, QLabel, "stepTwoLabel").text() == "② Correct words ✓"
 
 
 def testStepperHighlightsTheFirstUnfinishedStep(app: QApplication) -> None:
     """The first unfinished step carries the emphasis; later steps stay plain."""
     dialog = _dialog(SAMPLE)
-    one = dialog.findChild(QLabel, "stepOneLabel")
-    two = dialog.findChild(QLabel, "stepTwoLabel")
+    one = _child(dialog, QLabel, "stepOneLabel")
+    two = _child(dialog, QLabel, "stepTwoLabel")
     assert one.styleSheet() != ""  # ① unfinished: active
     assert two.styleSheet() == ""  # ② pending: plain
-    dialog.findChild(QPushButton, "skipButton").click()
+    _child(dialog, QPushButton, "skipButton").click()
     # ① done (review started), ② done (1/1): no unfinished step remains
     assert one.styleSheet() == ""
     assert two.styleSheet() == ""
@@ -1071,22 +1071,22 @@ def testStepperHighlightsTheFirstUnfinishedStep(app: QApplication) -> None:
 def testResetPhraseRestoresInitialState(app: QApplication) -> None:
     """Reset restores tokens, corrections, review flags — per phrase."""
     dialog = _dialog(SAMPLE)
-    _preview(dialog).tokenToggled.emit(0)  # INSERTED off
+    _preview(dialog).tokenToggled.emit(0)  # INSERTED off -> the run merges to 'dogsbark'
     _box(dialog).setText("barked")
-    dialog.findChild(QPushButton, "acceptButton").click()  # a correction + review
-    assert _preview(dialog).renderedText() == "dogs barked loudly"
+    _child(dialog, QPushButton, "acceptButton").click()  # a correction + review
+    assert _preview(dialog).renderedText() == "barked loudly"  # the merged run corrected
     assert dialog.reviewedCount() == 1
-    dialog.findChild(QPushButton, "navNext").click()  # phrase 2
-    dialog.findChild(QPushButton, "navPrev").click()  # back to phrase 1
-    dialog.findChild(QPushButton, "resetButton").click()
+    _child(dialog, QPushButton, "navNext").click()  # phrase 2
+    _child(dialog, QPushButton, "navPrev").click()  # back to phrase 1
+    _child(dialog, QPushButton, "resetButton").click()
     assert _preview(dialog).renderedText() == "dogs bark loudly"  # tokens restored
     assert dialog.reviewedCount() == 0
     assert dialog.currentWord() == "bark"  # word index reset
     assert _box(dialog).text() == ""
-    assert dialog.findChild(QCheckBox, "autoSegCheck").isChecked() is True
+    assert _child(dialog, QCheckBox, "autoSegCheck").isChecked() is True
     # phrase 2 kept its own state through the trip
-    dialog.findChild(QPushButton, "navNext").click()
-    assert dialog.findChild(QLineEdit, "originalEdit").text() == "e mail"
+    _child(dialog, QPushButton, "navNext").click()
+    assert _child(dialog, QLineEdit, "originalEdit").text() == "e mail"
 
 
 def testQueuedChangesDerivesAcrossPhrases(app: QApplication) -> None:
@@ -1100,40 +1100,40 @@ def testQueuedChangesDerivesAcrossPhrases(app: QApplication) -> None:
     ]
     # a correction joins the queue
     _box(dialog).setText("barked")
-    dialog.findChild(QPushButton, "acceptButton").click()
+    _child(dialog, QPushButton, "acceptButton").click()
     assert dialog.queuedChanges()[0] == (0, 15, "dogs barked loudly")
 
 
 def testCommitEnabledOnlyWhenTheQueueIsNonEmpty(app: QApplication) -> None:
     """Commit gates on 'at least one edit' — the derived queue's non-emptiness."""
     dialog = _dialog([(0, 7, "run fox")])  # renders unchanged: empty queue
-    commit = dialog.findChild(QPushButton, "commitButton")
-    assert commit.isEnabled() is False
+    assert _child(dialog, QPushButton, "commitButton").isEnabled() is False
     assert dialog.queuedChanges() == []
     dialog2 = _dialog(SAMPLE)
-    assert dialog2.findChild(QPushButton, "commitButton").isEnabled() is True
+    assert _child(dialog2, QPushButton, "commitButton").isEnabled() is True
 
 
 def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     """Commit All closes Accepted; Cancel closes Rejected and discards."""
-    dialog = _dialog(SAMPLE)
-    host = dialog.host
-    dialog.findChild(QPushButton, "commitButton").click()
+    host = MockProofreadHost()
+    dialog = _dialog(SAMPLE, host)
+    _child(dialog, QPushButton, "commitButton").click()
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert host.learned == []  # nothing learned en route
 
-    other = _dialog(SAMPLE)
+    otherHost = MockProofreadHost()
+    other = _dialog(SAMPLE, otherHost)
     _box(other).setText("bark")
-    other.findChild(QPushButton, "learnButton").click()
-    assert other.host.learned == ["bark"]
-    other.findChild(QPushButton, "cancelButton").click()
+    _child(other, QPushButton, "learnButton").click()
+    assert otherHost.learned == ["bark"]
+    _child(other, QPushButton, "cancelButton").click()
     assert other.result() == QDialog.DialogCode.Rejected
     # discarding means no further state changes: the queue is still derivable,
     # and the dialog never touched a document (Phase 1 has none)
     assert other.queuedChanges() != []
 ```
 
-Imports to add: `QDialog` (QtWidgets).
+Imports to add: `QDialog` (QtWidgets). The `_child` / `_box` / `_preview` helpers and `MockProofreadHost` come from the Task 5 / 7 / 8 blocks. Two sync corrections vs. the original draft: `testResetPhraseRestoresInitialState`'s intermediate assertion is `"barked loudly"` (its `tokenToggled.emit(0)` merges the dogs|bark run to `dogsbark`, so the accepted text rewrites the merged run — the no-toggle sibling keeps `"dogs barked loudly"`), and `testCommitAcceptsAndCancelRejects` builds explicit `MockProofreadHost` instances (pyrefly rejects `.learned` on the `ProofreadHost` protocol).
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
