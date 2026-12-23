@@ -1717,13 +1717,25 @@ class ProofreadSegmentDialog(QDialog):
     def _onManualTextChanged(self, text: str) -> None:
         """The Manual Edit box changed: a real edit clears the pill selection.
 
-        A pill-driven write runs under the ``_settingBox`` guard and leaves the
+        The box holds a single space-free word (spec §6.3): whitespace typed
+        or pasted is stripped at input, and the box is re-seeded with the
+        stripped text under the ``_settingBox`` guard so the nested change
+        does not read as a user edit — a real edit always clears the tick
+        first, so the nested call skips the clearing the outer call already
+        did. A pill-driven write runs under the guard and leaves the
         selection intact. The action buttons' enablement (Learn gates on the
         non-blank box) is refreshed from the shared helper.
         """
         if not self._settingBox:
             for pill in self._pills():
                 pill.setChecked(False)
+            stripped = "".join(text.split())
+            if stripped != text:
+                self._settingBox = True
+                try:
+                    self._manualEdit.setText(stripped)
+                finally:
+                    self._settingBox = False
         self._refreshActionEnablement()
 
     def _refreshActionEnablement(self) -> None:
@@ -1807,16 +1819,22 @@ class ProofreadSegmentDialog(QDialog):
         self._goToPhrase(self._currentIndex + 1)
 
     def _learnCurrentWord(self) -> None:
-        """Learn Word: hand the box text to the host, bypassing every dialog.
+        """Learn Word: the dual action — teach the host AND write the word.
 
-        Success clears the feedback, writes the box text into the current word
-        (a no-op when there is none — the learn still happens), and refreshes
-        the review surface from the stored list: the learned word stays in the
-        list (a spell edit never re-derives it — no drop-out). Failure shows
-        inline feedback and changes nothing.
+        The stripped box text goes to the host dictionary (no dialog) and
+        into the current word's slot via the same slot-write path the pill
+        path uses — Learn is the only path a manually typed word takes into
+        the phrase. Success clears the feedback and refreshes the review
+        surface from the stored list: the learned word stays in the list (a
+        spell edit never re-derives it — no drop-out), and the box keeps the
+        applied text — the spec's reset list is navigation, a segmentation
+        change, and accept only (§6.3), and Learn is not a word change (the
+        pill tick was already cleared by the edit that typed the text). The
+        write half is a no-op when there is no current word — the learn
+        still happens. Failure shows inline feedback and changes nothing.
         """
-        boxText = self._manualEdit.text()
-        if not boxText.strip():
+        boxText = "".join(self._manualEdit.text().split())
+        if not boxText:
             return  # the button is gated on a non-blank box anyway
         if self.host.learn(boxText):
             self._learnFeedback.setText("")
@@ -1825,6 +1843,13 @@ class ProofreadSegmentDialog(QDialog):
             if state is not None and run is not None:
                 self._applyBoxTextToRun(state, run, boxText)
             self._rederive()
+            # the box keeps the applied text: re-seed after the refresh
+            # cleared it (the `_onWordRevert` / `_onPillChosen` pattern)
+            self._settingBox = True
+            try:
+                self._manualEdit.setText(boxText)
+            finally:
+                self._settingBox = False
         else:
             self._learnFeedback.setText("Could not learn word")
 

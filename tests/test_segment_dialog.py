@@ -883,6 +883,22 @@ def testManualEditClearsPillSelection(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testManualEditBoxStripsWhitespaceAtInput(app: QApplication) -> None:
+    """Review Focus 4: the box holds a single space-free word."""
+    dialog = _dialog(SAMPLE)  # phrase 0's only unknown word is 'bark' (current)
+    box = _box(dialog)
+    box.setText("run away")  # user pastes two words
+    assert box.text() == "runaway"  # whitespace stripped at input
+    _child(dialog, QPushButton, "learnButton").click()  # dual action
+    # the substitution lands in the CURRENT word's slot ('bark')
+    assert _preview(dialog).renderedText() == "dogs runaway loudly"
+    assert dialog.currentWord() == "bark"  # no drop-out; still phrase word 1
+    # the box keeps the applied text: the spec resets it only on navigation,
+    # a segmentation change, or accept (§6.3) — Learn is not a word change
+    assert _box(dialog).text() == "runaway"
+
+
+# ******************************************************************************
 def testReclickingACheckedPillKeepsItChecked(app: QApplication) -> None:
     """Choosing means selecting: re-clicking the checked pill keeps its tick."""
     dialog = _dialog(SAMPLE)
@@ -1054,6 +1070,17 @@ def testLearnWordAppliesAndReEvaluates(app: QApplication) -> None:
     assert dialog.unknownWordCount() == 1  # 'bark' stays — no drop-out
     assert dialog.currentWord() == "bark"  # the Word row holds the original
     assert _preview(dialog).unknownSpans() == []  # 'qq' is known: no underline covers it
+
+
+# ******************************************************************************
+def testLearnWordIsTheOnlyManualPathIntoThePhrase(app: QApplication) -> None:
+    """Typing in the box never mutates the phrase; Learn does."""
+    dialog = _dialog(SAMPLE)
+    box = _box(dialog)
+    box.setText("barged")
+    assert _preview(dialog).renderedText() == "dogs bark loudly"  # untouched
+    _child(dialog, QPushButton, "learnButton").click()
+    assert _preview(dialog).renderedText() == "dogs barged loudly"
 
 
 # ******************************************************************************
