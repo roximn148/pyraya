@@ -397,16 +397,15 @@ git commit -m "feat(widget): render the segment preview as one shaped text run"
 
 - [ ] **Step 1: Write the failing tests**
 
-Append to `tests/test_segment_dialog.py` (imports add `QMouseEvent`, `QPoint`, `QPointF` from `PySide6.QtCore`/`QtGui` as needed):
+Append to `tests/test_segment_dialog.py` (imports add `QEvent`, `QPoint`, `QPointF`, `Qt` from `PySide6.QtCore`; `QMouseEvent`, `QWheelEvent` from `PySide6.QtGui`; `QWidget` from `QtWidgets`):
 
 ```python
 def _click(widget, pos) -> None:
     """Send a left-button press at ``pos`` (widget coordinates)."""
-    from PySide6.QtCore import QEvent, QPointF, QPoint
-
     event = QMouseEvent(
         QEvent.Type.MouseButtonPress,
         QPointF(pos),
+        widget.mapToGlobal(pos),  # the 6-arg ctor; the 5-arg one warns deprecated
         Qt.MouseButton.LeftButton,
         Qt.MouseButton.LeftButton,
         Qt.KeyboardModifier.NoModifier,
@@ -418,7 +417,7 @@ def testPreviewHitTestFindsTheGapAndClickTogglesIt(app: QApplication) -> None:
     """A click at a gap's marker hit-tests that gap and emits tokenToggled."""
     preview = SegmentPreviewWidget()
     preview.resize(400, 100)
-    preview.setRender("dogs bark loudly", [(4, 5), (10, 11)], None)
+    preview.setRender("dogs bark loudly", [(4, 5), (9, 10)], None)
     fired: list[int] = []
     preview.tokenToggled.connect(fired.append)
     for index in (0, 1):
@@ -442,18 +441,18 @@ def testPreviewHitTestFindsZeroLengthGap(app: QApplication) -> None:
 
 def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     """A word wider than the widget scrolls horizontally instead of wrapping."""
-    from PySide6.QtCore import QEvent, QPoint
-
     preview = SegmentPreviewWidget()
     preview.resize(100, 60)
     preview.setRender("supercalifragilisticexpealidocious", [], None)
-    event = QMouseEvent(
-        QEvent.Type.Wheel,
+    event = QWheelEvent(
         QPointF(50, 30),
-        Qt.MouseButton.NoButton,
+        QPointF(50, 30),
+        QPoint(0, 0),
+        QPoint(0, -120),
         Qt.MouseButton.NoButton,
         Qt.KeyboardModifier.NoModifier,
-        QPoint(0, -120),
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
     )
     QApplication.sendEvent(preview, event)
     assert preview.horizontalScrollOffset() > 0  # test surface accessor
