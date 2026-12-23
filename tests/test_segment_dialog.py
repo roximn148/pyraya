@@ -520,6 +520,16 @@ class _UnknownHeavyHost(MockProofreadHost):
         return (SuggestionOption(word + "!", 1),)
 
 
+class _PillMakesKnownHost(MockProofreadHost):
+    """'xy' is unknown; its only suggestion 'run' is a known word."""
+
+    def splitPhrase(self, text: str) -> str | None:
+        return None
+
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
+        return (SuggestionOption("run", 0),) if word == "xy" else ()
+
+
 # ******************************************************************************
 def _preview(dialog: ProofreadSegmentDialog) -> SegmentPreviewWidget:
     """The dialog's segment preview widget."""
@@ -662,16 +672,18 @@ def testPhraseWithoutUnknownWordsDisablesWordReview(app: QApplication) -> None:
     dialog = _dialog([(0, 7, "run fox")])
     assert dialog.unknownWordCount() == 0
     assert dialog.currentWord() is None
-    assert _child(dialog, QLabel, "currentWordLabel").text() == "No unknown words"
+    revert = _child(dialog, QPushButton, "wordRevertButton")
+    assert revert.text() == "No unknown words"
+    assert revert.isEnabled() is False
     assert _child(dialog, QPushButton, "wordPrev").isEnabled() is False
     assert _child(dialog, QPushButton, "wordNext").isEnabled() is False
 
 
 # ******************************************************************************
 def testCurrentWordDisplayAndHighlight(app: QApplication) -> None:
-    """Pin 6: the word text shows prominently and the preview highlights its span."""
+    """Pin 6: the word shows on the revert pill and the preview highlights its span."""
     dialog = _dialog(SAMPLE)
-    assert _child(dialog, QLabel, "currentWordLabel").text() == "bark"
+    assert _child(dialog, QPushButton, "wordRevertButton").text() == "bark"
     assert _child(dialog, QLabel, "wordCounterLabel").text() == "Word 1 of 1"
     # 'bark' occupies characters 5..9 of 'dogs bark loudly'
     assert _preview(dialog).currentWordSpan() == (5, 9)
@@ -691,30 +703,32 @@ def _box(dialog: ProofreadSegmentDialog) -> QLineEdit:
 
 # ******************************************************************************
 def testPillRowRebuildsPerCurrentWord(app: QApplication) -> None:
-    """Pills come from the host for the current word; empty state clears the row."""
-    dialog = _dialog(SAMPLE)
-    assert [p.option.text for p in _pills(dialog)] == ["bark", "barked", "barge"]
-    _child(dialog, QPushButton, "navNext").click()  # 'e mail' -> rendered 'email', known
-    assert _pills(dialog) == []  # no unknown words: no pills
+    """Pills come from the host for the current word; navigation rebuilds the row."""
+    dialog = _dialog([(0, 7, "xy zz")], _UnknownHeavyHost())
+    assert [p.option.text for p in _pills(dialog)] == ["xy!"]
+    _child(dialog, QPushButton, "wordNext").click()
+    assert [p.option.text for p in _pills(dialog)] == ["zz!"]
+    _child(dialog, QPushButton, "wordPrev").click()
+    assert [p.option.text for p in _pills(dialog)] == ["xy!"]
+    # empty state: a known-only phrase clears the row
+    other = _dialog(SAMPLE)
+    assert [p.option.text for p in _pills(other)] == ["bark", "barked", "barge"]
+    _child(other, QPushButton, "navNext").click()  # 'e mail' -> rendered 'email', known
+    assert _pills(other) == []  # no unknown words: no pills
 
 
 # ******************************************************************************
-def testPillSelectionIsExclusiveAndPopulatesTheBox(app: QApplication) -> None:
-    """Clicking a pill selects it exclusively and writes its text to Manual Edit."""
-    dialog = _dialog(SAMPLE)
+def testPillAppliesImmediatelySeedsBoxAndTicks(app: QApplication) -> None:
+    """A pill click applies at once, seeds the box, keeps its tick, and leaves the row."""
+    dialog = _dialog(SAMPLE)  # 'bark' unknown; suggestions bark/barked/barge
     pills = _pills(dialog)
-    pills[1].click()
-    assert _box(dialog).text() == "barked"
-    assert pills[1].isChecked() is True
-    assert pills[0].isChecked() is False
-    pills[2].click()
-    assert _box(dialog).text() == "barge"
-    assert pills[2].isChecked() is True
-    assert pills[1].isChecked() is False
-    # clicking the already-checked pill keeps it checked (choosing means selecting)
-    pills[2].click()
-    assert pills[2].isChecked() is True
-    assert _box(dialog).text() == "barge"
+    assert [p.option.text for p in pills] == ["bark", "barked", "barge"]
+    pills[1].click()  # apply 'barked' to the current word
+    assert _preview(dialog).renderedText() == "dogs barked loudly"  # applied at once
+    assert _box(dialog).text() == "barked"  # seeded
+    assert pills[1].isChecked() is True  # exclusive tick
+    assert pills[0].isChecked() is False and pills[2].isChecked() is False
+    assert [p.option.text for p in _pills(dialog)] == ["bark", "barked", "barge"]  # row NOT rebuilt
 
 
 # ******************************************************************************
@@ -722,12 +736,67 @@ def testManualEditClearsPillSelection(app: QApplication) -> None:
     """A real user edit clears the selection; a pill-driven write does not."""
     dialog = _dialog(SAMPLE)
     pills = _pills(dialog)
-    pills[0].click()
+    pills[0].click()  # apply 'bark' -> survived (still unknown), row stays
     assert pills[0].isChecked() is True
     _box(dialog).setText("typed")  # user edit
     assert pills[0].isChecked() is False
     pills[1].click()  # pill-driven write keeps the selection
     assert pills[1].isChecked() is True
+
+
+# ******************************************************************************
+def testPillApplyIsPositionalWithDuplicateWords(app: QApplication) -> None:
+    """The applied suggestion lands on the current occurrence, not an identical twin."""
+    dialog = _dialog([(0, 8, "ab ab cd")], _UnknownHeavyHost())  # three unknown words
+    assert dialog.currentWord() == "ab"
+    _pills(dialog)[0].click()  # suggestion 'ab!' -> first occurrence
+    assert _preview(dialog).renderedText() == "ab! ab cd"  # the twin at index 1 is untouched
+    assert dialog.currentWord() == "ab!"  # the corrected word, same list slot
+
+
+# ******************************************************************************
+def testPillApplyOnBecomingKnownWordClampsNav(app: QApplication) -> None:
+    """An applied known suggestion drops the word out; nav clamps to the next."""
+    dialog = _dialog([(0, 5, "xy zz")], _PillMakesKnownHost())  # 'xy' suggestion 'run' is known
+    assert dialog.currentWord() == "xy"
+    _pills(dialog)[0].click()  # apply 'run' -> 'xy' drops out
+    assert dialog.currentWord() == "zz"  # clamped to the next word
+    assert dialog.unknownWordCount() == 1
+    assert _box(dialog).text() == "run"  # the seed reflects the applied suggestion
+
+
+# ******************************************************************************
+def testWordRevertPillRestoresOriginal(app: QApplication) -> None:
+    """The Word-revert pill restores the pre-correction tokens and seeds the original."""
+    dialog = _dialog([(0, 5, "ab cd")], _UnknownHeavyHost())  # words ab, cd; suggestion 'ab!'
+    _pills(dialog)[0].click()  # apply 'ab!' -> word 'ab!'
+    assert _preview(dialog).renderedText() == "ab! cd"
+    _child(dialog, QPushButton, "wordRevertButton").click()  # revert
+    assert _preview(dialog).renderedText() == "ab cd"  # original restored
+    assert _box(dialog).text() == "ab"  # original seeded
+
+
+# ******************************************************************************
+def testWordRevertOnUncorrectedWordIsNoOp(app: QApplication) -> None:
+    """Reverting an uncorrected word changes nothing and seeds nothing."""
+    dialog = _dialog([(0, 5, "ab cd")], _UnknownHeavyHost())
+    _child(dialog, QPushButton, "wordRevertButton").click()  # 'ab' is uncorrected
+    assert _preview(dialog).renderedText() == "ab cd"  # unchanged
+    assert _box(dialog).text() == ""  # nothing seeded
+
+
+# ******************************************************************************
+def testWordRevertOnMergedRunSeedsTheMergedForm(app: QApplication) -> None:
+    """A merged run reverts as a unit; the seed is the merged form (Reading A)."""
+    # 'ab cd' splits to 'abcd' -> one MERGED run backed by two tokens (ab, cd).
+    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
+    assert dialog.currentWord() == "abcd"  # the merged run is current
+    _box(dialog).setText("xyz")
+    _child(dialog, QPushButton, "learnButton").click()  # learn + apply -> collapses 'cd' to ""
+    assert _preview(dialog).renderedText() == "xyz"  # the box text landed in the word
+    _child(dialog, QPushButton, "wordRevertButton").click()  # revert the merged run as a unit
+    assert _preview(dialog).renderedText() == "abcd"  # BOTH tokens restored, gap still off
+    assert _box(dialog).text() == "abcd"  # Reading A: merged form, never 'ab cd'
 
 
 # ******************************************************************************
@@ -802,18 +871,15 @@ def testSkipButtonIsGone(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testLearnWordAddsDirectlyAndReEvaluates(app: QApplication) -> None:
-    """Learn grabs the box text, bypasses dialogs, and may drop the current word."""
+def testLearnWordAppliesAndReEvaluates(app: QApplication) -> None:
+    """Learn writes the box text into the word; the learned word drops out."""
     host = MockProofreadHost()
-    dialog = _dialog([(14, 20, "e mail")], host)
-    _preview(dialog).tokenToggled.emit(0)  # REMOVED off -> 'e mail': 'e' unknown
-    assert dialog.currentWord() == "e"
-    _box(dialog).setText("e")
+    dialog = _dialog(SAMPLE, host)
+    _box(dialog).setText("qq")
     _child(dialog, QPushButton, "learnButton").click()
-    assert host.learned == ["e"]
-    assert dialog.unknownWordCount() == 0  # 'e' now known: list empty
-    assert dialog.currentWord() is None
-    assert _box(dialog).text() == ""
+    assert host.learned == ["qq"]
+    assert _preview(dialog).renderedText() == "dogs qq loudly"  # the box text landed
+    assert dialog.currentWord() is None  # 'qq' now known: the word dropped out
 
 
 # ******************************************************************************
@@ -828,6 +894,7 @@ def testLearnFailureShowsInlineFeedback(app: QApplication) -> None:
     assert _child(dialog, QLabel, "learnFeedback").text() != ""
     assert dialog.currentWord() == "bark"  # unchanged
     assert dialog.unknownWordCount() == 1
+    assert _preview(dialog).renderedText() == "dogs bark loudly"  # nothing written
 
 
 # ******************************************************************************

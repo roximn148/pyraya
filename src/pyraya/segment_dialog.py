@@ -1323,12 +1323,13 @@ class ProofreadSegmentDialog(QDialog):
     def _buildWordReview(self) -> None:
         """Build the whole word-review surface inside the Spell Check group.
 
-        The group is a :class:`QFormLayout`: a 'Word:' row (the current word
-        with the word counter and Prev/Next nav riding on its right), a
-        'Suggestion(s):' row holding the compact pill row, a 'Manual Edit:' row
-        (box + the Learn Word button), a full-width right-aligned Accept Phrase
-        row, and the (initially empty) learn-feedback label; then wires the
-        auto-seg toggle, the preview's token toggles, and the Manual Edit box.
+        The group is a :class:`QFormLayout`: a 'Word:' row (the current word as
+        a revert pill with the word counter and Prev/Next nav riding on its
+        right), a 'Suggestion(s):' row holding the compact pill row, a
+        'Manual Edit:' row (box + the Learn Word button), a full-width
+        right-aligned Accept Phrase row, and the (initially empty)
+        learn-feedback label; then wires the auto-seg toggle, the preview's
+        token toggles, and the Manual Edit box.
 
         Built at the end of :meth:`_buildUi` so the auto-seg toggle's initial
         ``setChecked`` (done in :meth:`_buildUi`) does not fire its handler.
@@ -1336,17 +1337,19 @@ class ProofreadSegmentDialog(QDialog):
         groupLayout = self._unknownGroup.layout()
         assert isinstance(groupLayout, QFormLayout)
 
-        # Row 1 — Word: the current word (bold), with the word counter and the
-        # Prev/Next nav riding on the right of the same row.
+        # Row 1 — Word: the current word as a pill-styled revert button, with
+        # the word counter and the Prev/Next nav riding on the right.
         wordField = QWidget(self._unknownGroup)
         wordFieldLayout = QHBoxLayout(wordField)
         wordFieldLayout.setContentsMargins(0, 0, 0, 0)
-        self._currentWordLabel = QLabel("", self._unknownGroup)
-        self._currentWordLabel.setObjectName("currentWordLabel")
-        emphasised = self._currentWordLabel.font()
-        emphasised.setBold(True)
-        self._currentWordLabel.setFont(emphasised)
-        wordFieldLayout.addWidget(self._currentWordLabel)
+        self._wordRevertButton = QPushButton("", self._unknownGroup)
+        self._wordRevertButton.setObjectName("wordRevertButton")
+        self._wordRevertButton.setStyleSheet(
+            f"border: 1px solid {_PALETTE.tokenLocked.name()};"
+            " border-radius: 9px; padding: 3px 10px;"
+        )
+        self._wordRevertButton.clicked.connect(self._onWordRevert)
+        wordFieldLayout.addWidget(self._wordRevertButton)
         wordFieldLayout.addStretch()
         self._wordCounterLabel = QLabel("", self._unknownGroup)
         self._wordCounterLabel.setObjectName("wordCounterLabel")
@@ -1455,20 +1458,34 @@ class ProofreadSegmentDialog(QDialog):
 
     def _refreshWordReview(self) -> None:
         """Recompute the unknown-word list and refresh the display, nav, and
-        highlight.
+        highlight, then rebuild the suggestion row.
 
         The word index clamps to the nearest survivor (``min(wordIndex, n-1)``,
         0 when the list is empty) so a shrunk list never leaves a stale index.
+        """
+        self._refreshWordDisplay()
+        self._rebuildSuggestions()
+
+    def _refreshWordDisplay(self) -> None:
+        """Everything :meth:`_refreshWordReview` does except rebuilding the
+        suggestion row.
+
+        Recomputes the unknown runs, clamps the word index, and refreshes the
+        Word row (the revert pill's text and enablement), the counter, the nav,
+        the highlight span, and the action enablement. The pill-click path
+        calls this alone so a clicked pill keeps its tick — the row rebuilds on
+        word navigation, a segmentation change, or a word dropping out, never
+        on a pill click.
         """
         state = self._currentState()
         if state is None:
             self._unknownRuns = []
             self._currentWordSpan = None
-            self._currentWordLabel.setText("No unknown words")
+            self._wordRevertButton.setText("No unknown words")
+            self._wordRevertButton.setEnabled(False)
             self._wordCounterLabel.setText("")
             self._wordPrev.setEnabled(False)
             self._wordNext.setEnabled(False)
-            self._rebuildSuggestions()
             self._refreshActionEnablement()
             return
         text = previewText(state.words, state.gaps)
@@ -1478,15 +1495,16 @@ class ProofreadSegmentDialog(QDialog):
         if count:
             run = self._unknownRuns[state.wordIndex]
             self._currentWordSpan = (run[0], run[1])
-            self._currentWordLabel.setText(run[2])
+            self._wordRevertButton.setText(run[2])
+            self._wordRevertButton.setEnabled(True)
             self._wordCounterLabel.setText(f"Word {state.wordIndex + 1} of {count}")
         else:
             self._currentWordSpan = None
-            self._currentWordLabel.setText("No unknown words")
+            self._wordRevertButton.setText("No unknown words")
+            self._wordRevertButton.setEnabled(False)
             self._wordCounterLabel.setText("")
         self._wordPrev.setEnabled(state.wordIndex > 0)
         self._wordNext.setEnabled(state.wordIndex < count - 1)
-        self._rebuildSuggestions()
         self._refreshActionEnablement()
 
     def _prevWord(self) -> None:
@@ -1566,19 +1584,72 @@ class ProofreadSegmentDialog(QDialog):
             pill.chosen.connect(self._onPillChosen)
 
     def _onPillChosen(self, text: str) -> None:
-        """A pill was clicked: select it exclusively and fill the Manual Edit.
+        """A pill was clicked: apply its text to the current word at once.
 
-        The sender is re-checked even when the click had just unchecked it
-        (choosing means selecting); every other pill is unchecked. The box write
-        runs under the ``_settingBox`` guard so it does not read as a user edit
-        and clear the selection it just made.
+        The suggestion row is *not* rebuilt on a pill click — it rebuilds on
+        word navigation, a segmentation change, or a word dropping out — so the
+        clicked pill keeps its exclusive tick. The box is seeded with the
+        applied text under the ``_settingBox`` guard. A word that becomes known
+        drops out (a full re-derive rebuilds the row for the clamped-to-nearest
+        word, then the seed); a word that survives gets the light display
+        refresh, leaving the row untouched.
         """
-        sender = self.sender()
-        for pill in self._pills():
-            pill.setChecked(pill is sender)
+        state = self._currentState()
+        run = self._currentRun()
+        if state is None or run is None:
+            return
+        self._applyBoxTextToRun(state, run, text)
+        if self.host.isKnown(text):
+            self._rederive()  # dropped out: the row rebuilds for the clamped word
+        else:
+            self._refreshWordDisplay()
+            self._refreshPreview()
+            self._refreshCommitGate()
+            sender = self.sender()
+            for pill in self._pills():
+                pill.setChecked(pill is sender)
         self._settingBox = True
         try:
             self._manualEdit.setText(text)
+        finally:
+            self._settingBox = False
+
+    def _onWordRevert(self) -> None:
+        """Revert the current word to its initial (pre-correction) tokens.
+
+        The revert group is the run's covered tokens plus the contiguous empty
+        tokens that follow (the remnants a prior correction collapsed), so a
+        multi-token merged run reverts as a unit. An uncorrected word is a
+        no-op. The restored text is seeded into the box under the current
+        rendering gaps — a merged run seeds the merged form (Reading A), never
+        the split form.
+        """
+        state = self._currentState()
+        run = self._currentRun()
+        if state is None or run is None:
+            return
+        covered = self._coveredTokens(state, run)
+        if not covered:
+            return
+        group = list(covered)
+        nextIndex = group[-1] + 1
+        while nextIndex < len(state.words) and state.words[nextIndex] == "":
+            group.append(nextIndex)
+            nextIndex += 1
+        if all(state.words[i] == state.initialWords[i] for i in group):
+            return  # uncorrected: nothing to restore, nothing to seed
+        for i in group:
+            state.words[i] = state.initialWords[i]
+        seed = state.words[group[0]]
+        for i in group[1:]:
+            gap = state.gaps[i - 1]
+            if gapRenders(gap):
+                seed += gap.text
+            seed += state.words[i]
+        self._rederive()
+        self._settingBox = True
+        try:
+            self._manualEdit.setText(seed)
         finally:
             self._settingBox = False
 
@@ -1597,14 +1668,12 @@ class ProofreadSegmentDialog(QDialog):
     def _refreshActionEnablement(self) -> None:
         """Set the action buttons' enabled state.
 
-        Accept Phrase is enabled whenever the dialog holds at least one
-        phrase — regardless of the accepted flag or a current word; Learn
-        additionally requires a current word and a non-blank Manual Edit box.
+        Accept Phrase is enabled whenever the dialog holds at least one phrase.
+        Learn is enabled iff the Manual Edit box is non-blank (spec §6.3) — with
+        no current word the write half is a no-op, but the learn still happens.
         """
-        hasWord = self.currentWord() is not None
         self._acceptButton.setEnabled(bool(self._phraseStates))
-        boxNonBlank = bool(self._manualEdit.text().strip())
-        self._learnButton.setEnabled(hasWord and boxNonBlank)
+        self._learnButton.setEnabled(bool(self._manualEdit.text().strip()))
 
     # -------------------------------------------------------- review actions
 
@@ -1622,16 +1691,14 @@ class ProofreadSegmentDialog(QDialog):
             return None
         return self._unknownRuns[state.wordIndex]
 
-    def _applyBoxTextToRun(
-        self, state: _PhraseState, run: tuple[int, int, str], boxText: str
-    ) -> None:
-        """Write *boxText* into the word tokens the current run covers.
+    def _coveredTokens(self, state: _PhraseState, run: tuple[int, int, str]) -> list[int]:
+        """The word-token indices the run's span intersects, in token order.
 
         Each word token's ``(start, end)`` span in the rendered text is computed
         by accumulating ``len(word)`` plus each rendering gap's length. A token
         is covered when its span intersects the run's span; covered tokens are
-        contiguous (a run only merges across off gaps). The box text lands in the
-        first covered token and the rest are emptied.
+        contiguous (a run only merges across off gaps). Shared by the apply and
+        revert paths.
         """
         runStart, runEnd, _ = run
         pos = 0
@@ -1644,6 +1711,17 @@ class ProofreadSegmentDialog(QDialog):
                 covered.append(i)
             if i < len(state.gaps) and gapRenders(state.gaps[i]):
                 pos += len(state.gaps[i].text)
+        return covered
+
+    def _applyBoxTextToRun(
+        self, state: _PhraseState, run: tuple[int, int, str], boxText: str
+    ) -> None:
+        """Write *boxText* into the word tokens the current run covers.
+
+        The box text lands in the first covered token and the rest are emptied
+        (the tokens a correction collapses).
+        """
+        covered = self._coveredTokens(state, run)
         if not covered:
             return
         state.words[covered[0]] = boxText
@@ -1667,15 +1745,20 @@ class ProofreadSegmentDialog(QDialog):
     def _learnCurrentWord(self) -> None:
         """Learn Word: hand the box text to the host, bypassing every dialog.
 
-        Success clears the feedback, re-derives (the ``isKnown`` re-evaluation
-        may drop the current word, clamping to the nearest), and resets the
-        inputs. Failure shows inline feedback and changes nothing.
+        Success clears the feedback, writes the box text into the current word
+        (a no-op when there is none — the learn still happens), and re-derives:
+        the learned text is now known, so the word usually drops out and the
+        index clamps. Failure shows inline feedback and changes nothing.
         """
         boxText = self._manualEdit.text()
         if not boxText.strip():
             return  # the button is gated on a non-blank box anyway
         if self.host.learn(boxText):
             self._learnFeedback.setText("")
+            state = self._currentState()
+            run = self._currentRun()
+            if state is not None and run is not None:
+                self._applyBoxTextToRun(state, run, boxText)
             self._rederive()
         else:
             self._learnFeedback.setText("Could not learn word")
