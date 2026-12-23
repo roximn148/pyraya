@@ -798,21 +798,21 @@ git commit -m "feat(widget): wire auto-segmentation and live word-list reflectio
 Append to `tests/test_segment_dialog.py`:
 
 ```python
-def _pills(dialog) -> list:  # noqa: ANN001
+def _pills(dialog: ProofreadSegmentDialog) -> list[SuggestionPill]:
+    """The dialog's suggestion pills, in row order."""
     return dialog.findChildren(SuggestionPill, "suggestionPill")
 
 
-def _box(dialog) -> QLineEdit:  # noqa: ANN001
-    widget = dialog.findChild(QLineEdit, "manualEdit")
-    assert widget is not None
-    return widget
+def _box(dialog: ProofreadSegmentDialog) -> QLineEdit:
+    """The dialog's Manual Edit box."""
+    return _child(dialog, QLineEdit, "manualEdit")
 
 
 def testPillRowRebuildsPerCurrentWord(app: QApplication) -> None:
     """Pills come from the host for the current word; empty state clears the row."""
     dialog = _dialog(SAMPLE)
     assert [p.option.text for p in _pills(dialog)] == ["bark", "barked", "barge"]
-    dialog.findChild(QPushButton, "navNext").click()  # 'e mail' -> rendered 'email', known
+    _child(dialog, QPushButton, "navNext").click()  # 'e mail' -> rendered 'email', known
     assert _pills(dialog) == []  # no unknown words: no pills
 
 
@@ -849,13 +849,15 @@ def testManualEditClearsPillSelection(app: QApplication) -> None:
 def testLearnButtonGatesOnNonBlankBox(app: QApplication) -> None:
     """Learn Word is enabled only while the box holds a non-blank word."""
     dialog = _dialog(SAMPLE)
-    learn = dialog.findChild(QPushButton, "learnButton")
+    learn = _child(dialog, QPushButton, "learnButton")
     assert learn.isEnabled() is False
     _box(dialog).setText("   ")
     assert learn.isEnabled() is False
     _box(dialog).setText("bark")
     assert learn.isEnabled() is True
 ```
+
+`_pills` and `_box` are defined once here and reused by Task 8; every `findChild` goes through the `_child` helper from Task 5.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
