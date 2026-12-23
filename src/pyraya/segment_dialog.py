@@ -79,8 +79,6 @@ class SpaceTokenKind(Enum):
     LOCKED = "locked"
     #: A suggested space; default on (the space is present).
     INSERTED = "inserted"
-    #: A suggested removal of an original space; default on (the space is gone).
-    REMOVED = "removed"
 
 
 # ******************************************************************************
@@ -92,8 +90,8 @@ class SpaceToken:
         kind: the token kind.
         on: whether the token's suggestion is currently applied.
         text: the whitespace run this token contributes when it renders —
-            LOCKED/REMOVED carry the original's whitespace verbatim;
-            INSERTED carries the split outcome's.
+            LOCKED carries the original's whitespace verbatim; INSERTED
+            carries the split outcome's.
     """
 
     kind: SpaceTokenKind
@@ -168,7 +166,6 @@ _MOCK_SUGGESTIONS: dict[str, tuple[SuggestionOption, ...]] = {
 }
 _MOCK_SPLITS: dict[str, str] = {
     "dogsbark loudly": "dogs bark loudly",  # inserted space between dogs/bark
-    "e mail": "email",  # removed space between e/mail
 }
 
 
@@ -211,14 +208,11 @@ def gapRenders(gap: SpaceToken) -> bool:
         gap: the space token.
 
     Returns:
-        True for LOCKED, for INSERTED while on, and for REMOVED while off
-        (the original space restored).
+        True for LOCKED, and for INSERTED while on.
     """
     if gap.kind is SpaceTokenKind.LOCKED:
         return True
-    if gap.kind is SpaceTokenKind.INSERTED:
-        return gap.on
-    return not gap.on
+    return gap.on
 
 
 # ******************************************************************************
@@ -246,11 +240,11 @@ def alignTokens(original: str, split: str | None) -> tuple[list[str], list[Space
     The word tokens are the split outcome's word runs; a whitespace run in the
     split outcome is classified against the original's whitespace at the same
     position (both non-empty → LOCKED rendering the original's whitespace
-    verbatim; split-only → INSERTED). Wherever the split outcome removed
-    original whitespace mid-word, the current word token closes there and a
-    REMOVED token plus a new word token take its place. Gaps commit only when
-    a following word exists — leading/trailing whitespace runs are dropped
-    (Phase 1 phrases carry no edge whitespace). All tokens default `on=True`.
+    verbatim; split-only → INSERTED). Segmentation is insert-only: the split
+    outcome never removes original whitespace, so the word branch never meets
+    original whitespace. Gaps commit only when a following word exists —
+    leading/trailing whitespace runs are dropped (Phase 1 phrases carry no
+    edge whitespace). All tokens default `on=True`.
 
     Args:
         original: the phrase's original text.
@@ -313,16 +307,6 @@ def alignTokens(original: str, split: str | None) -> tuple[list[str], list[Space
             pending = None
         cur: list[str] = []
         for ch in word:
-            if oi < m and original[oi].isspace():
-                # Original whitespace the split outcome removed: close the
-                # current word token, emit a REMOVED gap, start a new token.
-                ostart = oi
-                while oi < m and original[oi].isspace():
-                    oi += 1
-                if cur:
-                    words.append("".join(cur))
-                    gaps.append(SpaceToken(SpaceTokenKind.REMOVED, True, original[ostart:oi]))
-                cur = []
             if oi < m:
                 cur.append(original[oi])
                 oi += 1
@@ -416,7 +400,7 @@ class _Phase1Palette:
     tierTintAlpha: int
     tokenLocked: QColor
     tokenInserted: QColor
-    tokenRemoved: QColor
+    tokenRejected: QColor
     unknownUnderline: QColor
 
 
@@ -427,7 +411,7 @@ _PALETTE = _Phase1Palette(
     tierTintAlpha=40,
     tokenLocked=QColor(0x9C, 0xA3, 0xAF),
     tokenInserted=QColor(0x4F, 0x9D, 0x4F),
-    tokenRemoved=QColor(0xE8, 0x5D, 0x75),
+    tokenRejected=QColor(0xE8, 0x5D, 0x75),
     unknownUnderline=QColor("#B22222"),
 )
 
@@ -573,38 +557,42 @@ _GLYPH_DOT_RADIUS = 2.5  # px: the locked-space dot's radius
 def _drawSpaceGlyph(
     painter: QPainter,
     kind: SpaceTokenKind,
+    on: bool,
     center: QPointF,
     height: float,
     width: float,
 ) -> None:
     """Draw one space kind's marker glyph centred on *center*.
 
-    The three space kinds draw distinct shapes so the preview and its legend
-    read at a glance: LOCKED a small grey dot, INSERTED a green rounded
-    capsule, REMOVED a pink-red dashed vertical bar. *height* is the glyph's
-    vertical extent and *width* its horizontal extent; the LOCKED dot ignores
-    both and draws at a fixed radius.
+    The glyphs read at a glance: LOCKED a small grey dot, INSERTED on
+    (accepted) a green solid vertical line, INSERTED off (rejected) a red
+    dashed vertical line. *height* is the glyph's vertical extent — the lines
+    draw at ``center.x()`` across it; *width* no longer sizes any shape (the
+    lines are vertical at the centre) and is kept for the legend's fixed
+    glyph; the LOCKED dot ignores both and draws at a fixed radius.
 
     Args:
         painter: the painter to draw with.
         kind: the space kind whose shape to draw.
+        on: the inserted marker's state — True the accepted green line, False
+            the rejected red line; LOCKED ignores it.
         center: the glyph's centre point.
         height: the glyph's vertical extent in pixels.
-        width: the glyph's horizontal extent in pixels.
+        width: the glyph's horizontal extent in pixels (unused by the shapes).
     """
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     if kind is SpaceTokenKind.LOCKED:
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(_PALETTE.tokenLocked)
         painter.drawEllipse(center, _GLYPH_DOT_RADIUS, _GLYPH_DOT_RADIUS)
-    elif kind is SpaceTokenKind.INSERTED:
-        rect = QRectF(center.x() - width / 2, center.y() - height / 2, width, height)
-        radius = min(width, height) / 2
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(_PALETTE.tokenInserted, 2))
-        painter.drawRoundedRect(rect, radius, radius)
-    else:  # REMOVED
-        pen = QPen(_PALETTE.tokenRemoved, 2)
+    elif on:  # INSERTED, accepted: a green solid line
+        painter.setPen(QPen(_PALETTE.tokenInserted, 4))
+        painter.drawLine(
+            QPointF(center.x(), center.y() - height / 2),
+            QPointF(center.x(), center.y() + height / 2),
+        )
+    else:  # INSERTED, rejected: a red dashed line
+        pen = QPen(_PALETTE.tokenRejected, 2)
         pen.setStyle(Qt.PenStyle.DashLine)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -917,10 +905,10 @@ class SegmentPreviewWidget(QWidget):
     ) -> None:
         """Draw each gap's space-kind glyph on this layout.
 
-        The glyph's shape is fixed by the gap's :class:`SpaceTokenKind` (green
-        capsule / pink-red dashed bar / grey dot); its width follows whether
-        the gap's whitespace renders — a rendering gap's capsule spans its
-        whitespace, an off gap draws narrow at the merge boundary.
+        The glyph reads by the gap's kind and state: LOCKED a grey dot,
+        INSERTED on (accepted) a green solid line, INSERTED off (rejected) a
+        red dashed line. The inserted marker's state is whether the gap's
+        whitespace renders (``start < end``); LOCKED ignores it.
 
         Args:
             painter: the painter to draw with.
@@ -947,6 +935,7 @@ class SegmentPreviewWidget(QWidget):
             _drawSpaceGlyph(
                 painter,
                 span.kind,
+                span.start < span.end,
                 QPointF(centerX + offset.x(), centerY),
                 glyphHeight,
                 glyphWidth,
@@ -955,21 +944,24 @@ class SegmentPreviewWidget(QWidget):
 
 # ******************************************************************************
 class _LegendGlyph(QWidget):
-    """A small custom-painted glyph showing one space kind's marker shape.
+    """A small custom-painted glyph showing one space marker's shape.
 
-    The legend pairs each glyph with its label so the three space kinds read
+    The legend pairs each glyph with its label so the three markers read
     at a glance, mirroring the shapes the preview paints over the gaps.
     """
 
-    def __init__(self, kind: SpaceTokenKind, parent: QWidget | None = None) -> None:
-        """Build a glyph for *kind*.
+    def __init__(self, kind: SpaceTokenKind, on: bool, parent: QWidget | None = None) -> None:
+        """Build a glyph for *kind* in the *on* inserted state.
 
         Args:
             kind: the space kind whose shape to draw.
+            on: the inserted marker's state — True the accepted green line,
+                False the rejected red line; LOCKED ignores it.
             parent: the optional parent widget.
         """
         super().__init__(parent)
         self._kind = kind
+        self._on = on
         self.setFixedSize(18, 18)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
@@ -978,6 +970,7 @@ class _LegendGlyph(QWidget):
         _drawSpaceGlyph(
             painter,
             self._kind,
+            self._on,
             QPointF(self.width() / 2, self.height() / 2),
             float(self.height()) - 6.0,
             8.0,
@@ -1142,15 +1135,15 @@ class ProofreadSegmentDialog(QDialog):
         self._preview = SegmentPreviewWidget(self._segmentGroup)
         segLayout.addWidget(self._preview, 1)
 
-        # Legend: three static glyphs explaining the space kinds' shapes.
+        # Legend: three static glyphs explaining the markers' shapes.
         legendRow = QHBoxLayout()
         legendRow.addStretch()
-        for kind, text in (
-            (SpaceTokenKind.INSERTED, "Inserted Space (ON)"),
-            (SpaceTokenKind.REMOVED, "Removed Split (OFF)"),
-            (SpaceTokenKind.LOCKED, "Original Space (Locked)"),
+        for kind, on, text in (
+            (SpaceTokenKind.LOCKED, True, "Original Space"),
+            (SpaceTokenKind.INSERTED, True, "Accepted Space"),
+            (SpaceTokenKind.INSERTED, False, "Rejected Space"),
         ):
-            legendRow.addWidget(_LegendGlyph(kind, self._segmentGroup))
+            legendRow.addWidget(_LegendGlyph(kind, on, self._segmentGroup))
             legendRow.addWidget(QLabel(text, self._segmentGroup))
         legendRow.addStretch()
         segLayout.addLayout(legendRow)

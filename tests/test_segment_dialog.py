@@ -60,6 +60,12 @@ def app() -> Generator[QCoreApplication | QApplication]:
 
 
 # ******************************************************************************
+def testSpaceTokenKindHasNoRemoved() -> None:
+    """REMOVED is retired: segmentation is insert-only (spec §6.1.2)."""
+    assert {k.name for k in SpaceTokenKind} == {"LOCKED", "INSERTED"}
+
+
+# ******************************************************************************
 def testAlignTokensInsertsAndLocks() -> None:
     """An inserted space becomes an INSERTED token; an original space stays LOCKED."""
     words, gaps = alignTokens("dogsbark loudly", "dogs bark loudly")
@@ -70,15 +76,18 @@ def testAlignTokensInsertsAndLocks() -> None:
 
 
 # ******************************************************************************
-def testAlignTokensRemovedSpaceInsideOneSplitWord() -> None:
-    """A removed space splits the word token pair around one REMOVED token."""
-    words, gaps = alignTokens("e mail", "email")
-    assert words == ["e", "mail"]
-    assert [g.kind for g in gaps] == [SpaceTokenKind.REMOVED]
-    # default on = the space is gone; toggled off restores the original text
-    assert previewText(words, gaps) == "email"
-    gaps[0].on = False
-    assert previewText(words, gaps) == "e mail"
+def testAlignTokensIsInsertOnly() -> None:
+    """A split that only inserts spaces yields INSERTED/LOCKED; an
+    already-spaced phrase is a no-op (every gap LOCKED)."""
+    words, gaps = alignTokens("dogsbark loudly", "dogs bark loudly")
+    assert words == ["dogs", "bark", "loudly"]
+    assert [g.kind for g in gaps] == [SpaceTokenKind.INSERTED, SpaceTokenKind.LOCKED]
+    assert all(g.on for g in gaps)
+    # no-op: split is None -> every gap LOCKED, text unchanged
+    words2, gaps2 = alignTokens("e mail", None)
+    assert words2 == ["e", "mail"]
+    assert [g.kind for g in gaps2] == [SpaceTokenKind.LOCKED]
+    assert previewText(words2, gaps2) == "e mail"
 
 
 # ******************************************************************************
@@ -91,19 +100,21 @@ def testAlignTokensNoneSplitIsAllLocked() -> None:
 
 
 # ******************************************************************************
-def testPreviewTextHonoursEveryState() -> None:
-    """INSERTED renders when on; REMOVED renders when off; locked always renders."""
-    locked = SpaceToken(SpaceTokenKind.LOCKED, False, " ")  # on is irrelevant
+def testPreviewTextHonoursInsertOnlyStates() -> None:
+    """LOCKED always renders; INSERTED renders when on, merges when off."""
+    locked = SpaceToken(SpaceTokenKind.LOCKED, False, " ")
     insertedOn = SpaceToken(SpaceTokenKind.INSERTED, True, " ")
     insertedOff = SpaceToken(SpaceTokenKind.INSERTED, False, " ")
-    removedOn = SpaceToken(SpaceTokenKind.REMOVED, True, " ")  # space gone
-    removedOff = SpaceToken(SpaceTokenKind.REMOVED, False, " ")  # space restored
     assert previewText(["a", "b"], [locked]) == "a b"
     assert previewText(["a", "b"], [insertedOn]) == "a b"
     assert previewText(["a", "b"], [insertedOff]) == "ab"
-    assert previewText(["a", "b"], [removedOn]) == "ab"
-    assert previewText(["a", "b"], [removedOff]) == "a b"
     assert gapRenders(locked) is True
+    assert gapRenders(insertedOff) is False
+
+
+# ******************************************************************************
+def testPreviewTextRejectsWrongGapCount() -> None:
+    """previewText raises when the gaps do not hold one token per gap."""
     with pytest.raises(ValueError):
         previewText(["a", "b"], [])
 
@@ -115,6 +126,7 @@ def testMockHostSatisfiesTheProtocol() -> None:
     assert isinstance(host, ProofreadHost)
     assert host.splitPhrase("dogsbark loudly") == "dogs bark loudly"
     assert host.splitPhrase("run fox") is None
+    assert host.splitPhrase("e mail") is None  # insert-only: no removal split
     assert host.isKnown("dogs") is True
     assert host.isKnown("bark") is False
     tiers = [s.tier for s in host.suggestions("bark")]
@@ -346,18 +358,21 @@ def _imageHasColor(image: QImage, color: QColor, tolerance: int = 48) -> bool:
 
 # ******************************************************************************
 def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
-    """Each space kind paints its own colour: green / pink-red / grey."""
+    """Each marker paints its own colour: green line / red dashed line / grey dot."""
     preview = SegmentPreviewWidget()
     preview.resize(400, 100)
+    # 'aaa bbbccc ddd': gap 0 INSERTED on (green line across 3..4), gap 1
+    # INSERTED off (red dashed line at the 7 merge boundary), gap 2 LOCKED
+    # (grey dot across 10..11).
     spans = [
         GapSpan(3, 4, SpaceTokenKind.INSERTED),
-        GapSpan(7, 8, SpaceTokenKind.REMOVED),
-        GapSpan(11, 12, SpaceTokenKind.LOCKED),
+        GapSpan(7, 7, SpaceTokenKind.INSERTED),
+        GapSpan(10, 11, SpaceTokenKind.LOCKED),
     ]
-    preview.setRender("aaa bbb ccc ddd", spans, [])
+    preview.setRender("aaa bbbccc ddd", spans, [])
     image = preview.grab().toImage()
     assert _imageHasColor(image, _PALETTE.tokenInserted), "inserted (green) missing"
-    assert _imageHasColor(image, _PALETTE.tokenRemoved), "removed (pink/red) missing"
+    assert _imageHasColor(image, _PALETTE.tokenRejected), "rejected (red) missing"
     assert _imageHasColor(image, _PALETTE.tokenLocked), "locked (grey) missing"
 
 
@@ -391,14 +406,13 @@ def testDialogPassesGapKindsToThePreview(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testDialogRemovedGapIsZeroLengthInPreview(app: QApplication) -> None:
-    """A REMOVED token (space gone) reaches the preview as a zero-length span."""
-    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
-    preview = _preview(dialog)
-    spans = preview.gapSpans()
-    assert len(spans) == 1
-    assert spans[0].kind is SpaceTokenKind.REMOVED
+def testDialogOffInsertedGapIsZeroLengthInPreview(app: QApplication) -> None:
+    """An off INSERTED gap reaches the preview as a zero-length span."""
+    dialog = _dialog(SAMPLE)
+    _preview(dialog).tokenToggled.emit(0)  # dogs|bark off
+    spans = _preview(dialog).gapSpans()
     assert spans[0].start == spans[0].end  # space gone -> boundary span
+    assert spans[0].kind is SpaceTokenKind.INSERTED
 
 
 # ******************************************************************************
@@ -507,10 +521,10 @@ def testDialogFontPropagatesToThePreview(app: QApplication) -> None:
 
 # ******************************************************************************
 class _MergeHost(MockProofreadHost):
-    """'ab cd' splits to 'abcd' (a REMOVED token); every word is unknown."""
+    """'abcd' splits to 'ab cd' (an INSERTED token); every word is unknown."""
 
     def splitPhrase(self, text: str) -> str | None:
-        return "abcd" if text == "ab cd" else None
+        return "ab cd" if text == "abcd" else None
 
     def isKnown(self, word: str) -> bool:
         return False
@@ -654,22 +668,19 @@ def testEnteringUnacceptedPhraseAppliesTheSwitchState(app: QApplication) -> None
 # ******************************************************************************
 def testWordNavigationEndStopAndDropOutClamp(app: QApplication) -> None:
     """Word Prev/Next move with end-stop; a dropped current word moves to nearest."""
-    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
+    dialog = _dialog([(0, 4, "abcd")], _MergeHost())
     counter = _child(dialog, QLabel, "wordCounterLabel")
-    assert dialog.unknownWordCount() == 1  # rendered 'abcd' is one unknown run
-    assert counter.text() == "Word 1 of 1"
+    assert dialog.unknownWordCount() == 2  # 'ab' and 'cd' are both unknown
+    assert dialog.currentWord() == "ab"
+    assert counter.text() == "Word 1 of 2"
     wprev = _child(dialog, QPushButton, "wordPrev")
     wnext = _child(dialog, QPushButton, "wordNext")
     assert wprev.isEnabled() is False
-    assert wnext.isEnabled() is False
-    # space off -> two unknown words; nav to the second
-    _preview(dialog).tokenToggled.emit(0)
-    assert dialog.unknownWordCount() == 2
-    assert dialog.currentWord() == "ab"
+    assert wnext.isEnabled() is True
     wnext.click()
     assert dialog.currentWord() == "cd"
     assert wnext.isEnabled() is False  # end-stop at the last word
-    # space back on -> the list shrinks to one; the current word clamps to nearest
+    # space off -> the list shrinks to one; the current word clamps to nearest
     _preview(dialog).tokenToggled.emit(0)
     assert dialog.unknownWordCount() == 1
     assert dialog.currentWord() == "abcd"  # index 1 clamped to 0
@@ -748,7 +759,8 @@ def testPillRowRebuildsPerCurrentWord(app: QApplication) -> None:
     # empty state: a known-only phrase clears the row
     other = _dialog(SAMPLE)
     assert [p.option.text for p in _pills(other)] == ["bark", "barked", "barge"]
-    _child(other, QPushButton, "navNext").click()  # 'e mail' -> rendered 'email', known
+    _child(other, QPushButton, "navNext").click()
+    _child(other, QPushButton, "navNext").click()  # phrase 2: 'run fox', both known
     assert _pills(other) == []  # no unknown words: no pills
 
 
@@ -854,8 +866,9 @@ def testWordRevertOnUncorrectedWordIsNoOp(app: QApplication) -> None:
 # ******************************************************************************
 def testWordRevertOnMergedRunSeedsTheMergedForm(app: QApplication) -> None:
     """A merged run reverts as a unit; the seed is the merged form (Reading A)."""
-    # 'ab cd' splits to 'abcd' -> one MERGED run backed by two tokens (ab, cd).
-    dialog = _dialog([(0, 5, "ab cd")], _MergeHost())
+    # 'abcd' splits to 'ab cd' -> two tokens; toggling the gap off merges them.
+    dialog = _dialog([(0, 4, "abcd")], _MergeHost())
+    _preview(dialog).tokenToggled.emit(0)  # gap off -> one merged run 'abcd'
     assert dialog.currentWord() == "abcd"  # the merged run is current
     _box(dialog).setText("xyz")
     _child(dialog, QPushButton, "learnButton").click()  # learn + apply -> collapses 'cd' to ""
@@ -1012,14 +1025,12 @@ def testAcceptedPhraseWithoutChangesIsNotQueued(app: QApplication) -> None:
 def testQueuedChangesDerivesAcrossPhrases(app: QApplication) -> None:
     """Accepted phrases contribute entries where their final text differs."""
     dialog = _dialog(SAMPLE)
-    # phrase 0: applied segmentation changes the text; phrase 1: 'e mail' -> 'email';
-    # phrase 2: 'run fox' renders unchanged and is not accepted
+    # phrase 0: applied segmentation changes the text; phrase 1: 'e mail' is a
+    # no-op now (no split) and renders unchanged; phrase 2: 'run fox' is
+    # known/unchanged and is not accepted
     dialog._phraseStates[0].accepted = True
     dialog._phraseStates[1].accepted = True
-    assert dialog.queuedChanges() == [
-        (0, 15, "dogs bark loudly"),
-        (15, 21, "email"),
-    ]
+    assert dialog.queuedChanges() == [(0, 15, "dogs bark loudly")]
 
 
 # ******************************************************************************
