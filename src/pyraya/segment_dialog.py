@@ -335,6 +335,48 @@ def previewText(words: Sequence[str], gaps: Sequence[SpaceToken]) -> str:
 
 
 # ******************************************************************************
+def renderedWordRuns(text: str) -> list[tuple[int, int, str]]:
+    """The maximal non-space runs of *text* — Model A's word-runs.
+
+    Args:
+        text: the rendered phrase text.
+
+    Returns:
+        One ``(start, end, runText)`` triple per run, in text order, with
+        ``end`` exclusive; whitespace separates runs. A run that straddles a
+        toggled-off gap is one run (the words merged), which is exactly what
+        Model A's dictionary lookup sees.
+    """
+    runs: list[tuple[int, int, str]] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i].isspace():
+            i += 1
+            continue
+        start = i
+        while i < n and not text[i].isspace():
+            i += 1
+        runs.append((start, i, text[start:i]))
+    return runs
+
+
+# ******************************************************************************
+def unknownWordRuns(text: str, host: ProofreadHost) -> list[tuple[int, int, str]]:
+    """The unknown word-runs of *text*, in order.
+
+    Args:
+        text: the rendered phrase text.
+        host: the separation plane; its :meth:`ProofreadHost.isKnown` decides
+            each run.
+
+    Returns:
+        The subset of :func:`renderedWordRuns` whose run text is unknown.
+    """
+    return [run for run in renderedWordRuns(text) if not host.isKnown(run[2])]
+
+
+# ******************************************************************************
 # Phase 1 palette — migrates to `theme.py` tokens in Phase 2.
 @dataclass(frozen=True)
 class _Phase1Palette:
@@ -841,6 +883,8 @@ class ProofreadSegmentDialog(QDialog):
             self._buildState(start, end, original) for start, end, original in items
         ]
         self._currentIndex = 0
+        self._unknownRuns: list[tuple[int, int, str]] = []
+        self._currentWordSpan: tuple[int, int] | None = None
         self._buildUi()
         self._showPhrase()
 
@@ -960,6 +1004,11 @@ class ProofreadSegmentDialog(QDialog):
         footer.addWidget(self._commitButton)
         root.addLayout(footer)
 
+        # Word-review surface (Task 6): current-word display + word nav inside
+        # the unknown group, plus the auto-seg / token-toggle wiring. Built last
+        # so the auto-seg checkbox's initial setChecked does not fire its handler.
+        self._buildWordReview()
+
     def _makeSwatch(self, objectName: str, color: QColor, text: str) -> QLabel:
         """Build one legend swatch: a coloured square glyph + its label."""
         label = QLabel(f"<span style='color:{color.name()}'>\u25a0</span> {text}", self)
@@ -995,22 +1044,23 @@ class ProofreadSegmentDialog(QDialog):
             self._originalEdit.setText("")
         self._navPrev.setEnabled(self._currentIndex > 0)
         self._navNext.setEnabled(self._currentIndex < count - 1)
-        self._refreshPreview()
+        self._rederive()
 
     # -------------------------------------------------------------- preview
 
     def _refreshPreview(self) -> None:
         """Re-derive the rendered text + gap spans and hand them to the preview.
 
-        The current-word highlight span is ``None`` here; Task 6 wires it from
-        the word-review layer.
+        The current-word highlight span comes from the word-review layer
+        (:meth:`_refreshWordReview` sets it; it runs before this in
+        :meth:`_rederive`).
         """
         if not self._phraseStates:
             self._preview.setRender("", [], None)
             return
         state = self._phraseStates[self._currentIndex]
         text = previewText(state.words, state.gaps)
-        self._preview.setRender(text, self._gapSpans(state), None)
+        self._preview.setRender(text, self._gapSpans(state), self._currentWordSpan)
 
     def _gapSpans(self, state: _PhraseState) -> list[tuple[int, int]]:
         """One ``(start, end)`` character span per gap in the rendered text.
@@ -1054,3 +1104,169 @@ class ProofreadSegmentDialog(QDialog):
         state.reviewed = 0
         state.wordIndex = 0
         self._refreshPreview()
+
+    # -------------------------------------------------------- word review
+
+    def _currentState(self) -> _PhraseState | None:
+        """The currently shown phrase's state, or `None` when there are none."""
+        if not self._phraseStates:
+            return None
+        return self._phraseStates[self._currentIndex]
+
+    def _buildWordReview(self) -> None:
+        """Add the current-word display + word nav to the unknown group and
+        wire the auto-seg checkbox and the preview's token toggles.
+
+        Built at the end of :meth:`_buildUi` so the auto-seg checkbox's initial
+        ``setChecked`` (done in :meth:`_buildUi`) does not fire its handler.
+        """
+        groupLayout = self._unknownGroup.layout()
+        assert isinstance(groupLayout, QVBoxLayout)
+        wordRow = QHBoxLayout()
+        self._currentWordLabel = QLabel("", self._unknownGroup)
+        self._currentWordLabel.setObjectName("currentWordLabel")
+        emphasised = self._currentWordLabel.font()
+        emphasised.setBold(True)
+        self._currentWordLabel.setFont(emphasised)
+        wordRow.addWidget(self._currentWordLabel)
+        wordRow.addStretch()
+        self._wordCounterLabel = QLabel("", self._unknownGroup)
+        self._wordCounterLabel.setObjectName("wordCounterLabel")
+        wordRow.addWidget(self._wordCounterLabel)
+        self._wordPrev = QPushButton("Prev", self._unknownGroup)
+        self._wordPrev.setObjectName("wordPrev")
+        self._wordPrev.clicked.connect(self._prevWord)
+        wordRow.addWidget(self._wordPrev)
+        self._wordNext = QPushButton("Next", self._unknownGroup)
+        self._wordNext.setObjectName("wordNext")
+        self._wordNext.clicked.connect(self._nextWord)
+        wordRow.addWidget(self._wordNext)
+        groupLayout.addLayout(wordRow)
+
+        self._autoSegCheck.toggled.connect(self._onAutoSegToggled)
+        self._preview.tokenToggled.connect(self._onTokenToggled)
+
+    def _rederive(self) -> None:
+        """Re-derive everything after a state change.
+
+        Resets the review inputs, refreshes the derived auto-seg state, the
+        word review, and the preview — in that order, so the current-word
+        highlight span is fresh before the preview consumes it.
+        """
+        self._resetWordReviewInputs()
+        self._refreshAutoSegState()
+        self._refreshWordReview()
+        self._refreshPreview()
+
+    def _onTokenToggled(self, index: int) -> None:
+        """A preview token was clicked: flip it and re-derive.
+
+        LOCKED gaps are inert — an original space is never removable.
+        """
+        state = self._currentState()
+        if state is None or not 0 <= index < len(state.gaps):
+            return
+        gap = state.gaps[index]
+        if gap.kind is SpaceTokenKind.LOCKED:
+            return
+        gap.on = not gap.on
+        self._rederive()
+
+    def _onAutoSegToggled(self, checked: bool) -> None:
+        """The auto-seg checkbox was toggled: snap every suggestion token.
+
+        LOCKED gaps keep their state; the derived checkbox state already equals
+        *checked* after the snap, so :meth:`_refreshAutoSegState` is a no-op
+        here (and signal-blocked regardless).
+        """
+        state = self._currentState()
+        if state is None:
+            return
+        for gap in state.gaps:
+            if gap.kind is not SpaceTokenKind.LOCKED:
+                gap.on = checked
+        self._rederive()
+
+    def _refreshAutoSegState(self) -> None:
+        """Set the checkbox to its derived state, signal-blocked.
+
+        Checked only while every INSERTED/REMOVED gap is on; the block keeps a
+        programmatic update from re-triggering the snap handler.
+        """
+        state = self._currentState()
+        if state is None:
+            return
+        suggestionGaps = [g for g in state.gaps if g.kind is not SpaceTokenKind.LOCKED]
+        allOn = all(g.on for g in suggestionGaps)
+        self._autoSegCheck.blockSignals(True)
+        try:
+            self._autoSegCheck.setChecked(allOn)
+        finally:
+            self._autoSegCheck.blockSignals(False)
+
+    def _refreshWordReview(self) -> None:
+        """Recompute the unknown-word list and refresh the display, nav, and
+        highlight.
+
+        The word index clamps to the nearest survivor (``min(wordIndex, n-1)``,
+        0 when the list is empty) so a shrunk list never leaves a stale index.
+        """
+        state = self._currentState()
+        if state is None:
+            self._unknownRuns = []
+            self._currentWordSpan = None
+            self._currentWordLabel.setText("No unknown words")
+            self._wordCounterLabel.setText("")
+            self._wordPrev.setEnabled(False)
+            self._wordNext.setEnabled(False)
+            return
+        text = previewText(state.words, state.gaps)
+        self._unknownRuns = unknownWordRuns(text, self.host)
+        count = len(self._unknownRuns)
+        state.wordIndex = min(state.wordIndex, count - 1) if count else 0
+        if count:
+            run = self._unknownRuns[state.wordIndex]
+            self._currentWordSpan = (run[0], run[1])
+            self._currentWordLabel.setText(run[2])
+            self._wordCounterLabel.setText(f"Word {state.wordIndex + 1} of {count}")
+        else:
+            self._currentWordSpan = None
+            self._currentWordLabel.setText("No unknown words")
+            self._wordCounterLabel.setText("")
+        self._wordPrev.setEnabled(state.wordIndex > 0)
+        self._wordNext.setEnabled(state.wordIndex < count - 1)
+
+    def _prevWord(self) -> None:
+        """Move to the previous unknown word (end-stop at the first)."""
+        state = self._currentState()
+        if state is None or state.wordIndex <= 0:
+            return
+        state.wordIndex -= 1
+        self._rederive()
+
+    def _nextWord(self) -> None:
+        """Move to the next unknown word (end-stop at the last)."""
+        state = self._currentState()
+        if state is None or state.wordIndex >= len(self._unknownRuns) - 1:
+            return
+        state.wordIndex += 1
+        self._rederive()
+
+    def currentWord(self) -> str | None:
+        """The current unknown word's text, or `None` when there are none."""
+        state = self._currentState()
+        if state is None or not self._unknownRuns:
+            return None
+        return self._unknownRuns[state.wordIndex][2]
+
+    def unknownWordCount(self) -> int:
+        """The number of unknown words in the current phrase's rendered text."""
+        return len(self._unknownRuns)
+
+    def _resetWordReviewInputs(self) -> None:
+        """Clear the current word's review inputs.
+
+        Task 7 extends this hook with the Manual Edit box and the pill
+        selection; every token toggle, word/phrase navigation, and review
+        action calls it so no stale box survives a boundary shift. Empty here.
+        """
