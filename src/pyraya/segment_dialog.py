@@ -1076,6 +1076,7 @@ class ProofreadSegmentDialog(QDialog):
         self._currentIndex = 0
         self._unknownRuns: list[tuple[int, int, str]] = []
         self._settingBox = False
+        self._wordPillSelected = False
         self._buildUi()
         self._showPhrase()
 
@@ -1365,16 +1366,16 @@ class ProofreadSegmentDialog(QDialog):
         assert isinstance(groupLayout, QFormLayout)
 
         # Row 1 — Word: the current word as a pill-styled revert button, with
-        # the word counter and the Prev/Next nav riding on the right.
+        # the word counter and the Prev/Next nav riding on the right. The pill
+        # is the selection's first option: it takes the click selection like
+        # the suggestion pills and carries the highlighted outline while it is
+        # selected (:meth:`_refreshWordRevertStyle`).
         wordField = QWidget(self._unknownGroup)
         wordFieldLayout = QHBoxLayout(wordField)
         wordFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._wordRevertButton = QPushButton("", self._unknownGroup)
         self._wordRevertButton.setObjectName("wordRevertButton")
-        self._wordRevertButton.setStyleSheet(
-            f"border: 1px solid {_PALETTE.tokenLocked.name()};"
-            " border-radius: 9px; padding: 3px 10px;"
-        )
+        self._refreshWordRevertStyle()
         self._wordRevertButton.clicked.connect(self._onWordRevert)
         wordFieldLayout.addWidget(self._wordRevertButton)
         wordFieldLayout.addStretch()
@@ -1611,10 +1612,10 @@ class ProofreadSegmentDialog(QDialog):
         """Clear the current word's review inputs.
 
         Empties the Manual Edit box under the ``_settingBox`` guard (so the
-        clear does not read as a user edit) and unchecks every pill. Called on
-        word navigation, phrase navigation, and token toggles — every
-        :meth:`_rederive` refresh resets the inputs — so no stale box
-        survives a boundary shift.
+        clear does not read as a user edit), unchecks every pill, and clears
+        the Word pill's selection. Called on word navigation, phrase
+        navigation, and token toggles — every :meth:`_rederive` refresh
+        resets the inputs — so no stale box survives a boundary shift.
         """
         self._settingBox = True
         try:
@@ -1623,6 +1624,24 @@ class ProofreadSegmentDialog(QDialog):
             self._settingBox = False
         for pill in self._pills():
             pill.setChecked(False)
+        self._wordPillSelected = False
+        self._refreshWordRevertStyle()
+
+    def _refreshWordRevertStyle(self) -> None:
+        """Paint the Word pill's border for its selection state.
+
+        The Word pill is the selection's first option: selected, it carries
+        the highlighted 2px outline in the unknown word's underline colour;
+        unselected, the plain grey border. The selection is exclusive across
+        the Word pill and the suggestion pills.
+        """
+        if self._wordPillSelected:
+            border = f"2px solid {_PALETTE.unknownUnderline.name()}"
+        else:
+            border = f"1px solid {_PALETTE.tokenLocked.name()}"
+        self._wordRevertButton.setStyleSheet(
+            f"border: {border}; border-radius: 9px; padding: 3px 10px;"
+        )
 
     def _pills(self) -> list[SuggestionPill]:
         """The suggestion pills currently in the row, in row order."""
@@ -1656,9 +1675,10 @@ class ProofreadSegmentDialog(QDialog):
         The apply is a spell edit: the stored word list never moves (no
         drop-out, no re-derivation), and the suggestion row is *not* rebuilt
         — the suggestions key off the original word, which the stable list
-        never changes — so the clicked pill keeps its exclusive tick and the
-        Word row keeps showing the original word. The box is seeded with the
-        applied text under the ``_settingBox`` guard.
+        never changes — so the clicked pill keeps its exclusive tick, the
+        Word row keeps showing the original word, and the Word pill's
+        selection clears (the selection moved to the clicked pill). The box
+        is seeded with the applied text under the ``_settingBox`` guard.
         """
         state = self._currentState()
         run = self._currentRun()
@@ -1671,6 +1691,8 @@ class ProofreadSegmentDialog(QDialog):
         sender = self.sender()
         for pill in self._pills():
             pill.setChecked(pill is sender)
+        self._wordPillSelected = False  # the selection moved to the suggestion pill
+        self._refreshWordRevertStyle()
         self._settingBox = True
         try:
             self._manualEdit.setText(text)
@@ -1686,7 +1708,9 @@ class ProofreadSegmentDialog(QDialog):
         no-op. The restored text is seeded into the box under the current
         rendering gaps — a merged run seeds the merged form (Reading A), never
         the split form. The revert is a spell edit: the stored word list is
-        unchanged and the refresh never re-derives it.
+        unchanged and the refresh never re-derives it. The click also takes
+        the selection: the Word pill highlights while it is the selected
+        option, exclusively across the Word pill and the suggestion pills.
         """
         state = self._currentState()
         run = self._currentRun()
@@ -1701,7 +1725,11 @@ class ProofreadSegmentDialog(QDialog):
             group.append(nextIndex)
             nextIndex += 1
         if all(state.words[i] == state.initialWords[i] for i in group):
-            return  # uncorrected: nothing to restore, nothing to seed
+            # Uncorrected: nothing to restore, nothing to seed — but the click
+            # still takes the selection.
+            self._wordPillSelected = True
+            self._refreshWordRevertStyle()
+            return
         for i in group:
             state.words[i] = state.initialWords[i]
         seed = state.words[group[0]]
@@ -1716,9 +1744,12 @@ class ProofreadSegmentDialog(QDialog):
             self._manualEdit.setText(seed)
         finally:
             self._settingBox = False
+        self._wordPillSelected = True  # the click takes the selection after the reset
+        self._refreshWordRevertStyle()
 
     def _onManualTextChanged(self, text: str) -> None:
-        """The Manual Edit box changed: a real edit clears the pill selection.
+        """The Manual Edit box changed: a real edit clears the pill selection
+        and the Word pill's selection.
 
         The box holds a single space-free word (spec §6.3): whitespace typed
         or pasted is stripped at input, and the box is re-seeded with the
@@ -1732,6 +1763,8 @@ class ProofreadSegmentDialog(QDialog):
         if not self._settingBox:
             for pill in self._pills():
                 pill.setChecked(False)
+            self._wordPillSelected = False  # the selection moved to the box
+            self._refreshWordRevertStyle()
             stripped = "".join(text.split())
             if stripped != text:
                 self._settingBox = True

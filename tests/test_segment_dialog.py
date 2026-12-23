@@ -780,6 +780,27 @@ def testCurrentWordDisplayAndHighlight(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testWordRowPillHighlightFollowsTheClickSelection(app: QApplication) -> None:
+    """The Word pill highlights only as the click selection, exclusively across
+    the Word pill and the suggestion pills."""
+    dialog = _dialog(SAMPLE)  # 'bark' unknown; suggestions bark/barked/barge
+    wordPill = _child(dialog, QPushButton, "wordRevertButton")
+    red = _PALETTE.unknownUnderline.name()
+    # fresh word: nothing selected — the plain grey outline
+    assert "1px solid" in wordPill.styleSheet() and red not in wordPill.styleSheet()
+    # clicking the Word pill selects it (uncorrected: the revert no-ops, the
+    # selection still takes) — the highlighted red outline
+    wordPill.click()
+    assert "2px solid" in wordPill.styleSheet() and red in wordPill.styleSheet()
+    # clicking a suggestion pill moves the selection to it
+    _pills(dialog)[1].click()  # apply 'barked'
+    assert "1px solid" in wordPill.styleSheet() and red not in wordPill.styleSheet()
+    # reverting via the Word pill re-selects it after the reset clears it
+    wordPill.click()
+    assert "2px solid" in wordPill.styleSheet() and red in wordPill.styleSheet()
+
+
+# ******************************************************************************
 def testPreviewUnderlinesEveryUnknownWord(app: QApplication) -> None:
     """Every unknown word carries a wavy spell-check underline in the palette colour."""
     dialog = _dialog(SAMPLE)  # 'dogs bark loudly': only 'bark' is unknown
