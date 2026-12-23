@@ -1296,20 +1296,29 @@ class ProofreadSegmentDialog(QDialog):
         state.wordIndex = 0
 
     def _resetPhrase(self) -> None:
-        """Restore the current phrase's initial tokens and review flags.
+        """Restore the current phrase and reset the whole review surface.
 
-        Per-phrase: other phrases keep their state. The review inputs (the
-        Manual Edit box, the pill selection, the learn feedback) and the
-        derived auto-seg checkbox reset with it, then everything re-derives.
+        Per-phrase: other phrases keep their state. The phrase's words and gaps
+        go back to their load-time values, its ``accepted`` flag clears, the
+        word index resets, and the review inputs clear (the Manual Edit box
+        under the guard, the pill selection, the learn feedback). The global
+        auto-seg switch flips back ON (snapping the non-LOCKED gaps; a no-op
+        when already ON), then everything re-derives.
         """
         if not self._phraseStates:
             return
         state = self._phraseStates[self._currentIndex]
-        state.words = list(state.initialWords)
-        for gap, on in zip(state.gaps, state.initialGapOn, strict=True):
-            gap.on = on
-        state.wordIndex = 0
+        self._discardPhraseEdits(state)
+        state.accepted = False
         self._learnFeedback.setText("")
+        self._settingBox = True
+        try:
+            self._manualEdit.clear()
+        finally:
+            self._settingBox = False
+        for pill in self._pills():
+            pill.setChecked(False)
+        self._autoSegCheck.setChecked(True)  # snaps + re-derives if OFF; no-op if ON
         self._rederive()
 
     # -------------------------------------------------------- word review

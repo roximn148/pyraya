@@ -899,20 +899,30 @@ def testLearnFailureShowsInlineFeedback(app: QApplication) -> None:
 
 # ******************************************************************************
 def testResetPhraseRestoresInitialState(app: QApplication) -> None:
-    """Reset restores the phrase's tokens and review state."""
+    """Reset restores the phrase, clears its accepted flag, and resets the review."""
     dialog = _dialog(SAMPLE)
-    _preview(dialog).tokenToggled.emit(0)  # INSERTED off -> the run merges to 'dogsbark'
-    _child(dialog, QPushButton, "acceptButton").click()  # accept phrase 1, advance
-    _child(dialog, QPushButton, "navPrev").click()  # back to the accepted phrase 1
-    assert _preview(dialog).renderedText() == "dogsbark loudly"  # accepted: kept untouched
-    _child(dialog, QPushButton, "resetButton").click()
+    _preview(dialog).tokenToggled.emit(0)  # merge to 'dogsbark'
+    _box(dialog).setText("barked")
+    _child(dialog, QPushButton, "learnButton").click()  # learn + apply 'barked'
+    assert _preview(dialog).renderedText() == "barked loudly"
+    dialog._phraseStates[0].accepted = True  # finalise it
+    _child(dialog, QPushButton, "resetButton").click()  # reset phrase 0
     assert _preview(dialog).renderedText() == "dogs bark loudly"  # tokens restored
     assert dialog.currentWord() == "bark"  # word index reset
     assert _box(dialog).text() == ""
+    assert dialog._phraseStates[0].accepted is False
     assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is True
-    # phrase 2 kept its own state through the trip
-    _child(dialog, QPushButton, "navNext").click()
-    assert _child(dialog, QLineEdit, "originalEdit").text() == "e mail"
+
+
+# ******************************************************************************
+def testResetPhraseFlipsAnOffSwitchBackOn(app: QApplication) -> None:
+    """Reset flips a globally-OFF switch back ON and snaps the gaps with it."""
+    dialog = _dialog(SAMPLE)
+    dialog._autoSegCheck.setChecked(False)  # switch OFF
+    _child(dialog, QPushButton, "resetButton").click()
+    assert dialog._autoSegCheck.isChecked() is True  # reset flips it back ON
+    gaps = dialog._phraseStates[0].gaps
+    assert all(g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)
 
 
 # ******************************************************************************
