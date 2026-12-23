@@ -990,8 +990,18 @@ class _LegendGlyph(QWidget):
 
 # ******************************************************************************
 @dataclass
-class _PhraseState:
+class ProofreadPhrase:
     """One phrase's editable state, kept intact across navigation.
+
+    The canonical owner of the phrase's four states (spec §6.1.1) —
+    **original / segmented / spell-checked / accepted**:
+
+    - **Original** — ``original``: the phrase's text as loaded, verbatim.
+    - **Segmented** — ``initialWords`` + ``gaps``: the original plus the
+      spaces ``splitPhrase`` suggested, each gap carrying its on/off state.
+    - **Spell-checked** — ``words``: the segmented state with per-word
+      corrections applied; what the preview renders.
+    - **Accepted** — ``accepted``: the phrase is finalised for the queue.
 
     Attributes:
         start: the phrase's document start offset.
@@ -1024,9 +1034,10 @@ class ProofreadSegmentDialog(QDialog):
 
     Each phrase is reviewed in two steps: **segmentation** (the preview's space
     tokens decide where words split) and then **dictionary-based word
-    correction** (the unknown words of the *rendered* text — Model A: a space
-    toggle re-derives the word list). The dialog talks only to its
-    :class:`ProofreadHost` seam — never to the engine or a document.
+    correction** (the unknown words of the *segmented* text — Model A: the list
+    is stable across spell edits; a space toggle re-derives it and resets the
+    spell layer). The dialog talks only to its :class:`ProofreadHost` seam —
+    never to the engine or a document.
 
     The layout is all box layouts (spec §7), direction-agnostic: Phase 2's RTL
     flip is one :meth:`setLayoutDirection` call. The dialog takes the editor
@@ -1056,7 +1067,7 @@ class ProofreadSegmentDialog(QDialog):
         if parent is not None:
             self.setFont(parent.font())
         self.host: ProofreadHost = host if host is not None else MockProofreadHost()
-        self._phraseStates: list[_PhraseState] = [
+        self._phraseStates: list[ProofreadPhrase] = [
             self._buildState(start, end, original) for start, end, original in items
         ]
         self._currentIndex = 0
@@ -1067,11 +1078,11 @@ class ProofreadSegmentDialog(QDialog):
 
     # ------------------------------------------------------------------ state
 
-    def _buildState(self, start: int, end: int, original: str) -> _PhraseState:
+    def _buildState(self, start: int, end: int, original: str) -> ProofreadPhrase:
         """Build one phrase's state from the host's segmentation outcome."""
         split = self.host.splitPhrase(original)
         words, gaps = alignTokens(original, split)
-        return _PhraseState(
+        return ProofreadPhrase(
             start=start,
             end=end,
             original=original,
@@ -1214,8 +1225,10 @@ class ProofreadSegmentDialog(QDialog):
 
         Entering an **unaccepted** phrase discards its working state and
         applies the auto-seg switch's current state to its gaps; entering an
-        **accepted** phrase keeps it untouched. Navigation never moves the
-        switch widget itself — its state carries globally.
+        **accepted** phrase keeps it untouched (words, gaps, and word index)
+        but still resets its review inputs and re-derives its word list over
+        the kept segmented structure. Navigation never moves the switch
+        widget itself — its state carries globally.
         """
         count = len(self._phraseStates)
         if count:
@@ -1223,6 +1236,7 @@ class ProofreadSegmentDialog(QDialog):
             if not state.accepted:
                 self._discardPhraseEdits(state)
                 self._applySwitchToGaps(state, self._autoSegCheck.isChecked())
+            self._deriveWordList(state)
             self._phraseCounterLabel.setText(f"Document Phrase {self._currentIndex + 1} of {count}")
             self._originalEdit.setText(state.original)
         else:
@@ -1237,23 +1251,23 @@ class ProofreadSegmentDialog(QDialog):
     def _refreshPreview(self) -> None:
         """Re-derive the rendered text, gap spans, and unknown-word spans.
 
-        The unknown-word spans come from the word-review layer's
-        :attr:`_unknownRuns` (which :meth:`_refreshWordReview` recomputes; it
-        runs before this in :meth:`_rederive`), and the preview underlines each
-        of them. The suggested markers show when the phrase is accepted or the
-        auto-seg switch is ON (spec §6.2); otherwise the preview is a clean
-        original.
+        The preview's unknown spans are derived from the **spell-checked**
+        text (:attr:`ProofreadPhrase.words` under the current gap states) on
+        every render — independent of the stored word list, so a corrected
+        (now known) word loses its underline without the list moving. The
+        suggested markers show when the phrase is accepted or the auto-seg
+        switch is ON (spec §6.2); otherwise the preview is a clean original.
         """
         if not self._phraseStates:
             self._preview.setRender("", [], [])
             return
         state = self._phraseStates[self._currentIndex]
         text = previewText(state.words, state.gaps)
-        unknownSpans = [(run[0], run[1]) for run in self._unknownRuns]
+        unknownSpans = [(run[0], run[1]) for run in unknownWordRuns(text, self.host)]
         showSuggested = state.accepted or self._autoSegCheck.isChecked()
         self._preview.setRender(text, self._gapSpans(state), unknownSpans, showSuggested)
 
-    def _gapSpans(self, state: _PhraseState) -> list[GapSpan]:
+    def _gapSpans(self, state: ProofreadPhrase) -> list[GapSpan]:
         """One :class:`GapSpan` per gap in the rendered text.
 
         A rendering gap's span is its whitespace run; an off gap is a
@@ -1282,7 +1296,7 @@ class ProofreadSegmentDialog(QDialog):
 
     # ---------------------------------------------------------------- reset
 
-    def _discardPhraseEdits(self, state: _PhraseState) -> None:
+    def _discardPhraseEdits(self, state: ProofreadPhrase) -> None:
         """Restore a phrase's working state to its load-time tokens.
 
         Words and gaps go back to their initial values and the word index
@@ -1302,7 +1316,8 @@ class ProofreadSegmentDialog(QDialog):
         word index resets, and the review inputs clear (the Manual Edit box
         under the guard, the pill selection, the learn feedback). The global
         auto-seg switch flips back ON (snapping the non-LOCKED gaps; a no-op
-        when already ON), then everything re-derives.
+        when already ON), then the word list re-derives over the restored
+        segmentation and everything refreshes.
         """
         if not self._phraseStates:
             return
@@ -1317,12 +1332,13 @@ class ProofreadSegmentDialog(QDialog):
             self._settingBox = False
         for pill in self._pills():
             pill.setChecked(False)
-        self._autoSegCheck.setChecked(True)  # snaps + re-derives if OFF; no-op if ON
+        self._autoSegCheck.setChecked(True)  # snaps + resets if OFF; no-op if ON
+        self._deriveWordList(state)
         self._rederive()
 
     # -------------------------------------------------------- word review
 
-    def _currentState(self) -> _PhraseState | None:
+    def _currentState(self) -> ProofreadPhrase | None:
         """The currently shown phrase's state, or `None` when there are none."""
         if not self._phraseStates:
             return None
@@ -1416,12 +1432,14 @@ class ProofreadSegmentDialog(QDialog):
         self._manualEdit.textChanged.connect(self._onManualTextChanged)
 
     def _rederive(self) -> None:
-        """Re-derive everything after a state change.
+        """Refresh the whole review surface from the stored word list.
 
-        Resets the review inputs, then refreshes the word review, the preview,
-        and the Commit gate — in that order, so the unknown-word spans are
-        fresh before the preview consumes them. The auto-seg switch is the
-        source of truth and is never re-derived here.
+        Resets the review inputs, then refreshes the word review, the
+        preview, and the Commit gate — in that order. The unknown-word list
+        is *not* touched here: it is stable across spell edits and
+        re-derives only on a segmentation change (:meth:`_deriveWordList`).
+        The auto-seg switch is the source of truth and is never re-derived
+        here.
         """
         self._resetWordReviewInputs()
         self._refreshWordReview()
@@ -1429,12 +1447,15 @@ class ProofreadSegmentDialog(QDialog):
         self._refreshCommitGate()
 
     def _onTokenToggled(self, index: int) -> None:
-        """A preview token was clicked: flip it and re-derive.
+        """A preview token was clicked: flip it and reset the spell layer.
 
         LOCKED gaps are inert — an original space is never removable. An
         INSERTED gap is inert while its marker is hidden (the phrase is
         unaccepted and the auto-seg switch is OFF): a boundary the user
-        cannot see is not clickable (spec §6.2).
+        cannot see is not clickable (spec §6.2). A real flip is a
+        segmentation change: the spell layer resets (substitutions revert,
+        the word index returns to 0), the word list re-derives over the new
+        boundaries, and the review inputs reset with the refresh.
         """
         state = self._currentState()
         if state is None or not 0 <= index < len(state.gaps):
@@ -1445,21 +1466,27 @@ class ProofreadSegmentDialog(QDialog):
         if not (state.accepted or self._autoSegCheck.isChecked()):
             return
         gap.on = not gap.on
+        self._resetSpellLayer(state)
+        self._deriveWordList(state)
         self._rederive()
 
     def _onAutoSegToggled(self, checked: bool) -> None:
         """The auto-seg switch was toggled: snap every suggestion token.
 
         LOCKED gaps keep their state. The switch is the source of truth — its
-        state is whatever the user set, and nothing re-derives it.
+        state is whatever the user set, and nothing re-derives it. The snap
+        is a segmentation change: the spell layer resets and the word list
+        re-derives over the new boundaries.
         """
         state = self._currentState()
         if state is None:
             return
         self._applySwitchToGaps(state, checked)
+        self._resetSpellLayer(state)
+        self._deriveWordList(state)
         self._rederive()
 
-    def _applySwitchToGaps(self, state: _PhraseState, checked: bool) -> None:
+    def _applySwitchToGaps(self, state: ProofreadPhrase, checked: bool) -> None:
         """Snap every non-LOCKED gap's ``on`` to *checked*.
 
         LOCKED gaps keep their state. Shared by the switch's toggle handler
@@ -1469,12 +1496,39 @@ class ProofreadSegmentDialog(QDialog):
             if gap.kind is not SpaceTokenKind.LOCKED:
                 gap.on = checked
 
-    def _refreshWordReview(self) -> None:
-        """Recompute the unknown-word list and refresh the display, nav, and
-        highlight, then rebuild the suggestion row.
+    def _resetSpellLayer(self, state: ProofreadPhrase) -> None:
+        """Revert the phrase's spell layer to its segmented state.
 
-        The word index clamps to the nearest survivor (``min(wordIndex, n-1)``,
-        0 when the list is empty) so a shrunk list never leaves a stale index.
+        The word tokens go back to the load-time (segmented) texts and the
+        word index resets — the substitutions a pill or Learn applied are
+        undone. The gap states are untouched: the caller just changed them
+        (a segmentation change is what triggers the reset). Shared by the
+        gap toggle and the switch snap.
+        """
+        state.words = list(state.initialWords)
+        state.wordIndex = 0
+
+    def _deriveWordList(self, state: ProofreadPhrase) -> None:
+        """Re-derive the unknown-word list from the phrase's SEGMENTED text.
+
+        The list is the unknown runs of ``previewText(state.initialWords,
+        state.gaps)`` — the segmented state, never the spell-checked one —
+        so spell edits never move it. The word index clamps into the new
+        list (``min(wordIndex, count - 1)``, 0 when the list is empty).
+        Call it only on a segmentation change: a gap toggle, a switch snap,
+        phrase navigation, or a reset.
+        """
+        text = previewText(state.initialWords, state.gaps)
+        self._unknownRuns = unknownWordRuns(text, self.host)
+        count = len(self._unknownRuns)
+        state.wordIndex = min(state.wordIndex, count - 1) if count else 0
+
+    def _refreshWordReview(self) -> None:
+        """Refresh the display, nav, and highlight from the stored list, then
+        rebuild the suggestion row.
+
+        The list itself is owned by :meth:`_deriveWordList` (segmentation
+        changes only); a refresh never re-derives it and never drops a word.
         """
         self._refreshWordDisplay()
         self._rebuildSuggestions()
@@ -1483,12 +1537,12 @@ class ProofreadSegmentDialog(QDialog):
         """Everything :meth:`_refreshWordReview` does except rebuilding the
         suggestion row.
 
-        Recomputes the unknown runs, clamps the word index, and refreshes the
-        Word row (the revert pill's text and enablement), the counter, the nav,
-        and the action enablement. The pill-click path
-        calls this alone so a clicked pill keeps its tick — the row rebuilds on
-        word navigation, a segmentation change, or a word dropping out, never
-        on a pill click.
+        Reads the stored word list (:meth:`_deriveWordList` owns its
+        derivation) and refreshes the Word row (the revert pill's text —
+        the list entry's ORIGINAL word — and its enablement), the counter,
+        the nav, and the action enablement. The pill-click path calls this
+        alone so a clicked pill keeps its tick — the row rebuilds on word
+        navigation or a segmentation change, never on a pill click.
         """
         state = self._currentState()
         if state is None:
@@ -1500,10 +1554,7 @@ class ProofreadSegmentDialog(QDialog):
             self._wordNext.setEnabled(False)
             self._refreshActionEnablement()
             return
-        text = previewText(state.words, state.gaps)
-        self._unknownRuns = unknownWordRuns(text, self.host)
         count = len(self._unknownRuns)
-        state.wordIndex = min(state.wordIndex, count - 1) if count else 0
         if count:
             run = self._unknownRuns[state.wordIndex]
             self._wordRevertButton.setText(run[2])
@@ -1536,10 +1587,11 @@ class ProofreadSegmentDialog(QDialog):
     def currentWord(self) -> str | None:
         """The current unknown word's text, or `None` when there are none.
 
-        A ``wordIndex`` past the list's end reads as `None`. The clamp in
-        :meth:`_refreshWordDisplay` keeps the index in range, so this is a
-        defensive guard against a read inside a rebuild window indexing a
-        stale, shorter list.
+        The list entry's text is the **original** (segmented) word — never a
+        substituted one. A ``wordIndex`` past the list's end reads as `None`.
+        The clamp in :meth:`_deriveWordList` keeps the index in range, so
+        this is a defensive guard against a read inside a rebuild window
+        indexing a stale, shorter list.
         """
         state = self._currentState()
         if state is None or not self._unknownRuns:
@@ -1557,8 +1609,9 @@ class ProofreadSegmentDialog(QDialog):
 
         Empties the Manual Edit box under the ``_settingBox`` guard (so the
         clear does not read as a user edit) and unchecks every pill. Called on
-        word navigation, phrase navigation, and token toggles — every action
-        funnel re-derives — so no stale box survives a boundary shift.
+        word navigation, phrase navigation, and token toggles — every
+        :meth:`_rederive` refresh resets the inputs — so no stale box
+        survives a boundary shift.
         """
         self._settingBox = True
         try:
@@ -1597,28 +1650,24 @@ class ProofreadSegmentDialog(QDialog):
     def _onPillChosen(self, text: str) -> None:
         """A pill was clicked: apply its text to the current word at once.
 
-        The suggestion row is *not* rebuilt on a pill click — it rebuilds on
-        word navigation, a segmentation change, or a word dropping out — so the
-        clicked pill keeps its exclusive tick. The box is seeded with the
-        applied text under the ``_settingBox`` guard. A word that becomes known
-        drops out (a full re-derive rebuilds the row for the clamped-to-nearest
-        word, then the seed); a word that survives gets the light display
-        refresh, leaving the row untouched.
+        The apply is a spell edit: the stored word list never moves (no
+        drop-out, no re-derivation), and the suggestion row is *not* rebuilt
+        — the suggestions key off the original word, which the stable list
+        never changes — so the clicked pill keeps its exclusive tick and the
+        Word row keeps showing the original word. The box is seeded with the
+        applied text under the ``_settingBox`` guard.
         """
         state = self._currentState()
         run = self._currentRun()
         if state is None or run is None:
             return
         self._applyBoxTextToRun(state, run, text)
-        if self.host.isKnown(text):
-            self._rederive()  # dropped out: the row rebuilds for the clamped word
-        else:
-            self._refreshWordDisplay()
-            self._refreshPreview()
-            self._refreshCommitGate()
-            sender = self.sender()
-            for pill in self._pills():
-                pill.setChecked(pill is sender)
+        self._refreshWordDisplay()
+        self._refreshPreview()
+        self._refreshCommitGate()
+        sender = self.sender()
+        for pill in self._pills():
+            pill.setChecked(pill is sender)
         self._settingBox = True
         try:
             self._manualEdit.setText(text)
@@ -1633,7 +1682,8 @@ class ProofreadSegmentDialog(QDialog):
         multi-token merged run reverts as a unit. An uncorrected word is a
         no-op. The restored text is seeded into the box under the current
         rendering gaps — a merged run seeds the merged form (Reading A), never
-        the split form.
+        the split form. The revert is a spell edit: the stored word list is
+        unchanged and the refresh never re-derives it.
         """
         state = self._currentState()
         run = self._currentRun()
@@ -1702,19 +1752,22 @@ class ProofreadSegmentDialog(QDialog):
             return None
         return self._unknownRuns[state.wordIndex]
 
-    def _coveredTokens(self, state: _PhraseState, run: tuple[int, int, str]) -> list[int]:
+    def _coveredTokens(self, state: ProofreadPhrase, run: tuple[int, int, str]) -> list[int]:
         """The word-token indices the run's span intersects, in token order.
 
-        Each word token's ``(start, end)`` span in the rendered text is computed
-        by accumulating ``len(word)`` plus each rendering gap's length. A token
-        is covered when its span intersects the run's span; covered tokens are
-        contiguous (a run only merges across off gaps). Shared by the apply and
-        revert paths.
+        The spans accumulate over the SEGMENTED structure —
+        ``state.initialWords`` plus each rendering gap's length — so the
+        run's segmented-coordinate span intersects the right tokens
+        regardless of substitutions already applied. Each word token's
+        ``(start, end)`` span is computed by accumulating the word length
+        plus each rendering gap's length. A token is covered when its span
+        intersects the run's span; covered tokens are contiguous (a run only
+        merges across off gaps). Shared by the apply and revert paths.
         """
         runStart, runEnd, _ = run
         pos = 0
         covered: list[int] = []
-        for i, word in enumerate(state.words):
+        for i, word in enumerate(state.initialWords):
             wordStart = pos
             pos += len(word)
             wordEnd = pos
@@ -1725,7 +1778,7 @@ class ProofreadSegmentDialog(QDialog):
         return covered
 
     def _applyBoxTextToRun(
-        self, state: _PhraseState, run: tuple[int, int, str], boxText: str
+        self, state: ProofreadPhrase, run: tuple[int, int, str], boxText: str
     ) -> None:
         """Write *boxText* into the word tokens the current run covers.
 
@@ -1757,9 +1810,10 @@ class ProofreadSegmentDialog(QDialog):
         """Learn Word: hand the box text to the host, bypassing every dialog.
 
         Success clears the feedback, writes the box text into the current word
-        (a no-op when there is none — the learn still happens), and re-derives:
-        the learned text is now known, so the word usually drops out and the
-        index clamps. Failure shows inline feedback and changes nothing.
+        (a no-op when there is none — the learn still happens), and refreshes
+        the review surface from the stored list: the learned word stays in the
+        list (a spell edit never re-derives it — no drop-out). Failure shows
+        inline feedback and changes nothing.
         """
         boxText = self._manualEdit.text()
         if not boxText.strip():

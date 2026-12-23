@@ -588,6 +588,19 @@ def testTokenToggleMergesAndSplitsTheWordList(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testSegmentationChangeResetsTheSpellLayer(app: QApplication) -> None:
+    """Review Focus 1: a gap toggle reverts substitutions and re-derives the list."""
+    dialog = _dialog(SAMPLE)  # 'bark' unknown; suggestions bark/barked/barge
+    _pills(dialog)[1].click()  # apply 'barked' -> rendered 'dogs barked loudly'
+    assert _preview(dialog).renderedText() == "dogs barked loudly"
+    _preview(dialog).tokenToggled.emit(0)  # segmentation change (dogs|bark off)
+    assert _preview(dialog).renderedText() == "dogsbark loudly"  # substitution reverted
+    assert dialog.currentWord() == "dogsbark"  # list re-derived over the new boundary
+    assert _box(dialog).text() == ""  # inputs reset
+    assert all(not p.isChecked() for p in _pills(dialog))  # tick cleared
+
+
+# ******************************************************************************
 def testLockedGapToggleIsInert(app: QApplication) -> None:
     """A LOCKED space is never clickable: toggling it changes nothing."""
     dialog = _dialog(SAMPLE)
@@ -654,6 +667,19 @@ def testEnteringAcceptedPhraseKeepsItUntouched(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testAcceptedPhraseKeepsAllFourStatesOnReentry(app: QApplication) -> None:
+    """Review Focus 5: an accepted phrase's four states survive re-entry."""
+    dialog = _dialog(SAMPLE)
+    _pills(dialog)[1].click()  # apply 'barked' to phrase 0
+    dialog._phraseStates[0].accepted = True
+    dialog._goToPhrase(1)
+    dialog._goToPhrase(0)  # re-enter the accepted phrase
+    assert dialog._phraseStates[0].accepted is True
+    assert _preview(dialog).renderedText() == "dogs barked loudly"  # substitution kept
+    assert dialog.currentWord() == "bark"  # the Word row holds the original
+
+
+# ******************************************************************************
 def testEnteringUnacceptedPhraseAppliesTheSwitchState(app: QApplication) -> None:
     """Re-entering an unaccepted phrase applies the switch's current state (OFF)."""
     dialog = _dialog(SAMPLE)
@@ -707,11 +733,11 @@ def testAcceptedPhraseShowsMarkersUnderEitherSwitch(app: QApplication) -> None:
 
 # ******************************************************************************
 def testWordNavigationEndStopAndDropOutClamp(app: QApplication) -> None:
-    """Word Prev/Next move with end-stop; a dropped current word moves to nearest."""
+    """Word Prev/Next move with end-stop; a segmentation change resets the spell layer."""
     dialog = _dialog([(0, 4, "abcd")], _MergeHost())
     counter = _child(dialog, QLabel, "wordCounterLabel")
-    assert dialog.unknownWordCount() == 2  # 'ab' and 'cd' are both unknown
-    assert dialog.currentWord() == "ab"
+    assert dialog.unknownWordCount() == 2  # 'ab' and 'cd' are both unknown (segmented)
+    assert dialog.currentWord() == "ab"  # the segmented word
     assert counter.text() == "Word 1 of 2"
     wprev = _child(dialog, QPushButton, "wordPrev")
     wnext = _child(dialog, QPushButton, "wordNext")
@@ -720,10 +746,14 @@ def testWordNavigationEndStopAndDropOutClamp(app: QApplication) -> None:
     wnext.click()
     assert dialog.currentWord() == "cd"
     assert wnext.isEnabled() is False  # end-stop at the last word
-    # space off -> the list shrinks to one; the current word clamps to nearest
-    _preview(dialog).tokenToggled.emit(0)
+    # a substitution on the current word, then a segmentation change: the
+    # spell layer resets and the list re-derives over the merged run
+    _box(dialog).setText("xyz")
+    _child(dialog, QPushButton, "learnButton").click()  # 'xyz' lands in 'cd's slot
+    assert _preview(dialog).renderedText() == "ab xyz"
+    _preview(dialog).tokenToggled.emit(0)  # gap off -> merged run 'abcd'
     assert dialog.unknownWordCount() == 1
-    assert dialog.currentWord() == "abcd"  # index 1 clamped to 0
+    assert dialog.currentWord() == "abcd"  # substitution reverted; index reset to 0
 
 
 # ******************************************************************************
@@ -819,6 +849,27 @@ def testPillAppliesImmediatelySeedsBoxAndTicks(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testCorrectingAWordDoesNotDropItFromTheList(app: QApplication) -> None:
+    """Review Focus 2: a known-ifying correction keeps the word in the list."""
+    dialog = _dialog([(0, 5, "xy zz")], _PillMakesKnownHost())  # 'xy' -> the known 'run'
+    assert dialog.unknownWordCount() == 2  # 'xy', 'zz'
+    _pills(dialog)[0].click()  # apply 'run' (known) to 'xy'
+    assert dialog.unknownWordCount() == 2  # 'xy' stays — no drop-out
+    assert dialog.currentWord() == "xy"  # the Word row holds the original
+    assert len(_preview(dialog).unknownSpans()) == 1  # only 'zz' underlined ('run' known)
+
+
+# ******************************************************************************
+def testWordRowHoldsTheOriginalUnderPillApply(app: QApplication) -> None:
+    """The Word row never moves under a suggestion apply (spec §6.3)."""
+    dialog = _dialog(SAMPLE)
+    assert _child(dialog, QPushButton, "wordRevertButton").text() == "bark"
+    _pills(dialog)[1].click()  # apply 'barked'
+    assert _child(dialog, QPushButton, "wordRevertButton").text() == "bark"  # original
+    assert _preview(dialog).renderedText() == "dogs barked loudly"  # the slot changed
+
+
+# ******************************************************************************
 def testManualEditClearsPillSelection(app: QApplication) -> None:
     """A real user edit clears the selection; a pill-driven write does not."""
     dialog = _dialog(SAMPLE)
@@ -869,17 +920,17 @@ def testPillApplyIsPositionalWithDuplicateWords(app: QApplication) -> None:
     assert dialog.currentWord() == "ab"
     _pills(dialog)[0].click()  # suggestion 'ab!' -> first occurrence
     assert _preview(dialog).renderedText() == "ab! ab cd"  # the twin at index 1 is untouched
-    assert dialog.currentWord() == "ab!"  # the corrected word, same list slot
+    assert dialog.currentWord() == "ab"  # the Word row holds the original, same list slot
 
 
 # ******************************************************************************
-def testPillApplyOnBecomingKnownWordClampsNav(app: QApplication) -> None:
-    """An applied known suggestion drops the word out; nav clamps to the next."""
+def testPillApplyOnBecomingKnownWordStaysInList(app: QApplication) -> None:
+    """An applied known suggestion stays in the list; the Word row holds the original."""
     dialog = _dialog([(0, 5, "xy zz")], _PillMakesKnownHost())  # 'xy' suggestion 'run' is known
     assert dialog.currentWord() == "xy"
-    _pills(dialog)[0].click()  # apply 'run' -> 'xy' drops out
-    assert dialog.currentWord() == "zz"  # clamped to the next word
-    assert dialog.unknownWordCount() == 1
+    _pills(dialog)[0].click()  # apply 'run' -> no drop-out, no clamp
+    assert dialog.unknownWordCount() == 2  # the list is stable across the correction
+    assert dialog.currentWord() == "xy"  # the Word row holds the original
     assert _box(dialog).text() == "run"  # the seed reflects the applied suggestion
 
 
@@ -906,13 +957,15 @@ def testWordRevertOnUncorrectedWordIsNoOp(app: QApplication) -> None:
 # ******************************************************************************
 def testWordRevertOnMergedRunSeedsTheMergedForm(app: QApplication) -> None:
     """A merged run reverts as a unit; the seed is the merged form (Reading A)."""
-    # 'abcd' splits to 'ab cd' -> two tokens; toggling the gap off merges them.
+    # 'abcd' splits to 'ab cd' -> two tokens; toggling the inserted gap off
+    # merges them into one segmented run.
     dialog = _dialog([(0, 4, "abcd")], _MergeHost())
-    _preview(dialog).tokenToggled.emit(0)  # gap off -> one merged run 'abcd'
-    assert dialog.currentWord() == "abcd"  # the merged run is current
+    _preview(dialog).tokenToggled.emit(0)  # segmentation change -> merged run 'abcd'
+    assert dialog.currentWord() == "abcd"  # the list re-derived over the merged run
     _box(dialog).setText("xyz")
     _child(dialog, QPushButton, "learnButton").click()  # learn + apply -> collapses 'cd' to ""
     assert _preview(dialog).renderedText() == "xyz"  # the box text landed in the word
+    assert dialog.currentWord() == "abcd"  # the list is stable: no drop-out under the edit
     _child(dialog, QPushButton, "wordRevertButton").click()  # revert the merged run as a unit
     assert _preview(dialog).renderedText() == "abcd"  # BOTH tokens restored, gap still off
     assert _box(dialog).text() == "abcd"  # Reading A: merged form, never 'ab cd'
@@ -991,14 +1044,16 @@ def testSkipButtonIsGone(app: QApplication) -> None:
 
 # ******************************************************************************
 def testLearnWordAppliesAndReEvaluates(app: QApplication) -> None:
-    """Learn writes the box text into the word; the learned word drops out."""
+    """Learn writes the box text into the word; the learned word stays in the list."""
     host = MockProofreadHost()
     dialog = _dialog(SAMPLE, host)
     _box(dialog).setText("qq")
     _child(dialog, QPushButton, "learnButton").click()
     assert host.learned == ["qq"]
     assert _preview(dialog).renderedText() == "dogs qq loudly"  # the box text landed
-    assert dialog.currentWord() is None  # 'qq' now known: the word dropped out
+    assert dialog.unknownWordCount() == 1  # 'bark' stays — no drop-out
+    assert dialog.currentWord() == "bark"  # the Word row holds the original
+    assert _preview(dialog).unknownSpans() == []  # 'qq' is known: no underline covers it
 
 
 # ******************************************************************************
