@@ -245,7 +245,7 @@ one sweep:
 Both entries are offered only while spell check is enabled, and the document
 entry only while `hasErrors` is true. The dialog (the re-exported
 `ProofreadDialog`) shows the original word unchanged above its segmentation
-outcome — `wordSegmentation` inserts missing spaces and preserves every
+outcome — `segmentPhrase` inserts missing spaces and preserves every
 original code point. Each segment is marked known or flagged against the
 live dictionary; a flagged segment offers suggestions (looked up in the
 native arabic dictionary) and Learn, which opens the learn dialog through

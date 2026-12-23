@@ -30,7 +30,7 @@ into this release version.
   words one at a time or across the whole document. "Proofread word" and
   "Proofread document" in the context menu open the same dialog over
   candidate spans; each item shows the original word above its
-  `wordSegmentation` outcome with every segment marked known or flagged,
+  `segmentPhrase` outcome with every segment marked known or flagged,
   suggestions for flagged segments (via `RomanInputEngine.suggestArabicTiers`,
   the native arabic dictionary), and a Learn action routed through the
   existing learn
@@ -83,7 +83,7 @@ into this release version.
   take a `script` argument with the new `Script` enum (`ROMAN` / `ARABIC`),
   the arabic pathway looking up the normalized arabic dictionary directly
   (the 0.3.0a1 / 0.3.0a2 dev stages — 0.3.0a3 is the first published 0.3.x
-  release). `RomanInputEngine.wordSegmentation` and the new
+  release). `RomanInputEngine.segmentPhrase` and the new
   `RomanInputEngine.suggestArabicTiers` wrap the two surfaces, and
   PyRaya's proofreading dialog consumes both. 0.3.0a3 also orders
   frequency-tied arabic suggestions by the Urdu alphabetical collation
@@ -94,8 +94,7 @@ into this release version.
   seeds the index — 0.3.0a4 composes explicit vocabularies additively with
   the built-in base by default, and the flag keeps PyRaya's qamoos-only
   engine (pinned by `testEngineSeedsNoBundledBaseline`). The segmentation
-  wrapper calls the renamed `RomanAlfaz.segmentWords` (the
-  `RomanInputEngine.wordSegmentation` wrapper keeps its name). 0.3.0a4 also
+  wrapper calls the renamed `RomanAlfaz.segmentWords`. 0.3.0a4 also
   brings a precompiled default index (faster cold start, silent fallback to
   a rebuild), memoized `suggest()` hot paths, per-vocabulary mutation
   deltas instead of full recompiles, and a positive-integer frequency fence
@@ -105,6 +104,11 @@ into this release version.
   document entry appears only while `hasErrors` is true. Learning now goes
   through the proofreading dialog's Learn action (the built-in
   `AddWordDialog` still opens from the overlay's `+ [..]` row).
+- `RomanInputEngine.wordSegmentation` is renamed `segmentPhrase` (the
+  wrapper over romanalfaz's `segmentWords`); the wrapper is new in this
+  cycle and never shipped under the old name, so no released contract
+  changes. The proofreading dialog and the test suite follow the new
+  name.
 
 ### Fixed
 
