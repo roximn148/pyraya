@@ -1,7 +1,13 @@
 # PyRaya Proofread Segment Dialog — Design Spec (Phase 1)
 
 - **Date:** 2026-12-23
-- **Status:** Agreed in-conversation 2026-12-23
+- **Status:** Agreed in-conversation 2026-12-23; **revision 2** (same day) —
+  interaction-model redesign: the auto-segmentation switch becomes the primary
+  source of truth (no longer derived from the gap tokens), a per-phrase
+  `accepted` flag plus a `str → str` commit contract govern navigation and
+  Commit, word review is reworked (no Skip, "Accept Phrase", immediate-apply
+  pills, a Word-revert pill, Learn-Word-applies), and the preview paints wavy
+  unknown-word underlines instead of the current-word wash.
 - **Target version:** Unreleased (Phase 1 of the proofread-dialog redesign; the
   dialog is not wired into the widget until Phase 2 — the version bump is a
   release-time `ver:` step)
@@ -161,69 +167,92 @@ bookkeeping layer:
   Phase 1. The current engine (`segmentWords`) only inserts, so removed tokens
   are model-complete but engine-silent.
 
-### 6.2 Auto-segmentation checkbox
+### 6.2 Auto-segmentation switch and the `accepted` flag
 
-- A simple `QCheckBox`, default checked; clicking snaps all suggestion tokens
-  (checked → all applied, unchecked → original text).
-- Individual space-token clicks fine-tune independently. The checkbox's checked
-  state is **derived** — checked only while every suggestion token is on (a
-  manual tweak unchecks it; re-checking re-applies everything).
+The auto-segmentation switch is the **primary source of truth** for whether
+`splitPhrase`'s suggested splits are applied — it is **no longer derived** from
+the gap tokens (the old derive-from-gaps feedback loop is gone).
+
+- A global `ToggleSwitch`, default **ON**, riding on the preview row. Its state
+  **carries across phrase navigation** (one switch for the whole dialog).
+- **ON** snaps every non-LOCKED gap to *applied* — INSERTED gaps render their
+  space, REMOVED gaps drop it — the fully-segmented text. **OFF** snaps them to
+  *original* — INSERTED gaps drop, REMOVED gaps render — the un-segmented text.
+  LOCKED gaps (original spaces) are never touched.
+- **Toggling** snaps the *current* phrase's non-LOCKED gaps to the new state and
+  persists; it never changes any phrase's `accepted` flag, and an individual
+  space-token click never moves the switch (the two are decoupled).
+- Every phrase carries an **`accepted` flag** (default `False`), set **only** by
+  "Accept Phrase" (§6.5) and cleared only by "Reset Phrase" (§6.5). The flag is
+  the sole discriminator for what navigation does to a phrase's segmentation
+  (§6.5) and whether it reaches the commit.
 
 ### 6.3 Two-step pipeline and word review (step 2)
 
 - **Segmentation first, dictionary-based correction second.** Any segmentation
-  change — the auto-seg checkbox or an individual space-token toggle — recomputes
-  step 2 live: the unknown-word list follows the currently displayed preview, so
-  it always reflects what the user sees.
+  change — the switch or an individual space-token toggle — recomputes step 2
+  live: the unknown-word list follows the currently displayed preview, so it
+  always reflects what the user sees.
 - **Unknown-word list** = the unknown words of the currently displayed preview
   text (recomputed whenever a token toggle shifts word boundaries). If the
   current word drops out, nav moves to the nearest.
 - **Current-word display:** the group box shows the current word's text
-  prominently plus a `Word i of n` counter; the preview highlights the current
-  word (a highlight rect behind its character range).
-- **Suggestion pills** (styled as the overlay's `SuggestionList`, tier-coloured
-  0/1/2): clicking a pill **selects** it (exclusive — highlight + tick) and
-  **writes that suggestion into the Manual Edit box**. It does not touch the word
-  directly. Pills sit in a scrollable container (horizontal scroll on overflow).
-- **Manual Edit box** is free-form ("enter whatever he wants to be added"). It
-  feeds two independent actions:
-  - **Accept Change** — writes the box text into the current word-run (a
-    document correction) and advances to the next unknown word. A run merged
-    because the space between two words is off is corrected as the single word
-    it now is.
-  - **Learn Word** — adds the box text directly to the vocabulary via
-    `host.learn(text)` (no dialog, no document change). Enabled only when the box
-    is non-empty. After learning, `isKnown` re-evaluation may remove the current
-    word from the list (nav moves to the nearest if so).
-- Manual box edits clear the pill selection; box and selection reset on every
-  word change (navigation, accept/skip, or a token toggle that shifts boundaries).
-- **Skip** advances only (marks reviewed). **Prev/Next word** moves without
-  reviewing. A word counts as *reviewed* only when Accept or Skip is pressed on
-  it.
+  prominently plus a `Word i of n` counter. The preview does **not** single out
+  the current word (the wash is gone, §7); every unknown word carries the same
+  wavy underline, and the counter row is the only current-word indicator.
+- **Suggestion pills** (tier-coloured 0/1/2) **apply immediately**: clicking a
+  pill writes that suggestion into the current word *now* (the preview updates at
+  once) **and** seeds it into the Manual Edit box for further editing. The pill
+  shows an exclusive tick for the applied suggestion.
+- **The "Word" row is itself a pill** that **reverts** the current word to its
+  **original** (pre-correction) form, seeding the original into the box.
+- **Manual Edit box** is free-form. It feeds one action:
+  - **"+ Learn Word"** — teaches the box text to the vocabulary via
+    `host.learn(text)` (no dialog) **and** writes it into the current word. One
+    button does both. Enabled only when the box is non-empty. After learning,
+    `isKnown` re-evaluation may remove the current word from the list (nav moves
+    to the nearest if so). The dictionary entry persists process-wide even if the
+    phrase is later discarded (§6.5) — learning is global, while the *word's text
+    in the phrase* still obeys the accept/discard rule.
+- Manual box edits clear the pill tick; box and selection reset on every word
+  change (navigation, a token toggle that shifts boundaries, or accept).
+- **There is no Skip button.** Word **Prev/Next** navigation moves through the
+  unknown words without applying anything; a word is left as-is unless a pill,
+  the Word-revert pill, or Learn Word touched it.
 
-### 6.4 Stepper — status, not a gate
+### 6.4 Progress — the `accepted` flag, not a stepper
 
-Two steps: ① **Segment** ② **Correct words**. Navigation is never blocked;
-Commit is always reachable.
+The two-step stepper row is **removed**; the two group-box labels ("1.
+Segmentation", "2. Spell Check") carry the step numbering. There is no per-word
+*reviewed* counter any more (Skip is gone). A phrase's progress state is its
+**`accepted` flag**: unaccepted phrases are still being worked (and their changes
+are discarded on navigation, §6.5); accepted phrases are finalised. Commit is
+always reachable (it is gated on the queue, §6.5), never on review progress.
 
-- ① done = the phrase has no suggestions, or word review has started (first
-  Accept/Skip).
-- ② done = every unknown word reviewed; shows a `reviewed/total` count while
-  active.
-- Highlight follows the first unfinished step.
-- The count is advisory: it is relative to the unknown-word list as it stands,
-  and a segmentation change shifts word boundaries, so the list — and thus the
-  total — is re-derived.
-
-### 6.5 Phrase navigation, footer, queue
+### 6.5 Phrase navigation, the commit contract, footer
 
 - **Phrase counter + Prev/Next** in the nav bar; end-stop (buttons disable at
   each end).
-- **Reset Phrase** restores the current phrase's initial state (tokens → pill-on,
-  corrections cleared, review flags reset).
-- **Commit All** derives the queue across all phrases — entries only for phrases
-  whose final text differs from the original — then closes Accepted. Enabled only
-  when the derived queue is non-empty (at least one edit).
+- **Navigation applies the switch by acceptance state:**
+  - **Entering an unaccepted phrase** → the switch is applied to it (non-LOCKED
+    gaps snapped to the switch state) and any prior working state is **discarded**
+    (words back to initial). Unaccepted work is **not durable**.
+  - **Entering an accepted phrase** → its segmentation and word corrections are
+    **kept** exactly as accepted; the switch is **not** re-applied.
+  - **Word Prev/Next** stays inside the phrase — nothing is discarded.
+- **Accept Phrase** (the repurposed "Accept Change" button) sets the current
+  phrase's `accepted = True`, fixes its output (its rendered text), and **advances
+  to the next phrase** (end-stop at the last). It stays **enabled** even when the
+  phrase is already accepted (re-pressing re-finalises and advances). It does
+  **not** commit text — changes flow through "Commit All".
+- **Reset Phrase** restores the current phrase's initial words/gaps, clears its
+  review inputs, sets `accepted = False`, and flips the global switch back **ON**.
+- **The commit contract:** each phrase is a pure `str → str` transform — input =
+  the original text, output = the corrected text. **The output is `None` until
+  the phrase is accepted; only accepted phrases are part of the final commit.**
+  `queuedChanges()` therefore yields one `(start, end, finalText)` entry per
+  **accepted** phrase whose rendered text differs from its original. "Commit All"
+  is enabled only when that queue is non-empty, then closes Accepted.
 - **Cancel** discards everything and closes Rejected; the document and undo stack
   are untouched.
 
@@ -237,18 +266,18 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
 │ Proofread Text                                              │
 │ Phrase 2 of 5                    [ Prev ]   [ Next ]        │  nav bar
 ├────────────────────────────────────────────────────────────┤
-│  (1) Segment  ───────  (2) Correct Words        2 of 5      │  stepper
+│ 1. Segmentation                                             │
+│ Original   [ dogsbark loudly                            ]    │  read-only
+│ Preview      dogs  bark  loudly    (centred)                │  SegmentPreviewWidget
+│              ~~~~~~ ~~~~~ ~~~~~   (wavy underline = unknown)│
+│             Auto-Segmentation  [✓]                          │  ToggleSwitch (global)
+│             ■ original space   ■ inserted   ■ removed       │  legend
 ├────────────────────────────────────────────────────────────┤
-│ Original   [ dogsbarkloudly                            ]    │  read-only
-│ Preview         ␣dogs␣bark␣loudly␣   (centred)              │  SegmentPreviewWidget
-│            [✓] Auto-segmentation                            │  checkbox
-│            ■ original space   ■ inserted   ■ removed        │  legend
-├────────────────────────────────────────────────────────────┤
-│ Unknown words                              Word 2 of 3      │
-│   "bark"        [ Prev ]  [ Next ]                          │  current word
+│ 2. Spell Check                              Word 2 of 3     │
+│   (bark)  ← Word pill (revert)   [ Prev ]  [ Next ]         │  word row
 │   Suggestions: (bark✓) (barked) (barge) (dark) …            │  SuggestionPill row
-│   Manual edit  [____________________________]               │  free-form
-│   [ Learn Word ]        [ Skip ]   [ Accept Change ]        │  actions
+│   Manual Edit   [____________________]   [+ Learn Word]     │  free-form + learn
+│                                       [ Accept Phrase ]     │  actions
 ├────────────────────────────────────────────────────────────┤
 │              [ Reset Phrase ]  [ Cancel ]  [ Commit All ]   │  footer
 └────────────────────────────────────────────────────────────┘
@@ -259,16 +288,15 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
 | Region | Widget / class | Notes |
 |---|---|---|
 | Nav bar | `QLabel` counter + two `QPushButton`s | phrase prev/next; end-stop disables at each end |
-| Stepper | two status `QLabel`s | non-interactive; done-active-pending + `reviewed/total` on ② |
 | Original | read-only `QLineEdit` | the phrase's original text verbatim |
-| Preview | `SegmentPreviewWidget` | one shaped text run — see below |
-| Auto-seg | `QCheckBox` | default checked; snap-all on click; derived checked state |
+| Preview | `SegmentPreviewWidget` | one shaped text run; wavy underline on unknown words — see below |
+| Auto-seg | `ToggleSwitch` | global; **primary source of truth** (not derived); default ON; snaps non-LOCKED gaps on click |
 | Legend | three swatch `QLabel`s | static; explains the three token states |
-| Unknown words | `QGroupBox` | holds current-word display, word nav, suggestions, Manual Edit, actions |
-| Current word | `QLabel` (emphasised) + `Word i of n` | the "which word" display |
-| Suggestions | `QScrollArea` → row of `SuggestionPill`s | tier-coloured, scrollable, selection tick + highlight |
-| Manual Edit | `QLineEdit` | free-form; feeds Accept and Learn |
-| Actions | three `QPushButton`s | Learn Word / Skip / Accept Change |
+| Spell Check group | `QGroupBox` ("2. Spell Check") | holds the word row, suggestions, Manual Edit, Accept Phrase |
+| Word | pill-styled revert `QPushButton` + `Word i of n` + Prev/Next | the Word pill reverts to the original; the counter row is the only current-word indicator |
+| Suggestions | row of `SuggestionPill`s | tier-coloured; click **applies to the word immediately** + seeds the box; exclusive tick |
+| Manual Edit | `QLineEdit` + `QPushButton` | free-form; "+ Learn Word" learns **and** applies |
+| Actions | `QPushButton` | Accept Phrase (sets `accepted`, advances) — **no Skip** |
 | Footer | three `QPushButton`s | Reset Phrase / Cancel / Commit All (Commit = primary) |
 
 ### `SegmentPreviewWidget` (the load-bearing widget)
@@ -289,8 +317,13 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
   line-by-y, position-by-x) → toggles the token → recomputes the text →
   re-layouts → repaints. The click-to-toggle interaction is preserved; only the
   implementation changed from per-token widgets.
-- **The current word** is highlighted by painting a highlight rect behind its
-  character range in the same layout.
+- **Unknown words carry a wavy spell-check underline** — Qt's `SpellCheckUnderline`
+  style in red, matching the main editor's affordance. The old **current-word
+  highlight rect is removed**: every unknown word shares the same underline, the
+  `Word i of n` counter row is the only current-word indicator, and correcting a
+  word (a pill or Learn Word makes it known) makes its underline vanish — a
+  natural progress cue. The preview is the **live final outcome**: segmentation
+  and word corrections render immediately.
 - The exact marker glyph (underline / box / ␣) and hit tolerance are build-time
   tuning. A **build-time probe** verifies with an Urdu sample string that
   `QTextLayout` shapes joining/separating across a toggled space and that
@@ -299,14 +332,15 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
   hard-coded one. It receives the font from the dialog, which in Phase 2 gets it
   from `PyRaya.setFont`'s propagation — the same path that feeds the overlay and
   the tracked dialogs. Because font metrics drive the wrap, the centring, the
-  token-marker positions, and the current-word highlight rect, a font change
+  token-marker positions, and the unknown-word underline spans, a font change
   triggers a full re-layout + repaint of the run.
 
 ### `SuggestionPill`
 
 A checkable `QPushButton`, tier-coloured (0 green / 1 orange / 2 red), showing a
-tick + emphasis when selected. Emits its text on click; the dialog handles
-selection exclusivity and populating Manual Edit.
+tick + emphasis when selected. Emits its text on click; the dialog **applies that
+suggestion to the current word immediately** (and seeds it into Manual Edit),
+handling selection exclusivity.
 
 ### Direction-agnostic build rules
 
@@ -321,7 +355,7 @@ selection exclusivity and populating Manual Edit.
 ### Phase 1 palette
 
 A module-level frozen set of colour constants (tier greens/oranges/reds, the
-three token-state colours, current-word highlight, stepper states), clearly
+three token-state colours, the unknown-word underline red), clearly
 marked **"Phase 1 palette — migrates to `theme.py` tokens in Phase 2."** Values
 tuned to the mock's look during the build. This honours the repo's theme contract
 as a Phase 2 item without blocking the fast UI cycle.
@@ -335,29 +369,39 @@ synthetic phrases. Pinned:
 1. **Token semantics** — inserted/removed click-toggle through the preview's
    hit-test/state path; locked inert; suggestions default on; a toggle
    recomputes the rendered text.
-2. **Auto-segmentation checkbox** — click snaps all tokens; derived checked state
-   (checked only while all-on).
-3. **Two-step reflection** — a token toggle or auto-seg flip recomputes the
+2. **Auto-segmentation switch** — click snaps every non-LOCKED gap; the switch is
+   the **primary source of truth** (not derived from the gaps); an individual
+   space-token click never moves it; its state carries across phrase navigation.
+3. **Two-step reflection** — a token toggle or switch flip recomputes the
    unknown-word list; word boundaries follow the displayed preview.
-4. **Suggestion pills** — click selects exclusively (tick + emphasis) and
-   populates Manual Edit; tier colours present.
-5. **Manual Edit dual-feed** — Accept applies the box text to the word token and
-   advances; Learn adds the box text to the vocabulary (mock records it) with no
-   document change.
-6. **Current-word display** — word text + `Word i of n`; the preview highlights
-   the current word.
-7. **Navigation** — phrase prev/next end-stop (button disables at each end); word
+4. **Suggestion pills apply immediately** — click writes the suggestion into the
+   current word (the preview updates at once), seeds Manual Edit, and ticks
+   exclusively; tier colours present.
+5. **Word-revert pill** — click reverts the current word to its original form and
+   seeds the original into the box.
+6. **Learn Word applies** — "+ Learn Word" teaches the box text to the vocabulary
+   (mock records it) **and** writes it into the current word; disabled on a blank
+   box; after learning, `isKnown` re-evaluation may drop the word (nav moves to
+   the nearest). The dictionary entry persists even if the phrase is discarded.
+7. **Current-word display + wavy underline** — word text + `Word i of n`; the
+   preview paints a wavy underline under **every unknown word** (no current-word
+   wash); correcting a word makes its underline vanish.
+8. **Navigation** — phrase prev/next end-stop (button disables at each end); word
    prev/next; current word dropping out moves to the nearest.
-8. **Review flow** — Accept/Skip advance and mark reviewed; stepper status
-   (① done when word review starts or the phrase has no suggestions; ② shows
-   `reviewed/total`).
-9. **Reset Phrase** — restores the phrase's initial state.
-10. **Derived queue** — `queuedChanges()` yields entries only where final text ≠
-    original; Commit enabled only when non-empty; Cancel discards (document/undo
+9. **Accepted flag + navigation** — "Accept Phrase" sets `accepted`, advances to
+   the next phrase, stays enabled when already accepted; **leaving an unaccepted
+   phrase discards its changes** (return re-applies the switch to a fresh state);
+   **leaving an accepted phrase keeps them** (return does not re-apply); entering
+   an unaccepted phrase applies the switch by its state.
+10. **Reset Phrase** — restores the phrase's initial state, sets `accepted =
+    False`, and flips the global switch back ON.
+11. **Commit contract** — `queuedChanges()` yields entries only for **accepted**
+    phrases whose rendered text ≠ original (unaccepted phrases are `None`, never
+    committed); Commit enabled only when non-empty; Cancel discards (document/undo
     untouched).
-11. **Host-plane seam** — the dialog imports nothing from the engine; it talks
+12. **Host-plane seam** — the dialog imports nothing from the engine; it talks
     only to `ProofreadHost`, and the mock satisfies the protocol.
-12. **Font-following** — the preview renders with the editor font; a font change
+13. **Font-following** — the preview renders with the editor font; a font change
     re-lays out the run (wrap, centring, and token positions follow the new
     metrics).
 
@@ -395,15 +439,25 @@ click-through development as we build. Not committed; promotable to a demo later
   placed with the dialog, replaced by the actual parent in Phase 2 with ease.
 - A two-step pipeline (segmentation → dictionary-based correction); any
   segmentation change reflects in step 2.
-- Auto-segmentation is a simple checkbox.
+- The auto-segmentation **switch** (a `ToggleSwitch`, global, default ON) is the
+  **primary source of truth** for split application — not derived from the gap
+  tokens; an individual space click never moves it, and its state carries across
+  phrase navigation.
 - Learn Word grabs the Manual Edit box's text directly (the box is free-form);
   it incorporates straight into the underlying vocabulary, bypassing both the
-  built-in and parent-defined dialogs.
+  built-in and parent-defined dialogs, **and writes the edited text into the
+  current word** (one button does both). The dictionary entry is global and
+  persists; the word's text in the phrase still obeys the accept/discard rule.
 - Suggestions carry the overlay suggestion list's styling (distance 0/1/2), with a
   highlight/tick for selection, scrollable on overflow.
-- Pill selection updates the word in Manual Edit (not the word directly).
-- The unknown-words section shows which word is under consideration.
-- Commit is reachable when there is at least one edit.
+- Suggestion pills **apply to the current word immediately** (and seed Manual
+  Edit); the "Word" row's pill **reverts** the word to its original form.
+- The word-review row (`Word i of n` + Prev/Next) shows which word is under
+  consideration; the preview does **not** single it out (every unknown word
+  carries the same wavy underline).
+- Only **accepted** phrases are committed — each is a `str → str` transform whose
+  output is `None` until accepted; Commit is reachable when at least one accepted
+  phrase changed.
 - Dialog title **"Proofread Text"**; class **`SuggestionPill`**.
 - The preview uses proper text rendering (a single shaped run), not individual
   widgets — Arabic script is cursive and must join/separate to correctly form
@@ -414,14 +468,34 @@ click-through development as we build. Not committed; promotable to a demo later
 - Word model: words are the word-runs of the rendered text — a space toggled off
   merges the adjacent words into one that the dictionary lookup sees as a single
   word (decided 2026-12-23).
+- Every phrase carries an `accepted` flag (default `False`), set **only** by
+  "Accept Phrase" and cleared **only** by "Reset Phrase". Navigation applies the
+  switch to unaccepted phrases and **discards unaccepted changes** on leaving;
+  accepted phrases are kept on leaving and **not re-applied** on entering.
+- "Accept Phrase" (repurposed "Accept Change") sets the flag, fixes the output,
+  and **advances to the next phrase**; it stays enabled when already accepted.
+  The **Skip** button is removed — word navigation covers moving on.
+- "Reset Phrase" restores the phrase, sets `accepted = False`, and flips the
+  global switch back **ON**.
+- The preview paints **wavy underlines on unknown words** (Qt `SpellCheckUnderline`,
+  red `#B22222`, matching the main editor), replacing the current-word wash; it is
+  the **live final outcome** — segmentation and word corrections render instantly.
+- The Word-revert pill reverts the current word's **token group** — the tokens the
+  run covers **plus the contiguous empty tokens a prior correction collapsed** —
+  restoring their initial texts, and seeds the box with the group's restored text
+  **joined under the current gap states**: a merged run seeds the merged form
+  (`dogsbark`, the gap being off), never the split form (`dogs bark`)
+  (decided 2026-12-23).
 
 ## 12. Open / first-guess (fine-tune by build)
 
 - Exact `_Phase1Palette` colour values (tuned to the mock during the build).
 - The space-token marker glyph (underline / box / ␣) and hit-test tolerance.
 - `learn(text)` failure feedback presentation (inline status vs. tooltip).
-- Whether Accept with an empty box counts as reviewed (proposal: yes — no change,
-  advance).
+- Wavy-underline paint mechanism (Qt `SpellCheckUnderline` char format on the
+  preview document vs. a custom `QPainterPath` wave) — a build-time choice.
+- Whether the Word-revert pill reuses `SuggestionPill` styling or is a separate
+  pill-styled button.
 - The commit scope/type for the Phase 1 work (chosen at commit time; follows
   Conventional Commits).
 - Re-export / `__all__` additions (deferred to Phase 2 integration).
