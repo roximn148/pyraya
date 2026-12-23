@@ -549,7 +549,7 @@ _TOKEN_Y_TOLERANCE = 6  # px: a click's y must be within this of a line's band
 _WHEEL_SCROLL_DIVISOR = 3  # angleDelta units per px of horizontal scroll
 _PREVIEW_FONT_SCALE = 1.7  # the preview run renders at this multiple of the editor font
 _GLYPH_V_INSET = 3  # px: the space glyph's inset from the line band's top/bottom
-_GLYPH_MIN_WIDTH = 6  # px: the narrowest space glyph (an off gap's marker)
+_GLYPH_MIN_WIDTH = 6  # px: kept for the _drawSpaceGlyph signature; width sizes no shape
 _GLYPH_DOT_RADIUS = 2.5  # px: the locked-space dot's radius
 
 
@@ -825,8 +825,11 @@ class SegmentPreviewWidget(QWidget):
             the gap index, or ``None`` when no marker covers *pos*. A
             rendered span hits within its span ± the x tolerance; a
             zero-length (off) gap hits within the boundary x ± the zero-gap
-            tolerance. Every gap is reported — the dialog owns the inertness
-            of locked gaps (Task 6).
+            tolerance. Every gap is reported — inertness has two owners, both
+            the dialog's: locked gaps (an original space is never removable)
+            and hidden INSERTED boundaries (the ``showSuggested`` gate — an
+            unaccepted phrase under the switch OFF shows a clean original, its
+            boundaries inert).
         """
         layout = self._doc.firstBlock().layout()
         if layout is None:
@@ -1601,7 +1604,7 @@ class ProofreadSegmentDialog(QDialog):
         return self._unknownRuns[state.wordIndex][2]
 
     def unknownWordCount(self) -> int:
-        """The number of unknown words in the current phrase's rendered text."""
+        """The number of unknown words in the current phrase's segmented list (spell-stable)."""
         return len(self._unknownRuns)
 
     def _resetWordReviewInputs(self) -> None:
@@ -1753,9 +1756,10 @@ class ProofreadSegmentDialog(QDialog):
     def _currentRun(self) -> tuple[int, int, str] | None:
         """The current unknown word's ``(start, end, text)`` run, or `None`.
 
-        The span is in the rendered text's character coordinates; `None` when
-        there is no current word (including a transient index past the list's
-        end during re-derivation — see :meth:`currentWord`).
+        The span is in the SEGMENTED text's character coordinates — the reason
+        :meth:`_coveredTokens` walks ``initialWords``; `None` when there is no
+        current word (including a transient index past the list's end during
+        re-derivation — see :meth:`currentWord`).
         """
         state = self._currentState()
         if state is None or not self._unknownRuns:

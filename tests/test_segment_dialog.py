@@ -574,7 +574,7 @@ def testSwitchSnapsAllNonLockedGaps(app: QApplication) -> None:
 
 # ******************************************************************************
 def testTokenToggleMergesAndSplitsTheWordList(app: QApplication) -> None:
-    """Model A: a space off merges the words; the unknown list follows the display."""
+    """Model A: a space off merges the words; the unknown list follows the segmentation."""
     dialog = _dialog(SAMPLE)
     preview = _preview(dialog)
     assert dialog.unknownWordCount() == 1
