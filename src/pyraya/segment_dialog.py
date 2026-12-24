@@ -1888,13 +1888,16 @@ class ProofreadSegmentDialog(QDialog):
 
         The revert group is the run's covered tokens plus the contiguous empty
         tokens that follow (the remnants a prior correction collapsed), so a
-        multi-token merged run reverts as a unit. An uncorrected word is a
-        no-op. The restored text is seeded into the box under the current
-        rendering gaps — a merged run seeds the merged form (Reading A), never
-        the split form. The revert is a spell edit: the stored word list is
-        unchanged and the refresh never re-derives it. The click also takes
-        the selection: the Word pill highlights while it is the selected
-        option, exclusively across the Word pill and the suggestion pills.
+        multi-token merged run reverts as a unit. The click always seeds the
+        box (:meth:`_revertSeed` — under the current rendering gaps, so a
+        merged run seeds the merged form (Reading A), never the split form):
+        an uncorrected word has nothing to restore, but the seed still
+        happens. The revert is a spell edit: the stored word list is unchanged
+        and the refresh never re-derives it. The click also takes the
+        selection: the Word pill highlights while it is the selected option,
+        exclusively across the Word pill and the suggestion pills — the
+        suggestion pills release their ticks here too (an identical-text
+        suggestion click leaves one checked over an uncorrected word).
         """
         state = self._currentState()
         run = self._currentRun()
@@ -1908,28 +1911,36 @@ class ProofreadSegmentDialog(QDialog):
         while nextIndex < len(state.words) and state.words[nextIndex] == "":
             group.append(nextIndex)
             nextIndex += 1
-        if all(state.words[i] == state.initialWords[i] for i in group):
-            # Uncorrected: nothing to restore, nothing to seed — but the click
-            # still takes the selection.
-            self._wordPillSelected = True
-            self._refreshWordRevertStyle()
-            return
-        for i in group:
-            state.words[i] = state.initialWords[i]
+        if not all(state.words[i] == state.initialWords[i] for i in group):
+            for i in group:
+                state.words[i] = state.initialWords[i]
+            self._rederive()
+        seed = self._revertSeed(state, group)
+        self._settingBox = True
+        try:
+            self._manualEdit.setText(seed)
+        finally:
+            self._settingBox = False
+        for pill in self._pills():
+            pill.setChecked(False)  # the selection is exclusive across both rows
+        self._wordPillSelected = True  # the click takes the selection
+        self._refreshWordRevertStyle()
+
+    def _revertSeed(self, state: ProofreadPhrase, group: list[int]) -> str:
+        """The seed the Word revert writes into the box: the covered tokens
+        joined under the current rendering gaps.
+
+        A rendering gap contributes its whitespace; an off gap contributes
+        nothing, so a merged run seeds the merged form (Reading A), never the
+        split form.
+        """
         seed = state.words[group[0]]
         for i in group[1:]:
             gap = state.gaps[i - 1]
             if gapRenders(gap):
                 seed += gap.text
             seed += state.words[i]
-        self._rederive()
-        self._settingBox = True
-        try:
-            self._manualEdit.setText(seed)
-        finally:
-            self._settingBox = False
-        self._wordPillSelected = True  # the click takes the selection after the reset
-        self._refreshWordRevertStyle()
+        return seed
 
     def _onManualTextChanged(self, text: str) -> None:
         """The Manual Edit box changed: a real edit clears the pill selection

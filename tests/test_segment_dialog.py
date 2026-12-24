@@ -717,6 +717,21 @@ class _PillMakesKnownHost(MockProofreadHost):
         return (SuggestionOption("run", 0),) if word == "xy" else ()
 
 
+class _IdenticalSuggestionHost(MockProofreadHost):
+    """Every word is unknown and its suggestion equals the word itself (tier
+    0): clicking the pill applies an identical word — the word stays
+    uncorrected while the pill keeps its tick."""
+
+    def splitPhrase(self, text: str) -> str | None:
+        return None
+
+    def isKnown(self, word: str) -> bool:
+        return False
+
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
+        return (SuggestionOption(word, 0),)
+
+
 # ******************************************************************************
 def _preview(dialog: ProofreadSegmentDialog) -> SegmentPreviewWidget:
     """The dialog's segment preview widget."""
@@ -1215,12 +1230,32 @@ def testWordRevertPillRestoresOriginal(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testWordRevertOnUncorrectedWordIsNoOp(app: QApplication) -> None:
-    """Reverting an uncorrected word changes nothing and seeds nothing."""
+def testWordRevertOnUncorrectedWordSeedsTheWord(app: QApplication) -> None:
+    """The Word click on an uncorrected word seeds the box with the word's
+    text and takes the selection: the click always seeds — there is nothing
+    to restore, but the seed and the selection still happen."""
     dialog = _dialog(["ab cd"], _UnknownHeavyHost())
     _child(dialog, QPushButton, "wordRevertButton").click()  # 'ab' is uncorrected
     assert _preview(dialog).renderedText() == "ab cd"  # unchanged
-    assert _box(dialog).text() == ""  # nothing seeded
+    assert _box(dialog).text() == "ab"  # the word seeded
+    assert dialog._wordPillSelected is True  # the click takes the selection
+    assert _child(dialog, QPushButton, "learnButton").isEnabled() is True
+
+
+# ******************************************************************************
+def testWordRevertClickMovesTheSelectionOffASuggestionPill(app: QApplication) -> None:
+    """The selection is exclusive across both pill rows: an identical-text
+    suggestion click leaves its pill checked (the word stays uncorrected);
+    the subsequent Word click moves the selection — the Word pill takes it
+    and the suggestion pill releases it."""
+    dialog = _dialog(["ab cd"], _IdenticalSuggestionHost())
+    _pills(dialog)[0].click()  # apply 'ab' over 'ab': identical, uncorrected
+    assert _pills(dialog)[0].isChecked() is True  # the pill keeps its tick
+    assert dialog.currentWord() == "ab"  # the word is unchanged
+    _child(dialog, QPushButton, "wordRevertButton").click()  # uncorrected Word click
+    assert dialog._wordPillSelected is True  # the Word pill takes the selection
+    assert _pills(dialog)[0].isChecked() is False  # the suggestion pill releases it
+    assert _box(dialog).text() == "ab"  # and the click seeded the word
 
 
 # ******************************************************************************
