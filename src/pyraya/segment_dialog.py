@@ -766,14 +766,12 @@ class _WordPillButton(_PillButton):
 
 
 # ******************************************************************************
-# Toggle switch (the auto-segmentation control) — first-guess colours kept as
-# module-level constants: outside the Phase 2 token bundle (a follow-up decision).
+# Toggle switch (the auto-segmentation control) — fixed switch geometry; the
+# track and knob inks come from the theme tokens per paint (the semantic
+# roles + ProofreadTokens.toggleKnob).
 _TOGGLE_WIDTH = 44  # px
 _TOGGLE_HEIGHT = 24  # px
 _TOGGLE_KNOB_MARGIN = 3  # px: the knob's gap from the track's ends
-_TOGGLE_ON = QColor(0x3B, 0x82, 0xF6)
-_TOGGLE_OFF = QColor(0x9C, 0xA3, 0xAF)
-_TOGGLE_KNOB = QColor(0xFF, 0xFF, 0xFF)
 
 
 class ToggleSwitch(QAbstractButton):
@@ -801,16 +799,22 @@ class ToggleSwitch(QAbstractButton):
         return self.rect().contains(pos)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        """Draw the track and the sliding knob."""
+        """Draw the track and the sliding knob in the resolved stop's inks."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        theme = resolveTheme(self.palette())
         width = float(self.width())
         height = float(self.height())
         # Track: a rounded pill filling the widget.
         track = QRectF(0.5, 0.5, width - 1.0, height - 1.0)
         radius = track.height() / 2.0
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_TOGGLE_ON if self.isChecked() else _TOGGLE_OFF)
+        trackColor = (
+            theme.semantic.primary.foreground
+            if self.isChecked()
+            else theme.semantic.secondary.foreground
+        )
+        painter.setBrush(trackColor)
         painter.drawRoundedRect(track, radius, radius)
         # Knob: a circle sliding between the track's ends.
         knob = height - 2.0 * _TOGGLE_KNOB_MARGIN
@@ -819,7 +823,7 @@ class ToggleSwitch(QAbstractButton):
             knobX = width - _TOGGLE_KNOB_MARGIN - knob
         else:
             knobX = float(_TOGGLE_KNOB_MARGIN)
-        painter.setBrush(_TOGGLE_KNOB)
+        painter.setBrush(theme.proofread.toggleKnob)
         painter.drawEllipse(QPointF(knobX + knob / 2.0, knobY + knob / 2.0), knob / 2.0, knob / 2.0)
 
 

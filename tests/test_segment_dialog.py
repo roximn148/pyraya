@@ -208,6 +208,21 @@ def testDialogModuleImportsNothingFromTheEngine() -> None:
 
 
 # ******************************************************************************
+def testDialogModuleCarriesNoHardcodedColours() -> None:
+    """Every colour the module paints comes from a theme token: no hardcoded
+    QColor constructor call (0x, decimal, or string literal). The computed
+    alpha-copy helper (QColor(colour.red(), colour.green(), colour.blue(),
+    alpha)) takes no literal and stays; QColor type references are not calls."""
+    import inspect
+    import re
+
+    import pyraya.segment_dialog as seg
+
+    source = inspect.getsource(seg)
+    assert re.search(r"QColor\(\s*(?:0x|\d|['\"])", source) is None
+
+
+# ******************************************************************************
 def testSuggestionPillIsCheckableAndEmitsItsText(app: QApplication) -> None:
     """A pill is checkable, shows its text, and emits chosen on click."""
     pill = SuggestionPill(SuggestionOption("barked", 1))
@@ -1052,6 +1067,24 @@ def testSwitchSnapsAllNonLockedGaps(app: QApplication) -> None:
     assert check.isChecked() is False
     check.setChecked(True)
     assert _preview(dialog).renderedText() == "dogs bark loudly"
+
+
+# ******************************************************************************
+def testToggleSwitchPaintsTheSemanticRoleInks(app: QApplication) -> None:
+    """The switch paints the track from the semantic roles and the knob from
+    the component token: checked = the primary track under the white knob,
+    unchecked = the secondary track. The light stop's role values equal the
+    historic constants, so this doubles as the zero-delta guard."""
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    app.processEvents()
+    toggle = _child(dialog, ToggleSwitch, "autoSegCheck")
+    imageOn = toggle.grab().toImage()
+    assert _hasColorNear(imageOn, LightStop.semantic.primary.foreground)
+    assert _hasColorNear(imageOn, LightStop.proofread.toggleKnob)
+    toggle.setChecked(False)
+    imageOff = toggle.grab().toImage()
+    assert _hasColorNear(imageOff, LightStop.semantic.secondary.foreground)
 
 
 # ******************************************************************************
@@ -1976,6 +2009,42 @@ def testOriginalFieldSchemeFollowsABaseOnlyPaletteSwap(app: QApplication) -> Non
     assert (
         field.palette().color(QPalette.ColorRole.Base) == DarkStop.proofread.originalFieldBackground
     )
+
+
+# ******************************************************************************
+def testToggleSwitchFollowsThePalette(app: QApplication) -> None:
+    """The switch resolves its tokens per paint, so a stop swap repaints the
+    track at the new stop's primary — the historic constants were stop-blind.
+    A Base-only swap across the threshold follows too (probed 2026-12-24: an
+    unmasked child reflects the parent's Base-only tweak at one and two
+    nesting levels), and the switch's own palette wins over the inherited one."""
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    app.processEvents()
+    toggle = _child(dialog, ToggleSwitch, "autoSegCheck")
+    toggle.setChecked(True)
+    assert _hasColorNear(toggle.grab().toImage(), LightStop.semantic.primary.foreground)
+    # A full stop swap.
+    dialog.setPalette(_darkPalette())
+    app.processEvents()
+    # Tolerance 6: the knob's anti-aliased fringe reaches within 12 of the
+    # dark primary while the track still paints the stale constant (probed
+    # 2026-12-24); 6 excludes it, and the wired core is exact.
+    assert _hasColorNear(toggle.grab().toImage(), DarkStop.semantic.primary.foreground, tolerance=6)
+    # Base-only across the threshold — back to the light stop.
+    tweaked = QPalette(dialog.palette())
+    tweaked.setColor(QPalette.ColorRole.Base, QColor(0xFF, 0xFF, 0xFF))
+    dialog.setPalette(tweaked)
+    app.processEvents()
+    assert _hasColorNear(toggle.grab().toImage(), LightStop.semantic.primary.foreground)
+    # The switch's own palette: dark under a light dialog, from first paint.
+    own = QPalette(toggle.palette())
+    own.setColor(QPalette.ColorRole.Base, QColor(0x23, 0x23, 0x23))
+    toggle.setPalette(own)
+    # Tolerance 6: the knob's anti-aliased fringe reaches within 12 of the
+    # dark primary while the track still paints the stale constant (probed
+    # 2026-12-24); 6 excludes it, and the wired core is exact.
+    assert _hasColorNear(toggle.grab().toImage(), DarkStop.semantic.primary.foreground, tolerance=6)
 
 
 # ******************************************************************************
