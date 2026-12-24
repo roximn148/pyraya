@@ -502,6 +502,11 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
   the tracked dialogs. Because font metrics drive the wrap, the centring, the
   token-marker positions, and the unknown-word underline spans, a font change
   triggers a full re-layout + repaint of the run.
+- **Minimum display height anchors to the golden ratio:** the panel's minimum
+  height is φ ≈ 1.618 × the render font's line height (`QFontMetrics.height()`),
+  a balanced ~1.6-line panel at any base size. It is a floor, not a fixed
+  height — a wrapped run taller than it always grows the panel. (`_GOLDEN_RATIO`,
+  build-time tuning beside the font scale.)
 
 ### `SuggestionPill`
 
