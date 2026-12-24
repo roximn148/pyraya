@@ -528,6 +528,36 @@ def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testPreviewZeroDeltaWheelLeavesTheOffsetUnchanged(app: QApplication) -> None:
+    """A zero-delta wheel carries no scroll direction: it must leave the
+    offset unchanged (passing through to the base handler) instead of
+    nudging it toward the run's start — the step floor would otherwise
+    invent a 1px move from a directionless event."""
+    preview = SegmentPreviewWidget()
+    preview.resize(100, 60)
+    preview.setRender("supercalifragilisticexpealidocious", [], [])
+
+    def wheel(angleY: int) -> QWheelEvent:
+        return QWheelEvent(
+            QPointF(50, 30),
+            QPointF(50, 30),
+            QPoint(0, 0),
+            QPoint(0, angleY),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+
+    # Park the offset away from 0 so a 1px nudge is observable.
+    QApplication.sendEvent(preview, wheel(-120))
+    parked = preview.horizontalScrollOffset()
+    assert parked > 0
+    QApplication.sendEvent(preview, wheel(0))
+    assert preview.horizontalScrollOffset() == parked
+
+
+# ******************************************************************************
 def testPreviewRendersAtScaledFont(app: QApplication) -> None:
     """The preview run renders larger than the widget's base font."""
     preview = SegmentPreviewWidget()

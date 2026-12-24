@@ -1280,11 +1280,16 @@ class SegmentPreviewWidget(QWidget):
         return best
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        """Scroll the run horizontally when a line overflows the width."""
-        if self._maxScrollOffset() <= 0:
+        """Scroll the run horizontally when a line overflows the width.
+
+        A zero delta carries no scroll direction: it passes through to the
+        base handler rather than nudging the offset — the step floor would
+        otherwise invent a 1px move from a directionless event.
+        """
+        delta = event.angleDelta().y()
+        if delta == 0 or self._maxScrollOffset() <= 0:
             super().wheelEvent(event)
             return
-        delta = event.angleDelta().y()
         step = max(1, abs(delta) // _WHEEL_SCROLL_DIVISOR)
         if delta < 0:
             self._scrollOffset = min(self._maxScrollOffset(), self._scrollOffset + step)
