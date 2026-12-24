@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 
 from pyraya.segment_dialog import (
     _LEGEND_FONT_SCALE,
+    _MUTED_ALPHA,
     _PREVIEW_FONT_SCALE,
     GapSpan,
     ProofreadHost,
@@ -49,6 +50,7 @@ from pyraya.segment_dialog import (
     ToggleSwitch,
     _drawSpaceGlyph,
     _OriginalField,
+    _PrimaryActionButton,
     alignTokens,
     gapRenders,
     previewText,
@@ -804,6 +806,14 @@ def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
     """`findChild` with the house None-assertion (narrowed for pyrefly)."""
     widget = parent.findChild(type_, name)
     assert widget is not None
+    return widget
+
+
+# ******************************************************************************
+def _primaryButton(dialog: ProofreadSegmentDialog, name: str) -> _PrimaryActionButton:
+    """`findChild` narrowed to the dialog's painted primary action button."""
+    widget = dialog.findChild(_PrimaryActionButton, name)
+    assert isinstance(widget, _PrimaryActionButton)
     return widget
 
 
@@ -2145,6 +2155,49 @@ def testSuggestionPillTintFollowsThePalette(app: QApplication) -> None:
     # ... and the dark stop's (a different green) replaces it
     assert _hasColorNear(first.grab().toImage(), darkExact)
     assert not _hasColorNear(first.grab().toImage(), lightExact)
+
+
+# ******************************************************************************
+def testPrimaryButtonsCarryTheTonalPrimaryRole(app: QApplication) -> None:
+    """Accept Phrase and Commit All paint the primary role's tonal tint: the
+    surface is the role's background tint, the border and the text the role's
+    accent ink — and both follow the palette's stop."""
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    app.processEvents()
+    accept = _primaryButton(dialog, "acceptButton")
+    commit = _primaryButton(dialog, "commitButton")
+    commit.setEnabled(True)  # the pixel pin reads the enabled tonal paint
+    assert _hasColorNear(accept.grab().toImage(), LightStop.semantic.primary.background)
+    assert _hasColorNear(accept.grab().toImage(), LightStop.semantic.primary.foreground)
+    assert _hasColorNear(commit.grab().toImage(), LightStop.semantic.primary.background)
+    assert _hasColorNear(commit.grab().toImage(), LightStop.semantic.primary.foreground)
+    dialog.setPalette(_darkPalette())
+    assert _hasColorNear(accept.grab().toImage(), DarkStop.semantic.primary.background)
+    assert _hasColorNear(accept.grab().toImage(), DarkStop.semantic.primary.foreground)
+    assert not _hasColorNear(accept.grab().toImage(), LightStop.semantic.primary.background)
+
+
+# ******************************************************************************
+def testDisabledPrimaryButtonMutesTheRole(app: QApplication) -> None:
+    """Commit All starts gated off: the tonal colors mute at the reduced
+    alpha (the computed alpha-copy idiom) and un-mute when the button is
+    enabled."""
+    dialog = _dialog(SAMPLE)
+    commit = _primaryButton(dialog, "commitButton")
+    assert commit.isEnabled() is False  # the commit gate starts it off
+    tint = LightStop.semantic.primary.background
+    ink = LightStop.semantic.primary.foreground
+    fill = commit._fillColour()
+    assert fill is not None
+    assert fill.alpha() == _MUTED_ALPHA
+    assert (fill.red(), fill.green(), fill.blue()) == (tint.red(), tint.green(), tint.blue())
+    assert commit._borderColour().alpha() == _MUTED_ALPHA
+    assert commit._textColour().alpha() == _MUTED_ALPHA
+    commit.setEnabled(True)
+    assert commit._fillColour() == tint
+    assert commit._borderColour() == ink
+    assert commit._textColour() == ink
 
 
 # ******************************************************************************

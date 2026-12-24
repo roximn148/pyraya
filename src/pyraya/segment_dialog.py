@@ -349,6 +349,7 @@ _PILL_PADDING_H = 10  # px: the text's horizontal padding
 _PILL_PADDING_V = 3  # px: the text's vertical padding
 _PILL_BORDER_WIDTH = 1  # px: the resting border
 _PILL_MAX_BORDER_WIDTH = 2  # px: the selected/checked border (the reservation)
+_MUTED_ALPHA = 128  # the disabled primary button's colors mute to this alpha
 
 
 def _paintPillShape(
@@ -414,6 +415,10 @@ class _PillButton(QPushButton):
         """The shape's border width in px."""
         return float(_PILL_BORDER_WIDTH)
 
+    def _textColour(self) -> QColor:
+        """The centred text's colour."""
+        return self.palette().color(QPalette.ColorRole.ButtonText)
+
     def paintEvent(self, _event: QPaintEvent) -> None:
         """Paint the pill shape and the centred text."""
         painter = QPainter(self)
@@ -432,7 +437,7 @@ class _PillButton(QPushButton):
             -int(_PILL_PADDING_H),
             -int(_PILL_PADDING_V),
         )
-        painter.setPen(self.palette().color(QPalette.ColorRole.ButtonText))
+        painter.setPen(self._textColour())
         painter.drawText(textRect, Qt.AlignmentFlag.AlignCenter, self.text())
 
     def sizeHint(self) -> QSize:
@@ -766,6 +771,37 @@ class _WordPillButton(_PillButton):
     def _borderWidth(self) -> float:
         """The thickened outline while selected."""
         return 2.0 if self._selected else float(_PILL_BORDER_WIDTH)
+
+
+# ******************************************************************************
+class _PrimaryActionButton(_PillButton):
+    """An action button carrying the primary semantic role, tonally.
+
+    The surface is the role's subtle background tint; the border and the
+    centred text the role's accent ink — resolved per paint from the
+    resolved stop, like the pills (the sheet ban stands). Disabled — the
+    commit gate, an empty document — mutes all three at
+    :data:`_MUTED_ALPHA`, the computed alpha-copy idiom the suggestion
+    pills use.
+    """
+
+    def _fillColour(self) -> QColor | None:
+        """The primary tint, muted while disabled."""
+        return self._muted(resolveTheme(self.palette()).semantic.primary.background)
+
+    def _borderColour(self) -> QColor:
+        """The primary ink, muted while disabled."""
+        return self._muted(resolveTheme(self.palette()).semantic.primary.foreground)
+
+    def _textColour(self) -> QColor:
+        """The primary ink, muted while disabled."""
+        return self._muted(resolveTheme(self.palette()).semantic.primary.foreground)
+
+    def _muted(self, colour: QColor) -> QColor:
+        """The colour at :data:`_MUTED_ALPHA` while disabled, else unchanged."""
+        if self.isEnabled():
+            return colour
+        return QColor(colour.red(), colour.green(), colour.blue(), _MUTED_ALPHA)
 
 
 # ******************************************************************************
@@ -1653,8 +1689,9 @@ class ProofreadSegmentDialog(QDialog):
             legendRow.addWidget(label)
         legendRow.addStretch()
         # Accept Phrase rides the legend row's right end — moved here from the
-        # Spell Check group's former full-width action row.
-        self._acceptButton = QPushButton("Accept Phrase", self._segmentGroup)
+        # Spell Check group's former full-width action row. It carries the
+        # primary role's tonal tint (_PrimaryActionButton).
+        self._acceptButton = _PrimaryActionButton("Accept Phrase", self._segmentGroup)
         self._acceptButton.setObjectName("acceptButton")
         self._acceptButton.clicked.connect(self._acceptPhrase)
         legendRow.addWidget(self._acceptButton)
@@ -1679,7 +1716,8 @@ class ProofreadSegmentDialog(QDialog):
         self._unknownGroup.setLayout(formLayout)
         root.addWidget(self._unknownGroup)
 
-        # Footer: Reset Phrase (left) / Cancel / Commit All (right).
+        # Footer: Reset Phrase (left) / Cancel / Commit All (right) — Commit
+        # All carries the primary role's tonal tint (_PrimaryActionButton).
         footer = QHBoxLayout()
         self._resetButton = QPushButton("Reset Phrase", self)
         self._resetButton.setObjectName("resetButton")
@@ -1690,7 +1728,7 @@ class ProofreadSegmentDialog(QDialog):
         self._cancelButton.setObjectName("cancelButton")
         self._cancelButton.clicked.connect(self.reject)
         footer.addWidget(self._cancelButton)
-        self._commitButton = QPushButton("Commit All", self)
+        self._commitButton = _PrimaryActionButton("Commit All", self)
         self._commitButton.setObjectName("commitButton")
         self._commitButton.clicked.connect(self.accept)
         self._commitButton.setEnabled(False)  # _refreshCommitGate enables it
