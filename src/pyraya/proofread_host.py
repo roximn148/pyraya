@@ -1,9 +1,9 @@
 # ******************************************************************************
 # Copyright (c) 2026, RoXimn. All rights reserved.
 # ******************************************************************************
-"""The engine-backed :class:`~pyraya.segment_dialog.ProofreadHost` adapter.
+"""The engine-backed :class:`~pyraya.proofread_dialog.ProofreadHost` adapter.
 
-The separation plane the segment dialog anticipated, mapped onto the real
+The separation plane the proofread dialog anticipated, mapped onto the real
 engine: pure forwarding from the four protocol methods to the shared
 romanalfaz engine's wrappers — segmentation, membership, Arabic-script
 suggestions — and the widget's learn funnel. The dialog module stays
@@ -14,13 +14,13 @@ building its own dialog can construct it directly.
 
 from collections.abc import Callable, Sequence
 
+from .proofread_dialog import SuggestionOption
 from .roman_input import RomanInputEngine
-from .segment_dialog import SuggestionOption
 
 
 # ******************************************************************************
 class EngineProofreadHost:
-    """The :class:`~pyraya.segment_dialog.ProofreadHost` over the shared engine.
+    """The :class:`~pyraya.proofread_dialog.ProofreadHost` over the shared engine.
 
     Pure forwarding: every engine wrapper already guards an unavailable
     engine (``None`` / ``False`` / ``[]``), so the adapter adds no fallbacks

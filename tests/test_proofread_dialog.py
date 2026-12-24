@@ -1,7 +1,7 @@
 # ******************************************************************************
 # Copyright (c) 2026, RoXimn. All rights reserved.
 # ******************************************************************************
-"""Tests for the proofread segment dialog.
+"""Tests for the proofread dialog.
 
 The dialog runs against ``MockProofreadHost`` (the seam's test double); the
 suite runs headless via the offscreen Qt platform so no window is opened.
@@ -37,14 +37,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pyraya.segment_dialog import (
+from pyraya.proofread_dialog import (
     _LEGEND_FONT_SCALE,
     _MUTED_ALPHA,
     _PREVIEW_FONT_SCALE,
     GapSpan,
+    PhrasePreviewWidget,
+    ProofreadDialog,
     ProofreadHost,
-    ProofreadSegmentDialog,
-    SegmentPreviewWidget,
     SpaceToken,
     SpaceTokenKind,
     SuggestionOption,
@@ -218,7 +218,7 @@ def testDialogModuleImportsNothingFromTheEngine() -> None:
     """The seam is the only dependency: no engine imports anywhere in the module."""
     import inspect
 
-    import pyraya.segment_dialog as seg
+    import pyraya.proofread_dialog as seg
 
     source = inspect.getsource(seg)
     for banned in ("romanalfaz", "roman_input", "RomanInputEngine", "pyraya.proofread"):
@@ -234,7 +234,7 @@ def testDialogModuleCarriesNoHardcodedColours() -> None:
     import inspect
     import re
 
-    import pyraya.segment_dialog as seg
+    import pyraya.proofread_dialog as seg
 
     source = inspect.getsource(seg)
     assert re.search(r"QColor\(\s*(?:0x|\d|['\"])", source) is None
@@ -297,7 +297,7 @@ def testSuggestionPillTierColoursDiffer(app: QApplication) -> None:
 # ******************************************************************************
 def testPreviewIsOneShapedRun(app: QApplication) -> None:
     """The whole phrase is one block whose layout is one QTextLayout run."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     spans = [GapSpan(4, 5, SpaceTokenKind.INSERTED), GapSpan(9, 10, SpaceTokenKind.LOCKED)]
     preview.setRender("dogs bark loudly", spans, [(5, 9)])
@@ -321,7 +321,7 @@ def testPreviewIsOneShapedRun(app: QApplication) -> None:
 # ******************************************************************************
 def testPreviewWrapsAtWordBoundaries(app: QApplication) -> None:
     """A narrow widget wraps the phrase into multiple centred lines."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(120, 200)
     spans = [
         GapSpan(s, e, SpaceTokenKind.INSERTED)
@@ -340,7 +340,7 @@ def testPreviewFontChangeRelayouts(app: QApplication) -> None:
     """A font change re-lays out the run with the new metrics."""
     from PySide6.QtGui import QFont
 
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     # Width chosen so the two (scaled) font sizes wrap to different line
     # counts; at the old 120px both saturated at the same count.
     preview.resize(200, 400)
@@ -376,7 +376,7 @@ def _click(widget: QWidget, pos: QPoint) -> None:
 # ******************************************************************************
 def testPreviewHitTestFindsTheGapAndClickTogglesIt(app: QApplication) -> None:
     """A click at a gap's marker hit-tests that gap and emits tokenToggled."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     preview.setRender(
         "dogs bark loudly",
@@ -395,7 +395,7 @@ def testPreviewHitTestFindsTheGapAndClickTogglesIt(app: QApplication) -> None:
 # ******************************************************************************
 def testPreviewHitTestFindsZeroLengthGap(app: QApplication) -> None:
     """An off gap (zero-length span) is still hit-testable at its boundary."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     # gap 0 is off: zero-length span at the dogs|bark merge boundary;
     # gap 1 is the rendered whitespace of 'dogsbark loudly'
@@ -422,7 +422,7 @@ def testRtlRenderedGapWiderThanToleranceHits(app: QApplication) -> None:
     only fonts whose space advance happened to fit under the tolerance
     responded to clicks.
     """
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     text = "آجکا دن اچھاگزارابہتدیرازہے"
     run = "اچھاگزارابہتدیراز"
@@ -449,7 +449,7 @@ def testRtlAdjacentGapsNearestWins(app: QApplication) -> None:
     nearest), never the first index whose zone happens to cover it — the
     marker the user clicked must be the one that toggles.
     """
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     # Two zero-length boundaries one character apart — a few pixels in any font.
     preview.setRender(
@@ -474,7 +474,7 @@ def testGenerousXZoneAroundTheMarker(app: QApplication) -> None:
     click landing a few pixels away from the boundary must still hit. The
     zone is the gap's position ± the generous tolerance; beyond it, no hit.
     """
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     preview.setRender("آجکا", [GapSpan(2, 2, SpaceTokenKind.INSERTED)], [])
     pos = preview.gapPos(0)
@@ -494,7 +494,7 @@ def testYBandToleranceAroundTheLine(app: QApplication) -> None:
     the marker, not at the exact band — still toggles it; clicks far from
     the line miss.
     """
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     preview.setRender("آجکا", [GapSpan(2, 2, SpaceTokenKind.INSERTED)], [])
     layout = preview.document().firstBlock().layout()
@@ -510,7 +510,7 @@ def testYBandToleranceAroundTheLine(app: QApplication) -> None:
 # ******************************************************************************
 def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     """A word wider than the widget scrolls horizontally instead of wrapping."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(100, 60)
     preview.setRender("supercalifragilisticexpealidocious", [], [])
     event = QWheelEvent(
@@ -533,7 +533,7 @@ def testPreviewZeroDeltaWheelLeavesTheOffsetUnchanged(app: QApplication) -> None
     offset unchanged (passing through to the base handler) instead of
     nudging it toward the run's start — the step floor would otherwise
     invent a 1px move from a directionless event."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(100, 60)
     preview.setRender("supercalifragilisticexpealidocious", [], [])
 
@@ -560,7 +560,7 @@ def testPreviewZeroDeltaWheelLeavesTheOffsetUnchanged(app: QApplication) -> None
 # ******************************************************************************
 def testPreviewRendersAtScaledFont(app: QApplication) -> None:
     """The preview run renders larger than the widget's base font."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.setFont(QFont("Arial", 16))
     docFont = preview.document().defaultFont()
     assert docFont.pointSizeF() == pytest.approx(16 * _PREVIEW_FONT_SCALE, rel=0.01)
@@ -573,7 +573,7 @@ def testPreviewMinimumHeightIsGoldenRatioOfRenderFont(app: QApplication) -> None
     font's line height — strictly taller than one line, and it rises with the
     font."""
     phi = (1.0 + 5.0**0.5) / 2
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.setFont(QFont("Arial", 16))
     lineHeight = QFontMetrics(preview._renderFont()).height()
     assert preview.minimumHeight() == round(phi * lineHeight)
@@ -612,7 +612,7 @@ def _imageHasColor(image: QImage, color: QColor, tolerance: int = 48) -> bool:
 # ******************************************************************************
 def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
     """Each marker paints its own colour: green line / red dashed line / orange dot."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     # 'aaa bbbccc ddd': gap 0 INSERTED on (green line across 3..4), gap 1
     # INSERTED off (red dashed line at the 7 merge boundary), gap 2 LOCKED
@@ -762,7 +762,7 @@ def testOriginalFieldCarriesTheReadOnlyScheme(app: QApplication) -> None:
 def testPreviewPaintsTheEditableSurface(app: QApplication) -> None:
     """The preview paints the palette's Base surface — the input-surface
     contract the main editor shares — with the stop's visible border."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(300, 60)
     preview.setRender("aaa", [], [])
     # A distinctive Base (lightness 0.85 — still the light stop): the panel
@@ -783,7 +783,7 @@ def testPreviewOutlineSwapsWithTheAcceptedMarker(app: QApplication) -> None:
     """The preview's panel outline tracks the accepted marker: the plain thin
     border by default, the 2px accepted green when set — paint-only, so the
     widget's geometry never changes."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(300, 60)
     preview.setRender("aaa", [], [])
     edgeY = 30
@@ -805,7 +805,7 @@ def testPreviewRendersTheTextItself(app: QApplication) -> None:
     """The phrase text is actually painted — the space glyphs' pens must not
     swallow it (``QTextLayout.draw`` paints in the painter's current pen, and
     the locked dot leaves it as ``NoPen``)."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     # The LOCKED gap is drawn last, leaving the pen as NoPen; the text must
     # still render because the paint pass resets the pen before drawing it.
@@ -826,7 +826,7 @@ def testPreviewFollowsTheDarkPalette(app: QApplication) -> None:
     """The preview is an input surface like the main editor: the dark
     palette's Base carries the panel and the stop's ink token carries the
     run — the inverse of the historic light-ink-on-white-paper pairing."""
-    preview = SegmentPreviewWidget()
+    preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     preview.setRender("dogs bark loudly", [], [])
     preview.setPalette(_darkPalette())
@@ -869,7 +869,7 @@ def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
 
 
 # ******************************************************************************
-def _primaryButton(dialog: ProofreadSegmentDialog, name: str) -> _PrimaryActionButton:
+def _primaryButton(dialog: ProofreadDialog, name: str) -> _PrimaryActionButton:
     """`findChild` narrowed to the dialog's painted primary action button."""
     widget = dialog.findChild(_PrimaryActionButton, name)
     assert isinstance(widget, _PrimaryActionButton)
@@ -881,13 +881,13 @@ def _dialog(
     items: list[str],
     host: ProofreadHost | None = None,
     contexts: Sequence[tuple[str, str]] | None = None,
-) -> ProofreadSegmentDialog:
-    """Build a segment dialog over the mock host (house helper pattern).
+) -> ProofreadDialog:
+    """Build a proofread dialog over the mock host (house helper pattern).
 
     The dialog requires a host, so the helper supplies the mock when the
     caller passes none (the production widget passes the engine adapter).
     """
-    return ProofreadSegmentDialog(
+    return ProofreadDialog(
         items, host if host is not None else MockProofreadHost(), contexts=contexts
     )
 
@@ -1093,7 +1093,7 @@ def testEditorFontPropagatesToThePreview(app: QApplication) -> None:
     font (pinned by ``testApplyEditorFontReachesContentNotChrome``)."""
     dialog = _dialog(SAMPLE)
     dialog.applyEditorFont(QFont("Arial", 16))
-    preview = _child(dialog, SegmentPreviewWidget, "segmentPreview")
+    preview = _child(dialog, PhrasePreviewWidget, "phrasePreview")
     assert preview.font().pointSize() == 16
 
 
@@ -1147,9 +1147,9 @@ class _IdenticalSuggestionHost(MockProofreadHost):
 
 
 # ******************************************************************************
-def _preview(dialog: ProofreadSegmentDialog) -> SegmentPreviewWidget:
-    """The dialog's segment preview widget."""
-    return _child(dialog, SegmentPreviewWidget, "segmentPreview")
+def _preview(dialog: ProofreadDialog) -> PhrasePreviewWidget:
+    """The dialog's phrase preview widget."""
+    return _child(dialog, PhrasePreviewWidget, "phrasePreview")
 
 
 # ******************************************************************************
@@ -1463,13 +1463,13 @@ def testCorrectingAWordRemovesItsUnderline(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def _pills(dialog: ProofreadSegmentDialog) -> list[SuggestionPill]:
+def _pills(dialog: ProofreadDialog) -> list[SuggestionPill]:
     """The dialog's suggestion pills, in row order."""
     return dialog.findChildren(SuggestionPill, "suggestionPill")
 
 
 # ******************************************************************************
-def _box(dialog: ProofreadSegmentDialog) -> QLineEdit:
+def _box(dialog: ProofreadDialog) -> QLineEdit:
     """The dialog's Manual Edit box."""
     return _child(dialog, QLineEdit, "manualEdit")
 
@@ -1559,7 +1559,7 @@ def testAcceptedMarkerOutlinesThePreviewPanel(app: QApplication) -> None:
     stays fixed (it never carries the green)."""
     dialog = _dialog(SAMPLE)
     field = _child(dialog, QLineEdit, "originalEdit")
-    preview = _child(dialog, SegmentPreviewWidget, "segmentPreview")
+    preview = _child(dialog, PhrasePreviewWidget, "phrasePreview")
     dialog.show()  # offscreen: lay the dialog out so the panel grabs at size
     app.processEvents()
 

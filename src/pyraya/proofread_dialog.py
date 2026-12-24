@@ -1,7 +1,7 @@
 # ******************************************************************************
 # Copyright (c) 2026, RoXimn. All rights reserved.
 # ******************************************************************************
-"""The phrase-centric, two-step proofreading segment dialog.
+"""The phrase-centric, two-step proofreading dialog.
 
 The `ProofreadHost` protocol is the separation plane between the dialog and
 everything it needs from the parent (document, engine, learn funnel); the
@@ -410,7 +410,7 @@ class _PillButton(QPushButton):
     change repaints (equal-value swaps are silent). Fonts follow the
     dialog's split: the chrome subclasses inherit the app/UI base, while
     the content pills carry an explicit editor font (assigned at creation
-    and re-pushed by :meth:`ProofreadSegmentDialog.applyEditorFont`). The
+    and re-pushed by :meth:`ProofreadDialog.applyEditorFont`). The
     size hint reserves the widest border state in every state, so a
     selection state change never reflows the row.
     """
@@ -488,7 +488,7 @@ class _OriginalField(QLineEdit):
     stop's border colour — no stylesheet. The field reads as a recessed,
     read-only surface per the reference; the outline is fixed: the accepted
     phrase's marker lives on the preview panel
-    (:meth:`SegmentPreviewWidget.setAcceptedMarker`), not here.
+    (:meth:`PhrasePreviewWidget.setAcceptedMarker`), not here.
 
     The field shows the phrase inside a short snippet of its original
     surroundings (:meth:`setRuns`): the neighbouring words render greyed in
@@ -900,14 +900,14 @@ class ToggleSwitch(QAbstractButton):
 
 
 # ******************************************************************************
-# Preview tuning for the segment preview (spec §7: build-time tunable — the
+# Preview tuning for the phrase preview (spec §7: build-time tunable — the
 # committed pins are structural): hit-test tolerances, the scroll step, the
 # render-font scale, and the space-glyph geometry. The x tolerance is
 # generous on purpose — the marker glyphs are thin bars and clicks arrive as
 # integer pixels, so the hit zone around a gap's visual extent (or around a
 # zero-length boundary) is widened well past the glyph itself; when dense
 # scripts pack zones on top of each other, the nearest glyph wins
-# (:meth:`SegmentPreviewWidget.tokenAt`).
+# (:meth:`PhrasePreviewWidget.tokenAt`).
 _TOKEN_HIT_X_TOLERANCE = 12  # px: a gap hits within its zone ± this
 _TOKEN_Y_TOLERANCE = 6  # px: a click's y must be within this of a line's band
 _WHEEL_SCROLL_DIVISOR = 3  # angleDelta units per px of horizontal scroll
@@ -982,7 +982,7 @@ def _drawSpaceGlyph(
 
 
 # ******************************************************************************
-class SegmentPreviewWidget(QWidget):
+class PhrasePreviewWidget(QWidget):
     """The phrase's segmentation preview: one shaped text run.
 
     The preview is a single-block :class:`QTextDocument` whose block's
@@ -1008,7 +1008,7 @@ class SegmentPreviewWidget(QWidget):
             parent: the optional parent widget.
         """
         super().__init__(parent)
-        self.setObjectName("segmentPreview")
+        self.setObjectName("phrasePreview")
         self._text = ""
         self._gapSpans: list[GapSpan] = []
         self._unknownSpans: list[tuple[int, int]] = []
@@ -1489,7 +1489,7 @@ _LEGEND_FONT_SCALE = 0.8
 
 
 # ******************************************************************************
-class ProofreadSegmentDialog(QDialog):
+class ProofreadDialog(QDialog):
     """The phrase-centric, two-step proofreading dialog (str-in, str-out).
 
     The dialog takes a plain :class:`~collections.abc.Sequence` of phrase
@@ -1747,7 +1747,7 @@ class ProofreadSegmentDialog(QDialog):
         # Preview: the one shaped text run (takes the extra vertical space).
         # A content surface: the explicit editor font (the labels and the
         # toggle on this row are chrome — they keep the base).
-        self._preview = SegmentPreviewWidget(self._segmentGroup)
+        self._preview = PhrasePreviewWidget(self._segmentGroup)
         self._preview.setFont(self._editorFont)
         segLayout.addWidget(self._preview, 1)
 
@@ -1884,7 +1884,7 @@ class ProofreadSegmentDialog(QDialog):
         suggested markers show when the phrase is accepted or the auto-seg
         switch is ON (spec §6.2); otherwise the preview is a clean original.
         The panel's accepted outline tracks the phrase's ``accepted`` flag
-        (:meth:`SegmentPreviewWidget.setAcceptedMarker`).
+        (:meth:`PhrasePreviewWidget.setAcceptedMarker`).
         """
         if not self._phraseStates:
             self._preview.setRender("", [], [])

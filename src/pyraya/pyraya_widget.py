@@ -65,6 +65,8 @@ from PySide6.QtWidgets import (
 from romanalfaz.engine import Suggestion, Vocabulary
 
 from .gutter import DigitSet, GutterArea
+from .proofread_dialog import ProofreadDialog
+from .proofread_host import EngineProofreadHost
 from .regions import (
     RegionColors,
     RegionKindProperty,
@@ -84,8 +86,6 @@ from .roman_input import (
     RomanOverlay,
     _sharedEngine,
 )
-from .segment_dialog import ProofreadSegmentDialog
-from .segment_host import EngineProofreadHost
 from .theme import SpellCheckUnderlineColor, ThemeTokens, resolveTheme
 from .wrapping import DefaultWrapPairs, WrapPair, WrapPairs
 
@@ -980,7 +980,7 @@ class PyRaya(QPlainTextEdit):
         # The PyRaya-owned proofreading dialog currently open, tracked so a
         # live font change (:meth:`_applyEditorFont`) reaches it too. Unlike
         # the host's learn handler dialog, this dialog is owned by PyRaya.
-        self._activeProofreadDialog: ProofreadSegmentDialog | None = None
+        self._activeProofreadDialog: ProofreadDialog | None = None
         self._activeWord: tuple[int, int] | None = None
         self._anchorPosition: int | None = None
         # A view-caused suspension of the overlay: the word-rect hit test
@@ -2166,7 +2166,7 @@ class PyRaya(QPlainTextEdit):
         # The constructor captures the parent's (the editor's) font for the
         # content surfaces and sets the app/UI base for the chrome — no
         # font push needed here.
-        dialog = ProofreadSegmentDialog(phrases, host, parent=self, contexts=contexts)
+        dialog = ProofreadDialog(phrases, host, parent=self, contexts=contexts)
         self._activeProofreadDialog = dialog
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:

@@ -247,7 +247,7 @@ one sweep:
 Both entries are offered only while spell check is enabled, and the document
 entry only while `hasErrors` is true.
 
-The dialog is `ProofreadSegmentDialog`: a pure text transformer that takes
+The dialog is `ProofreadDialog`: a pure text transformer that takes
 the candidate phrases — never document positions — and answers `results()`
 with one output per input phrase, in the same order. An accepted phrase
 renders its reviewed text; a skipped phrase, or one accepted without
@@ -543,8 +543,8 @@ pyraya/
 │       ├── gutter.py         # line-number gutter: digits, GutterArea
 │       ├── regions.py        # region model: kinds, spans, seed, stored-tag property
 │       ├── roman_input.py    # roman-input engine and overlay widgets
-│       ├── segment_dialog.py # the proofread segment dialog: two-step phrase correction
-│       ├── segment_host.py   # the engine-backed proofread host adapter
+│       ├── proofread_dialog.py # the proofread dialog: two-step phrase correction
+│       ├── proofread_host.py   # the engine-backed proofread host adapter
 │       ├── theme.py          # palette-derived theme tokens
 │       ├── wrapping.py       # bracket and quote pairs for auto-wrap
 │       ├── __init__.py       # public API and the demo entry point

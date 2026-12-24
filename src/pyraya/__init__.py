@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 from romanalfaz.engine import Suggestion
 
 from .gutter import DigitSet, GutterArea
+from .proofread_dialog import ProofreadDialog, ProofreadHost, SuggestionOption
+from .proofread_host import EngineProofreadHost
 from .pyraya_widget import (
     DefaultFontSize,
     EscDoubleTapInterval,
@@ -52,8 +54,6 @@ from .roman_input import (
     SuggestionList,
     SuggestionListMargin,
 )
-from .segment_dialog import ProofreadHost, ProofreadSegmentDialog, SuggestionOption
-from .segment_host import EngineProofreadHost
 from .wrapping import (
     DefaultWrapPairs,
     WrapPair,
@@ -92,7 +92,7 @@ __all__ = [
     "OverlayLayoutSpacing",
     "SuggestionListMargin",
     "AddWordDialog",
-    "ProofreadSegmentDialog",
+    "ProofreadDialog",
     "ProofreadHost",
     "SuggestionOption",
     "EngineProofreadHost",

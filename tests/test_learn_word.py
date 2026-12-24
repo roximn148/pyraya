@@ -28,8 +28,8 @@ from romanalfaz.algorithm import tafseerUrduAr2Rm
 from romanalfaz.engine import Vocabulary
 
 from pyraya import AddWordDialog, PyRaya, RegionType
+from pyraya.proofread_dialog import ProofreadDialog
 from pyraya.roman_input import RomanInputEngine, _sharedEngine
-from pyraya.segment_dialog import ProofreadSegmentDialog
 
 
 # ******************************************************************************
@@ -639,13 +639,13 @@ def testAddToDictionaryLearnsAndClearsUnderline(
         opened.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
-    def fakeExec(dialog: ProofreadSegmentDialog) -> int:
+    def fakeExec(dialog: ProofreadDialog) -> int:
         dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
-    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
     widget._proofreadWord((5, 9, "خلمق"))
     assert opened == []  # the learn dialog never opens over the cascade
     assert emitted == ["خلمق"]
@@ -674,7 +674,7 @@ def testAddToDictionaryRefusalLearnsNothing(
         opened.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
-    def fakeExec(dialog: ProofreadSegmentDialog) -> int:
+    def fakeExec(dialog: ProofreadDialog) -> int:
         # 'کA' carries a Latin character: unmappable, the direct learn refuses.
         dialog.findChildren(QLineEdit, "manualEdit")[0].setText("کA")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
@@ -683,7 +683,7 @@ def testAddToDictionaryRefusalLearnsNothing(
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
-    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
     widget._proofreadWord((5, 9, "خلمق"))
     assert opened == []  # the learn dialog never opens over the cascade
     assert emitted == []
@@ -887,13 +887,13 @@ def testRightClickProofreadLearnAddsDirectly(
         opened.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
-    def fakeExec(dialog: ProofreadSegmentDialog) -> int:
+    def fakeExec(dialog: ProofreadDialog) -> int:
         dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
-    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
     menu = widget.createPopupMenu()
     action = next(a for a in menu.actions() if a.text() == "Proofread word")
     action.trigger()

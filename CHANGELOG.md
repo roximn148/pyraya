@@ -26,7 +26,7 @@ into this release version.
   operation, and font changes remain view/layout-only (no document edit,
   undo step, modified flag, revision bump, region-tag change, or
   `regionsChanged`).
-- Proofreading: `ProofreadSegmentDialog` (exported from `pyraya`) resolves
+- Proofreading: `ProofreadDialog` (exported from `pyraya`) resolves
   unknown words one phrase at a time or across the whole document. "Proofread
   word" and "Proofread document" in the context menu open the same dialog over
   candidate spans. The dialog is a pure text transformer: it takes the
