@@ -19,7 +19,6 @@ back into identity.
 
 import logging
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
-from dataclasses import replace
 from time import monotonic
 from typing import cast
 
@@ -127,8 +126,9 @@ _PairByTrigger: dict[str, WrapPair] = {
 }
 
 # :data:`SpellCheckUnderlineColor` — the spell-check underline colour —
-# lives in :mod:`pyraya.theme` (the light stop's value) and is re-exported
-# from this module so the spell-check pass and the import path stay put.
+# lives in :mod:`pyraya.theme` (a copy of the light stop's danger-role
+# foreground) and is re-exported from this module so the spell-check
+# pass and the import path stay put.
 
 #: Maximum interval between two Esc presses that count as a double tap.
 EscDoubleTapInterval: float = 0.3
@@ -422,20 +422,6 @@ def _charFormatAt(document: QTextDocument, position: int) -> QTextCharFormat:
 
 
 # ******************************************************************************
-def _paintableTokens(tokens: ThemeTokens) -> ThemeTokens:
-    """The highlighter's tokens, with ``listBackground`` blanked out.
-
-    :func:`~pyraya.theme.resolveTheme` re-derives only ``listBackground``
-    from the palette's ``Base`` — the suggestion panel's background, which
-    the highlighter never paints — so every other token is fixed by the
-    stop. Blanking ``listBackground`` makes a :meth:`PyRayaHighlighter.retheme`
-    comparison a no-op for a palette change that only moves ``Base`` within
-    the same stop.
-    """
-    return replace(tokens, listBackground=QColor())
-
-
-# ******************************************************************************
 class PyRayaHighlighter(QSyntaxHighlighter):
     """Rule-based formatting highlighter for Urdu and mixed-script text.
 
@@ -570,13 +556,14 @@ class PyRayaHighlighter(QSyntaxHighlighter):
 
         A no-op retheme — one that resolves to the tokens the highlighter
         already paints — returns ``False`` and re-highlights nothing, so
-        it never bumps the document's revision. The no-op comparison
-        ignores ``listBackground`` (the suggestion panel's background,
-        which the highlighter never paints): a palette change that only
-        moves the ``Base`` within the same stop is a no-op for the
-        document. A real change updates the tokens, rebuilds the default
-        rules from the new stop while every rule a host appended after
-        them stays put, re-highlights the document, and returns ``True``.
+        it never bumps the document's revision. The comparison is direct
+        token equality: ``resolveTheme`` is a pure stop selector, so two
+        palettes resolving to the same stop produce identical bundles —
+        a palette change that only moves the ``Base`` within the same
+        stop is a no-op for the document. A real change updates the
+        tokens, rebuilds the default rules from the new stop while every
+        rule a host appended after them stays put, re-highlights the
+        document, and returns ``True``.
 
         Args:
             palette: The palette to resolve.
@@ -586,7 +573,7 @@ class PyRayaHighlighter(QSyntaxHighlighter):
             re-highlighted).
         """
         tokens = resolveTheme(palette)
-        if _paintableTokens(tokens) == _paintableTokens(self._tokens):
+        if tokens == self._tokens:
             return False
         self._tokens = tokens
         if self._defaultsInstalled:
@@ -766,7 +753,7 @@ class PyRayaHighlighter(QSyntaxHighlighter):
             underlined = True
             for runStart, runLength, runFormat in self._uniformRuns(start, end):
                 runFormat.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
-                runFormat.setUnderlineColor(self._tokens.spellUnderline)
+                runFormat.setUnderlineColor(self._tokens.semantic.danger.foreground)
                 self.setFormat(runStart, runLength, runFormat)
         if underlined and self._onErrorFound is not None:
             self._onErrorFound()

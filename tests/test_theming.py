@@ -231,7 +231,7 @@ def testSpellCheckUnderlineFollowsTheDarkStop(app: QApplication) -> None:
     """The spell-check underline colour follows the palette's stop.
 
     Under a dark palette the unknown word's underline is the dark stop's
-    spell-check colour, not the light stop's (the exported
+    danger-role foreground, not the light stop's (the exported
     ``SpellCheckUnderlineColor`` stays the light value).
     """
     widget = PyRaya()
@@ -239,7 +239,7 @@ def testSpellCheckUnderlineFollowsTheDarkStop(app: QApplication) -> None:
     widget.setPalette(_darkPalette())
     app.processEvents()
     ranges = _underlinedColor(widget)
-    assert ranges == [(0, 4, DarkStop.spellUnderline)]
+    assert ranges == [(0, 4, DarkStop.semantic.danger.foreground)]
 
 
 # ******************************************************************************
