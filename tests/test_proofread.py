@@ -721,10 +721,13 @@ def testOpenProofreadDialogFollowsALiveFontChange(
     def fakeExec(self: ProofreadSegmentDialog) -> int:
         assert widget.setFont(_sizedFont(widget.font(), 40.0)) is True
         assert self.font().pointSizeF() == 40.0
-        # The Manual Edit box (no stylesheet) follows the cascade; Qt excludes
-        # stylesheet-carrying widgets (the Original field, the Word pill) from
-        # the parent's live font change — a dialog-internal gap, out of scope.
+        # The Manual Edit box (no stylesheet) follows the parent's cascade.
         assert _child(self, QLineEdit, "manualEdit").font().pointSizeF() == 40.0
+        # The dialog's FontChange branch pushes the font into the
+        # stylesheet-carrying widgets (Original field, Word pill, pills):
+        # Qt excludes them from the parent's cascade, and the old dialog —
+        # zero stylesheet handling — never needed the push.
+        assert _child(self, QLineEdit, "originalEdit").font().pointSizeF() == 40.0
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)

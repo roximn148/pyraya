@@ -1621,3 +1621,27 @@ def testAcceptedMarkerGreenFollowsThePalette(app: QApplication) -> None:
     dialog.setPalette(_darkPalette())
     dark = dialog._preview.grab().toImage()
     assert _hasGreenNear(dark, (0x4A, 0xDE, 0x80))
+
+
+# ******************************************************************************
+def testDialogFontChangeReachesTheStylesheetWidgets(app: QApplication) -> None:
+    """A live setFont reaches the stylesheet widgets through the dialog's push.
+
+    Qt excludes stylesheet-carrying widgets from the parent's live font
+    cascade (probed on Qt 6.12: a plain child follows the parent's font, a
+    stylesheet child does not), so the dialog's ``FontChange`` branch mirrors
+    the palette workaround and pushes ``self.font()`` into the Original field,
+    the Word revert pill, and every suggestion pill. A second live change
+    proves the push tracks successive font changes.
+    """
+    dialog = _dialog(SAMPLE)  # phrase 0: 'dogsbark loudly' — three suggestion pills
+    original = _child(dialog, QLineEdit, "originalEdit")
+    revert = _child(dialog, QPushButton, "wordRevertButton")
+    dialog.setFont(QFont("Arial", 16))
+    assert original.font().pointSize() == 16
+    assert revert.font().pointSize() == 16
+    assert [pill.font().pointSize() for pill in dialog._pills()] == [16, 16, 16]
+    dialog.setFont(QFont("Arial", 30))
+    assert original.font().pointSize() == 30
+    assert revert.font().pointSize() == 30
+    assert [pill.font().pointSize() for pill in dialog._pills()] == [30, 30, 30]

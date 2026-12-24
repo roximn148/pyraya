@@ -1162,7 +1162,8 @@ class ProofreadSegmentDialog(QDialog):
     # ----------------------------------------------------------------- events
 
     def changeEvent(self, event: QEvent) -> None:
-        """Re-apply the stylesheet-driven colours on a palette change.
+        """Re-apply the stylesheet-driven colours on a palette change and push
+        the font into the stylesheet widgets on a font change.
 
         The Original field, the Word revert pill, and the suggestion pills
         carry their colours as stylesheets; a ``PaletteChange`` rebuilds
@@ -1170,11 +1171,21 @@ class ProofreadSegmentDialog(QDialog):
         widgets from palette propagation (``WA_StyleSheet``), so the
         dialog's palette is pushed into the three before they re-style —
         their palettes (and the palette-driven parts of their rendering)
-        resolve at the new stop. The per-paint widgets (the preview, the
-        legend glyphs) need no hook — the palette-change repaint carries
-        them. A no-op swap re-applies identical stylesheets: harmless and
-        view-only, and the dialog's state (size, results, gates, phrase
-        index) is never touched.
+        resolve at the new stop. A ``FontChange`` pushes the dialog's font
+        into the same three widget groups: Qt excludes stylesheet-carrying
+        widgets from the parent's live font cascade as well (probed on Qt
+        6.12 — a plain child follows the parent's font, a stylesheet child
+        does not), so without the push they would keep their construction
+        font across a live editor font change. Qt fires ``FontChange`` only
+        on an actual font change, so a no-op set never reaches the push;
+        the constructor's own ``setFont(parent.font())`` fires the event
+        before ``_buildUi`` creates the widgets, and the push is skipped
+        until they exist — the children inherit the dialog's font at
+        creation, so there is no creation-time staleness to repair.
+        The per-paint widgets (the preview, the legend glyphs) need no hook
+        — the palette-change repaint carries them. A no-op swap re-applies
+        identical stylesheets: harmless and view-only, and the dialog's
+        state (size, results, gates, phrase index) is never touched.
 
         Args:
             event: The event to handle.
@@ -1187,6 +1198,17 @@ class ProofreadSegmentDialog(QDialog):
             for pill in self._pills():
                 pill.setPalette(self.palette())
                 pill._refreshStyle()
+        elif event.type() == QEvent.Type.FontChange:
+            # The constructor's own ``setFont(parent.font())`` fires this
+            # event before ``_buildUi`` creates the widgets; the children
+            # inherit the dialog's font at creation instead (probed: no
+            # creation-time staleness), so the push only runs once they
+            # exist.
+            if hasattr(self, "_originalEdit"):
+                self._originalEdit.setFont(self.font())
+                self._wordRevertButton.setFont(self.font())
+                for pill in self._pills():
+                    pill.setFont(self.font())
         super().changeEvent(event)
 
     # ------------------------------------------------------------------ state
