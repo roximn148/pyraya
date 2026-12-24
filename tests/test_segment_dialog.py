@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from pyraya.segment_dialog import (
+    _LEGEND_FONT_SCALE,
     _PREVIEW_FONT_SCALE,
     GapSpan,
     ProofreadHost,
@@ -1939,6 +1940,42 @@ def testLearnButtonSitsRightOfTheEditBox(app: QApplication) -> None:
     learn = _child(dialog, QPushButton, "learnButton")
     edit = _child(dialog, QLineEdit, "manualEdit")
     assert learn.geometry().left() >= edit.geometry().right()
+
+
+# ******************************************************************************
+def testAcceptPhraseRidesTheLegendRow(app: QApplication) -> None:
+    """The Accept Phrase button lives in the Segmentation group's legend row,
+    right of the legend's text with a spacer between."""
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    accept = _child(dialog, QPushButton, "acceptButton")
+    group = _child(dialog, QGroupBox, "segmentGroup")
+    assert accept.parent() is group
+    legend = dialog._legendLabels
+    assert len(legend) == 3
+    assert accept.geometry().left() > legend[-1].geometry().right()
+
+
+# ******************************************************************************
+def testLegendTextFontsRideAtTheLegendScale(app: QApplication) -> None:
+    """The legend's text renders at the legend scale fraction of the dialog
+    font — the three descriptions, not the painted glyphs."""
+    dialog = _dialog(SAMPLE)
+    dialog.setFont(QFont("Arial", 20))
+    for label in dialog._legendLabels:
+        assert label.font().pointSizeF() == pytest.approx(20 * _LEGEND_FONT_SCALE, rel=0.01)
+
+
+# ******************************************************************************
+def testLegendFontsFollowALiveFontChange(app: QApplication) -> None:
+    """The scaled legend text tracks successive live font changes."""
+    dialog = _dialog(SAMPLE)
+    dialog.setFont(QFont("Arial", 16))
+    first = [label.font().pointSizeF() for label in dialog._legendLabels]
+    dialog.setFont(QFont("Arial", 30))
+    second = [label.font().pointSizeF() for label in dialog._legendLabels]
+    assert first == [pytest.approx(16 * _LEGEND_FONT_SCALE, rel=0.01)] * 3
+    assert second == [pytest.approx(30 * _LEGEND_FONT_SCALE, rel=0.01)] * 3
 
 
 # ******************************************************************************

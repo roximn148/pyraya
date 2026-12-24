@@ -1408,6 +1408,13 @@ class ProofreadPhrase:
 
 
 # ******************************************************************************
+# Dialog tuning: the legend's text renders at this fraction of the dialog's
+# font — the three descriptions beside the marker glyphs read as quiet
+# chrome. The pins reference the constant, never the value: tweak here.
+_LEGEND_FONT_SCALE = 0.8
+
+
+# ******************************************************************************
 class ProofreadSegmentDialog(QDialog):
     """The phrase-centric, two-step proofreading dialog (str-in, str-out).
 
@@ -1427,10 +1434,12 @@ class ProofreadSegmentDialog(QDialog):
     dialog resolves LTR even under an RTL parent (a QDialog does not
     inherit a parent's direction), the Spell Check form group flows
     left-to-right with every row inside, the Manual Edit box pins
-    absolute-left alignment so script text lands physically left, and the
-    Original Text field centers its text. The dialog takes the editor font
-    at creation (a parent's font when given) so Phase 2's font propagation
-    hook keeps working; nothing hard-codes a font.
+    absolute-left alignment so script text lands physically left, the
+    Original Text field centers its text, and the Accept Phrase button
+    rides the Segmentation group's legend row — whose text renders at
+    :data:`_LEGEND_FONT_SCALE` of the dialog font. The dialog takes the
+    editor font at creation (a parent's font when given) so Phase 2's font
+    propagation hook keeps working; nothing hard-codes a font.
     """
 
     def __init__(
@@ -1483,7 +1492,7 @@ class ProofreadSegmentDialog(QDialog):
     # ----------------------------------------------------------------- events
 
     def changeEvent(self, event: QEvent) -> None:
-        """Keep the Original field's palette scheme in step with the dialog.
+        """Keep the Original field's palette and the legend's scaled text in step.
 
         The field masks ``Base``/``Text`` (its scheme rides the palette), and
         a parent palette change that alters *only* ``Base`` never reaches a
@@ -1496,12 +1505,38 @@ class ProofreadSegmentDialog(QDialog):
         pills, the preview, and the legend glyphs mask nothing and resolve
         per paint, so the propagated repaint carries them.
 
+        The legend's text labels carry an explicit scaled font, and an
+        explicit font on a child survives the parent's font propagation
+        (probed on Qt 6.12), so every ``FontChange`` re-scales them through
+        :meth:`_applyLegendFonts` — the dialog receives its own event when
+        its font is set.
+
         Args:
             event: The event to handle.
         """
         if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_originalEdit"):
             self._originalEdit._applyThemePalette()
+        elif event.type() == QEvent.Type.FontChange and hasattr(self, "_legendLabels"):
+            self._applyLegendFonts()
         super().changeEvent(event)
+
+    def _applyLegendFonts(self) -> None:
+        """Scale the legend's text labels to :data:`_LEGEND_FONT_SCALE` of the
+        dialog's font.
+
+        The point size rides the dialog font with a pixel-size fallback for
+        pixel-based fonts (the preview's ``_renderFont`` idiom). An explicit
+        font on a child survives the parent's propagation, so the re-scale
+        runs here — called at build and on every ``FontChange``.
+        """
+        for label in self._legendLabels:
+            base = self.font()
+            scaled = QFont(base)
+            if base.pointSizeF() > 0:
+                scaled.setPointSizeF(base.pointSizeF() * _LEGEND_FONT_SCALE)
+            elif base.pixelSize() > 0:
+                scaled.setPixelSize(max(1, round(base.pixelSize() * _LEGEND_FONT_SCALE)))
+            label.setFont(scaled)
 
     # ------------------------------------------------------------------ state
 
@@ -1597,17 +1632,28 @@ class ProofreadSegmentDialog(QDialog):
         self._preview = SegmentPreviewWidget(self._segmentGroup)
         segLayout.addWidget(self._preview, 1)
 
-        # Legend: three static glyphs explaining the markers' shapes.
+        # Legend: three static glyphs explaining the markers' shapes, with the
+        # Accept Phrase button riding the row's right end (a spacer between).
+        # The legend's text renders at _LEGEND_FONT_SCALE of the dialog font.
         legendRow = QHBoxLayout()
-        legendRow.addStretch()
+        self._legendLabels: list[QLabel] = []
         for kind, on, text in (
             (SpaceTokenKind.LOCKED, True, "Original Space"),
             (SpaceTokenKind.INSERTED, True, "Accepted Space"),
             (SpaceTokenKind.INSERTED, False, "Rejected Space"),
         ):
             legendRow.addWidget(_LegendGlyph(kind, on, self._segmentGroup))
-            legendRow.addWidget(QLabel(text, self._segmentGroup))
+            label = QLabel(text, self._segmentGroup)
+            self._legendLabels.append(label)
+            legendRow.addWidget(label)
         legendRow.addStretch()
+        # Accept Phrase rides the legend row's right end — moved here from the
+        # Spell Check group's former full-width action row.
+        self._acceptButton = QPushButton("Accept Phrase", self._segmentGroup)
+        self._acceptButton.setObjectName("acceptButton")
+        self._acceptButton.clicked.connect(self._acceptPhrase)
+        legendRow.addWidget(self._acceptButton)
+        self._applyLegendFonts()
         segLayout.addLayout(legendRow)
         root.addWidget(self._segmentGroup)
 
@@ -1797,10 +1843,11 @@ class ProofreadSegmentDialog(QDialog):
         dialog's direction; no RTL directive): a 'Word:' row (the current word
         as a revert pill with the word counter and Prev/Next nav riding on its
         right), a 'Suggestion(s):' row holding the compact pill row, a
-        'Manual Edit:' row (box + the Learn Word button on its right), a
-        full-width Accept Phrase row (its button riding right), and the
-        (initially empty) learn-feedback label; then wires the auto-seg
-        toggle, the preview's token toggles, and the Manual Edit box.
+        'Manual Edit:' row (box + the Learn Word button on its right), and
+        the (initially empty) learn-feedback label — the Accept Phrase
+        button rides the Segmentation group's legend row (built in
+        :meth:`_buildUi`); then wires the auto-seg toggle, the preview's
+        token toggles, and the Manual Edit box.
 
         Built at the end of :meth:`_buildUi` so the auto-seg toggle's initial
         ``setChecked`` (done in :meth:`_buildUi`) does not fire its handler.
@@ -1887,18 +1934,7 @@ class ProofreadSegmentDialog(QDialog):
         manualFieldLayout.addWidget(self._learnButton)
         groupLayout.addRow(QLabel("Manual Edit:", self._unknownGroup), manualField)
 
-        # Row 4 — Accept Phrase, right-aligned under the group's LTR (spans the full row).
-        actionRow = QWidget(self._unknownGroup)
-        actionLayout = QHBoxLayout(actionRow)
-        actionLayout.setContentsMargins(0, 0, 0, 0)
-        actionLayout.addStretch()
-        self._acceptButton = QPushButton("Accept Phrase", self._unknownGroup)
-        self._acceptButton.setObjectName("acceptButton")
-        self._acceptButton.clicked.connect(self._acceptPhrase)
-        actionLayout.addWidget(self._acceptButton)
-        groupLayout.addRow(actionRow)
-
-        # Row 5 — learn feedback: the inline failure surface (Task 8 fills it).
+        # Row 4 — learn feedback: the inline failure surface (Task 8 fills it).
         self._learnFeedback = QLabel("", self._unknownGroup)
         self._learnFeedback.setObjectName("learnFeedback")
         groupLayout.addRow(self._learnFeedback)
