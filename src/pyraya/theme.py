@@ -3,19 +3,19 @@
 # ******************************************************************************
 """The palette-derived theme token set.
 
-Every colour PyRaya paints — the highlighter's ink rules, the spell-check
-underline, the region tint, the roman-input overlay's tier tints and
-panel, the proofread dialog's tokens, and the semantic role palette —
-lives in this module: one
+The colours PyRaya paints as stop tokens — the highlighter's ink rules, the
+region tint, the roman-input overlay's kept accents, the proofread dialog's
+surfaces, and the semantic role palette — live in this module: one
 :class:`ThemeTokens` bundle per stop (:data:`LightStop` and :data:`DarkStop`),
-no hard-coded styling in the components. :func:`resolveTheme` picks the stop
-from the palette's ``Base`` role's lightness and re-derives the panel
-background from that role, so the opaque suggestion panel matches the
-document it floats over under any palette. The light stop is the package's
-historic palette, retuned in place: a light theme renders as the stop defines.
+no hard-coded styling in the components. The tier tints, the gap markers,
+and the spell-check underline ride the semantic roles; the overlay's panel
+surface and row text ride the palette. :func:`resolveTheme` picks the stop
+from the palette's ``Base`` role's lightness. The light stop is the
+package's historic palette, converged onto the semantic roles in Phase 2:
+a light theme renders as the stop defines.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from PySide6.QtGui import QColor, QPalette
 
@@ -30,18 +30,13 @@ TierCount: int = 3
 class ProofreadTokens:
     """The proofread dialog's colours, one bundle per theme stop.
 
-    The unknown-word underline is deliberately not part of this bundle: it
-    reuses :attr:`ThemeTokens.spellUnderline`, whose light value is
-    byte-identical to the dialog's historic underline colour.
+    The unknown-word underline and the three gap markers are deliberately
+    not part of this bundle: they read the semantic roles directly
+    (:attr:`SemanticTokens.danger`, :attr:`SemanticTokens.success`, and
+    :attr:`SemanticTokens.warning` foregrounds).
 
     Args:
-        tierExact: The exact-match (distance-0) suggestion tier tint.
-        tierNear: The edit-distance-1 suggestion tier tint.
-        tierFar: The edit-distance-2 suggestion tier tint.
         tierTintAlpha: The alpha the tier tints are painted at.
-        tokenLocked: The locked token's marker colour (grey dot).
-        tokenInserted: The inserted token's marker colour (green solid).
-        tokenRejected: The rejected token's marker colour (red dashed).
         originalFieldBackground: The read-only Original field's background.
         originalFieldBorder: The read-only Original field's border.
         originalFieldContextText: The greyed context ink around the Original
@@ -53,13 +48,7 @@ class ProofreadTokens:
             a component surface.
     """
 
-    tierExact: QColor
-    tierNear: QColor
-    tierFar: QColor
     tierTintAlpha: int
-    tokenLocked: QColor
-    tokenInserted: QColor
-    tokenRejected: QColor
     originalFieldBackground: QColor
     originalFieldBorder: QColor
     originalFieldContextText: QColor
@@ -117,16 +106,14 @@ class ThemeTokens:
         asciiDigits: The ASCII digits rule's colour.
         punctuation: The punctuation rule's colour.
         whitespace: The whitespace rule's colour (the visible-space dot).
-        spellUnderline: The spell-check underline colour.
         regionTint: The RomanUrdu region tint (the Native kind is
             colourless).
-        tiers: The three edit-distance tier tints, exact first.
         selectedAlpha: The selected suggestion row's highlight alpha.
+        rowTintAlpha: The alpha the suggestion rows' tier tints are painted
+            at.
         accentBorder: The selected suggestion row's accent border.
         undefinedWord: The undefined-word (Learn) row's dashed underline.
-        listBackground: The suggestion panel's opaque background.
         listBorder: The suggestion panel's border.
-        listText: The suggestion rows' text colour.
         gutterBackground: The gutter strip's background colour.
         gutterText: The gutter line numbers' ink colour.
         gutterBorder: The gutter strip's border colour.
@@ -142,15 +129,12 @@ class ThemeTokens:
     asciiDigits: QColor
     punctuation: QColor
     whitespace: QColor
-    spellUnderline: QColor
     regionTint: QColor
-    tiers: tuple[QColor, QColor, QColor]
     selectedAlpha: int
+    rowTintAlpha: int
     accentBorder: QColor
     undefinedWord: QColor
-    listBackground: QColor
     listBorder: QColor
-    listText: QColor
     gutterBackground: QColor
     gutterText: QColor
     gutterBorder: QColor
@@ -172,30 +156,17 @@ LightStop: ThemeTokens = ThemeTokens(
     asciiDigits=QColor("#6D28D9"),
     punctuation=QColor("#2E6B2E"),
     whitespace=QColor("#D9D9D9"),
-    spellUnderline=QColor("#B22222"),
     regionTint=QColor(0x3B, 0x82, 0xF6, 30),
-    tiers=(
-        QColor(0x4F, 0x9D, 0x4F, 30),
-        QColor(0xE8, 0x8A, 0x1A, 30),
-        QColor(0xC4, 0x3B, 0x3B, 30),
-    ),
     selectedAlpha=90,
+    rowTintAlpha=30,
     accentBorder=QColor(0x1D, 0x4E, 0x89),
     undefinedWord=QColor(0x8A, 0x8F, 0x98, 30),
-    listBackground=QColor(0xFF, 0xFF, 0xFF),
     listBorder=QColor(0xD0, 0xD5, 0xDD),
-    listText=QColor(0x00, 0x00, 0x00),
     gutterBackground=QColor(0xF5, 0xF5, 0xF5),
     gutterText=QColor(0x6B, 0x72, 0x80),
     gutterBorder=QColor(0xD0, 0xD5, 0xDD),
     proofread=ProofreadTokens(
-        tierExact=QColor(0x4F, 0x9D, 0x4F),
-        tierNear=QColor(0xE8, 0x8A, 0x1A),
-        tierFar=QColor(0xC4, 0x3B, 0x3B),
         tierTintAlpha=40,
-        tokenLocked=QColor(0x9C, 0xA3, 0xAF),
-        tokenInserted=QColor(0x4F, 0x9D, 0x4F),
-        tokenRejected=QColor(0xE8, 0x5D, 0x75),
         originalFieldBackground=QColor(0xF0, 0xF0, 0xF0),
         originalFieldBorder=QColor(0xCC, 0xCC, 0xCC),
         originalFieldContextText=QColor(0xA3, 0xA3, 0xA3),
@@ -226,30 +197,17 @@ DarkStop: ThemeTokens = ThemeTokens(
     asciiDigits=QColor("#A78BFA"),
     punctuation=QColor("#2E6B2E"),
     whitespace=QColor("#3A4159"),
-    spellUnderline=QColor("#F87171"),
     regionTint=QColor(0x60, 0xA5, 0xFA, 30),
-    tiers=(
-        QColor(0x4A, 0xDE, 0x80, 30),
-        QColor(0xFB, 0x92, 0x3C, 30),
-        QColor(0xF8, 0x71, 0x71, 30),
-    ),
     selectedAlpha=90,
+    rowTintAlpha=30,
     accentBorder=QColor(0x30, 0x8C, 0xC6),
     undefinedWord=QColor(0xB0, 0xB4, 0xBC, 30),
-    listBackground=QColor(0x23, 0x23, 0x23),
     listBorder=QColor(0x3A, 0x3F, 0x4B),
-    listText=QColor(0xDF, 0xDF, 0xDF),
     gutterBackground=QColor(0x2B, 0x2B, 0x2B),
     gutterText=QColor(0x9C, 0xA3, 0xAF),
     gutterBorder=QColor(0x3A, 0x3F, 0x4B),
     proofread=ProofreadTokens(
-        tierExact=QColor(0x4A, 0xDE, 0x80),
-        tierNear=QColor(0xFB, 0x92, 0x3C),
-        tierFar=QColor(0xF8, 0x71, 0x71),
         tierTintAlpha=40,
-        tokenLocked=QColor(0x9C, 0xA3, 0xAF),
-        tokenInserted=QColor(0x4A, 0xDE, 0x80),
-        tokenRejected=QColor(0xF8, 0x71, 0x71),
         originalFieldBackground=QColor(0x2B, 0x2B, 0x2B),
         originalFieldBorder=QColor(0x3A, 0x3F, 0x4B),
         originalFieldContextText=QColor(0x6B, 0x72, 0x80),
@@ -268,12 +226,14 @@ DarkStop: ThemeTokens = ThemeTokens(
 
 
 # ******************************************************************************
-#: The spell-check underline colour, a copy of the light stop's value.
+#: The spell-check underline colour, a copy of the light stop's danger-role
+#: foreground (#C43B3B after the Phase 2 convergence — the underline rides
+#: the danger role).
 #:
 #: Kept at this import path for the spell-check pass and its tests; the
 #: widget module re-exports it. A copy (not the stop's own ``QColor``), so
 #: mutating this constant in place cannot reach the stop's value.
-SpellCheckUnderlineColor: QColor = QColor(LightStop.spellUnderline)
+SpellCheckUnderlineColor: QColor = QColor(LightStop.semantic.danger.foreground)
 
 
 # ******************************************************************************
@@ -281,18 +241,16 @@ def resolveTheme(palette: QPalette) -> ThemeTokens:
     """The theme tokens for a palette.
 
     The stop is picked by the ``Base`` role's lightness: below 0.5 the
-    dark stop, at exactly 0.5 (and above) the light stop. Only the panel
-    background is re-derived — from the palette's own ``Base``, so the
-    opaque panel matches the document it floats over under any palette;
-    every other token comes from the chosen stop unchanged.
+    dark stop, at exactly 0.5 (and above) the light stop. The chosen stop
+    rides through unchanged — no token is re-derived; the suggestion panel
+    reads the palette's own ``Base`` and ``Text`` roles at paint time, so
+    it matches the document it floats over under any palette.
 
     Args:
         palette: The palette to resolve.
 
     Returns:
-        The :class:`ThemeTokens` for the palette's stop, with the panel
-        background re-derived from its ``Base``.
+        The :class:`ThemeTokens` for the palette's stop.
     """
     base = palette.color(QPalette.ColorRole.Base)
-    stop = DarkStop if base.lightnessF() < 0.5 else LightStop
-    return replace(stop, listBackground=QColor(base))
+    return DarkStop if base.lightnessF() < 0.5 else LightStop

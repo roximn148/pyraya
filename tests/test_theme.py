@@ -3,16 +3,16 @@
 # ******************************************************************************
 """Tests for the palette-derived theme token set.
 
-The theme module owns every colour the package paints: the highlighter's
-ink rules, the spell-check underline, the region tint, and the roman-input
-overlay's tier tints and panel. ``resolveTheme`` picks the light or dark
-stop from the palette's ``Base`` role and re-derives the panel background
-from that role. Runs headless via the offscreen Qt platform.
+The theme module owns the stop tokens the package paints: the highlighter's
+ink rules and the region tint; the tier tints, the gap markers, and the
+spell-check underline ride the semantic roles, and the overlay's panel
+surface and row text ride the palette. ``resolveTheme`` picks the light or
+dark stop from the palette's ``Base`` role. Runs headless via the offscreen
+Qt platform.
 """
 
 import os
 from collections.abc import Generator
-from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -44,10 +44,10 @@ def app() -> Generator[QCoreApplication | QApplication]:
 def testLightStopHoldsTheLightPalette(app: QApplication) -> None:
     """The light stop holds the light-theme values.
 
-    The light stop is the package's historic palette, retuned in place —
-    every highlighter rule colour, the spell-check underline, the region
-    tint, and the overlay's tints and panel — so a light theme renders as
-    the stop defines.
+    The light stop is the package's historic palette, converged onto the
+    semantic roles in Phase 2 — every highlighter rule colour, the region
+    tint, and the overlay's kept accents — so a light theme renders as the
+    stop defines.
     """
     assert LightStop.ink == QColor("#1F2937")
     assert LightStop.diacritics == QColor("#BE185D")
@@ -56,19 +56,12 @@ def testLightStopHoldsTheLightPalette(app: QApplication) -> None:
     assert LightStop.asciiDigits == QColor("#6D28D9")
     assert LightStop.punctuation == QColor("#2E6B2E")
     assert LightStop.whitespace == QColor("#D9D9D9")
-    assert LightStop.spellUnderline == QColor("#B22222")
     assert LightStop.regionTint == QColor(0x3B, 0x82, 0xF6, 30)
-    assert LightStop.tiers == (
-        QColor(0x4F, 0x9D, 0x4F, 30),
-        QColor(0xE8, 0x8A, 0x1A, 30),
-        QColor(0xC4, 0x3B, 0x3B, 30),
-    )
     assert LightStop.selectedAlpha == 90
+    assert LightStop.rowTintAlpha == 30
     assert LightStop.accentBorder == QColor(0x1D, 0x4E, 0x89)
     assert LightStop.undefinedWord == QColor(0x8A, 0x8F, 0x98, 30)
-    assert LightStop.listBackground == QColor(0xFF, 0xFF, 0xFF)
     assert LightStop.listBorder == QColor(0xD0, 0xD5, 0xDD)
-    assert LightStop.listText == QColor(0x00, 0x00, 0x00)
     assert LightStop.gutterBackground == QColor(0xF5, 0xF5, 0xF5)
     assert LightStop.gutterText == QColor(0x6B, 0x72, 0x80)
     assert LightStop.gutterBorder == QColor(0xD0, 0xD5, 0xDD)
@@ -84,19 +77,12 @@ def testDarkStopHoldsTheDarkPalette(app: QApplication) -> None:
     assert DarkStop.asciiDigits == QColor("#A78BFA")
     assert DarkStop.punctuation == QColor("#2E6B2E")
     assert DarkStop.whitespace == QColor("#3A4159")
-    assert DarkStop.spellUnderline == QColor("#F87171")
     assert DarkStop.regionTint == QColor(0x60, 0xA5, 0xFA, 30)
-    assert DarkStop.tiers == (
-        QColor(0x4A, 0xDE, 0x80, 30),
-        QColor(0xFB, 0x92, 0x3C, 30),
-        QColor(0xF8, 0x71, 0x71, 30),
-    )
     assert DarkStop.selectedAlpha == 90
+    assert DarkStop.rowTintAlpha == 30
     assert DarkStop.accentBorder == QColor(0x30, 0x8C, 0xC6)
     assert DarkStop.undefinedWord == QColor(0xB0, 0xB4, 0xBC, 30)
-    assert DarkStop.listBackground == QColor(0x23, 0x23, 0x23)
     assert DarkStop.listBorder == QColor(0x3A, 0x3F, 0x4B)
-    assert DarkStop.listText == QColor(0xDF, 0xDF, 0xDF)
     assert DarkStop.gutterBackground == QColor(0x2B, 0x2B, 0x2B)
     assert DarkStop.gutterText == QColor(0x9C, 0xA3, 0xAF)
     assert DarkStop.gutterBorder == QColor(0x3A, 0x3F, 0x4B)
@@ -104,35 +90,33 @@ def testDarkStopHoldsTheDarkPalette(app: QApplication) -> None:
 
 # ******************************************************************************
 def testTierCountCoversEveryTier(app: QApplication) -> None:
-    """TierCount covers every tier both stops define."""
+    """TierCount is the number of edit-distance tiers the widgets distinguish."""
     assert TierCount == 3
-    assert TierCount == len(LightStop.tiers) == len(DarkStop.tiers)
 
 
 # ******************************************************************************
 def testSpellCheckUnderlineColorIsTheLightValue(app: QApplication) -> None:
     """The exported constant keeps the light underline colour."""
-    assert SpellCheckUnderlineColor == LightStop.spellUnderline
-    assert SpellCheckUnderlineColor == QColor("#B22222")
+    assert SpellCheckUnderlineColor == LightStop.semantic.danger.foreground
+    assert SpellCheckUnderlineColor == QColor("#C43B3B")
 
 
 # ******************************************************************************
 def testResolveThemeFollowsTheBase(app: QApplication) -> None:
-    """resolveTheme re-derives only the panel background from the Base.
+    """resolveTheme is a pure stop selector.
 
-    Every other token comes from the chosen stop; the panel background
-    follows the palette's own Base, so the opaque panel matches the
-    document it floats over under any palette.
+    The chosen stop rides through unchanged — no token is re-derived
+    (the overlay reads the palette's own Base and Text at paint time).
     """
     light = QPalette()
     light.setColor(QPalette.ColorRole.Base, QColor(0xFA, 0xFA, 0xFA))
     tokens = resolveTheme(light)
-    assert tokens == replace(LightStop, listBackground=QColor(0xFA, 0xFA, 0xFA))
+    assert tokens == LightStop
 
     dark = QPalette()
     dark.setColor(QPalette.ColorRole.Base, QColor(0x1A, 0x1A, 0x1A))
     tokens = resolveTheme(dark)
-    assert tokens == replace(DarkStop, listBackground=QColor(0x1A, 0x1A, 0x1A))
+    assert tokens == DarkStop
 
 
 # ******************************************************************************
@@ -144,11 +128,11 @@ def testStopChoiceTurnsOnBaseLightness(app: QApplication) -> None:
     """
     atThreshold = QPalette()
     atThreshold.setColor(QPalette.ColorRole.Base, QColor(0x80, 0x80, 0x80))
-    assert resolveTheme(atThreshold) == replace(LightStop, listBackground=QColor(0x80, 0x80, 0x80))
+    assert resolveTheme(atThreshold) == LightStop
 
     below = QPalette()
     below.setColor(QPalette.ColorRole.Base, QColor(0x7F, 0x7F, 0x7F))
-    assert resolveTheme(below) == replace(DarkStop, listBackground=QColor(0x7F, 0x7F, 0x7F))
+    assert resolveTheme(below) == DarkStop
 
 
 # ******************************************************************************
@@ -156,13 +140,7 @@ def testLightStopProofreadTokensHoldTheRetunedPalette(app: QApplication) -> None
     """Light values hold the retuned palette; one table edit fine-tunes."""
     assert isinstance(LightStop.proofread, ProofreadTokens)
     proofread = LightStop.proofread
-    assert proofread.tierExact == QColor(0x4F, 0x9D, 0x4F)
-    assert proofread.tierNear == QColor(0xE8, 0x8A, 0x1A)
-    assert proofread.tierFar == QColor(0xC4, 0x3B, 0x3B)
     assert proofread.tierTintAlpha == 40
-    assert proofread.tokenLocked == QColor(0x9C, 0xA3, 0xAF)
-    assert proofread.tokenInserted == QColor(0x4F, 0x9D, 0x4F)
-    assert proofread.tokenRejected == QColor(0xE8, 0x5D, 0x75)
     assert proofread.originalFieldBackground == QColor(0xF0, 0xF0, 0xF0)
     assert proofread.originalFieldBorder == QColor(0xCC, 0xCC, 0xCC)
     # The context ink recedes toward the light background — lighter than the
@@ -177,12 +155,6 @@ def testLightStopProofreadTokensHoldTheRetunedPalette(app: QApplication) -> None
 def testDarkStopProofreadTokensHoldTheFirstGuesses(app: QApplication) -> None:
     """Dark values reuse the dark stop's hues; one table edit fine-tunes."""
     proofread = DarkStop.proofread
-    assert proofread.tierExact == QColor(0x4A, 0xDE, 0x80)
-    assert proofread.tokenInserted == QColor(0x4A, 0xDE, 0x80)
-    assert proofread.tierNear == QColor(0xFB, 0x92, 0x3C)
-    assert proofread.tierFar == QColor(0xF8, 0x71, 0x71)
-    assert proofread.tokenRejected == QColor(0xF8, 0x71, 0x71)
-    assert proofread.tokenLocked == QColor(0x9C, 0xA3, 0xAF)
     assert proofread.tierTintAlpha == 40
     assert proofread.originalFieldBackground == QColor(0x2B, 0x2B, 0x2B)
     assert proofread.originalFieldBorder == QColor(0x3A, 0x3F, 0x4B)
@@ -253,7 +225,7 @@ def testSemanticRolesHoldTheFirstGuesses(app: QApplication) -> None:
 
 # ******************************************************************************
 def testResolveThemePassesTheProofreadBundleThrough(app: QApplication) -> None:
-    """Only listBackground is re-derived; the proofread bundle rides along."""
+    """resolveTheme is a pure stop selector; the proofread bundle rides along."""
     light = QPalette()
     light.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
     dark = QPalette()
