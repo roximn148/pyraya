@@ -470,21 +470,22 @@ def _pixelClose(image: QImage, x: int, y: int, color: QColor, tolerance: int = 2
 # ******************************************************************************
 def testOriginalFieldCarriesTheReadOnlyScheme(app: QApplication) -> None:
     """The Original Text field reads as a recessed read-only surface per the
-    reference — a grey-tinted background, grey text, and a thin light border;
-    the accepted state keeps the scheme and swaps the border for the accepted
-    green."""
+    reference — a grey-tinted background, grey text, and a thin light border.
+    The outline is fixed: the accepted marker lives on the preview panel, so
+    no green border ever appears on the field."""
     dialog = _dialog(SAMPLE)
     field = _child(dialog, QLineEdit, "originalEdit")
     sheet = field.styleSheet()
+    assert sheet == _originalFieldStyleSheet()
     assert _PALETTE.originalFieldBackground.name() in sheet
     assert _PALETTE.originalFieldText.name() in sheet
     assert _PALETTE.originalFieldBorder.name() in sheet
-    # Accepted: the scheme persists, the border becomes the accepted green.
+    # Accepted: the scheme persists and the field stays green-free.
     _child(dialog, QPushButton, "acceptButton").click()
     _child(dialog, QPushButton, "navPrev").click()
     sheet = field.styleSheet()
-    assert _PALETTE.originalFieldBackground.name() in sheet
-    assert _PALETTE.tokenInserted.name() in sheet
+    assert sheet == _originalFieldStyleSheet()
+    assert _PALETTE.tokenInserted.name() not in sheet
 
 
 # ******************************************************************************
@@ -500,6 +501,28 @@ def testPreviewPaintsTheEditableSurface(app: QApplication) -> None:
     assert _pixelClose(image, image.width() - 7, image.height() - 7, _PALETTE.previewBackground)
     # The edge: the visible border.
     assert _pixelClose(image, 0, image.height() // 2, _PALETTE.previewBorder)
+
+
+# ******************************************************************************
+def testPreviewOutlineSwapsWithTheAcceptedMarker(app: QApplication) -> None:
+    """The preview's panel outline tracks the accepted marker: the plain thin
+    border by default, the 2px accepted green when set — paint-only, so the
+    widget's geometry never changes."""
+    preview = SegmentPreviewWidget()
+    preview.resize(300, 60)
+    preview.setRender("aaa", [], [])
+    edgeY = 30
+    image = preview.grab().toImage()
+    assert _pixelClose(image, 0, edgeY, _PALETTE.previewBorder)
+    preview.setAcceptedMarker(True)
+    image = preview.grab().toImage()
+    assert _pixelClose(image, 0, edgeY, _PALETTE.tokenInserted)
+    # The 2px frame: the second pixel is green, the third is the panel.
+    assert _pixelClose(image, 1, edgeY, _PALETTE.tokenInserted)
+    assert _pixelClose(image, 2, edgeY, _PALETTE.previewBackground)
+    preview.setAcceptedMarker(False)
+    image = preview.grab().toImage()
+    assert _pixelClose(image, 0, edgeY, _PALETTE.previewBorder)
 
 
 # ******************************************************************************
@@ -1005,39 +1028,32 @@ def testWordRowReservesItsHeightAgainstReflow(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testOriginalFieldOutlinesTheAcceptedPhrase(app: QApplication) -> None:
-    """The Original Text field carries the accepted-green outline while the
-    shown phrase is accepted, and clears with the flag."""
+def testAcceptedMarkerOutlinesThePreviewPanel(app: QApplication) -> None:
+    """The accepted phrase's marker is the preview panel's outline: while the
+    shown phrase is accepted the panel's edge is the 2px accepted green,
+    otherwise the plain thin border — and the Original Text field's outline
+    stays fixed (it never carries the green)."""
     dialog = _dialog(SAMPLE)
     field = _child(dialog, QLineEdit, "originalEdit")
-    green = _PALETTE.tokenInserted.name()
-    # fresh phrase: no outline
-    assert green not in field.styleSheet()
-    # accept phrase 0 -> advances to phrase 1 (unaccepted): no outline there
+    preview = _child(dialog, SegmentPreviewWidget, "segmentPreview")
+    dialog.show()  # offscreen: lay the dialog out so the panel grabs at size
+    app.processEvents()
+
+    def edgeIsGreen() -> bool:
+        image = preview.grab().toImage()
+        return _pixelClose(image, 0, image.height() // 2, _PALETTE.tokenInserted)
+
+    # Fresh phrase: the plain edge; the field never carries the green.
+    assert not edgeIsGreen()
+    assert _PALETTE.tokenInserted.name() not in field.styleSheet()
+    # Accept phrase 0 -> advances; back to phrase 0: the panel's edge is green.
     _child(dialog, QPushButton, "acceptButton").click()
-    assert green not in field.styleSheet()
-    # navigate back to phrase 0: accepted -> the outline
     _child(dialog, QPushButton, "navPrev").click()
-    assert green in field.styleSheet()
-    # Reset Phrase clears the flag: the outline clears too
+    assert edgeIsGreen()
+    assert _PALETTE.tokenInserted.name() not in field.styleSheet()
+    # Reset Phrase clears the flag: the edge returns to the plain border.
     _child(dialog, QPushButton, "resetButton").click()
-    assert green not in field.styleSheet()
-
-
-# ******************************************************************************
-def testOriginalFieldReservesItsHeightAgainstTheOutline(app: QApplication) -> None:
-    """The field's height reservation covers both stylesheet states (the
-    accepted outline's 2px border against the plain 1px border), so the
-    outline never reflows the form below it."""
-    dialog = _dialog(SAMPLE)
-    field = _child(dialog, QLineEdit, "originalEdit")
-    heights = [field.sizeHint().height()]
-    for accepted in (False, True):
-        probe = QLineEdit()
-        probe.setFont(field.font())
-        probe.setStyleSheet(_originalFieldStyleSheet(accepted))
-        heights.append(probe.sizeHint().height())
-    assert field.minimumHeight() >= max(heights)
+    assert not edgeIsGreen()
 
 
 # ******************************************************************************

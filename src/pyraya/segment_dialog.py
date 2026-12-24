@@ -464,29 +464,21 @@ def _wordRevertStyleSheet(selected: bool) -> str:
 
 
 # ******************************************************************************
-def _originalFieldStyleSheet(accepted: bool) -> str:
-    """The Original Text field's stylesheet for its phrase state.
+def _originalFieldStyleSheet() -> str:
+    """The Original Text field's stylesheet.
 
     The field reads as a recessed, read-only surface per the reference — a
-    grey-tinted background, grey text, and a thin light border — while the
-    shown phrase is unaccepted. When the phrase is accepted, the border
-    becomes the 2px accepted green (the accepted-marker colour); the rest of
-    the scheme is unchanged in both states.
-
-    Args:
-        accepted: whether the shown phrase carries the accepted flag.
+    grey-tinted background, grey text, and a thin light border. The outline
+    is fixed: the accepted phrase's marker lives on the preview panel
+    (:meth:`SegmentPreviewWidget.setAcceptedMarker`), not here.
 
     Returns:
         The stylesheet string for the field.
     """
-    if accepted:
-        border = f"border: 2px solid {_PALETTE.tokenInserted.name()};"
-    else:
-        border = f"border: 1px solid {_PALETTE.originalFieldBorder.name()};"
     return (
         f"background-color: {_PALETTE.originalFieldBackground.name()};"
         f" color: {_PALETTE.originalFieldText.name()};"
-        f" {border}"
+        f" border: 1px solid {_PALETTE.originalFieldBorder.name()};"
     )
 
 
@@ -702,6 +694,7 @@ class SegmentPreviewWidget(QWidget):
         self._gapSpans: list[GapSpan] = []
         self._unknownSpans: list[tuple[int, int]] = []
         self._showSuggested = True
+        self._acceptedMarker = False
         self._scrollOffset = 0
         self._doc = QTextDocument(self)
         options = QTextOption(Qt.AlignmentFlag.AlignHCenter)
@@ -751,6 +744,22 @@ class SegmentPreviewWidget(QWidget):
                 c.mergeCharFormat(fmt)
         self._relayout()
         self.update()
+
+    def setAcceptedMarker(self, accepted: bool) -> None:
+        """Whether the panel carries the accepted phrase's outline.
+
+        The outline is the phrase's accepted marker (it lives on the preview
+        panel, not on the Original Text field): while set, the panel's border
+        is the 2px accepted green; otherwise the plain thin border. The swap
+        is paint-only — the frame draws inside the widget's rect — so it never
+        reflows the form.
+
+        Args:
+            accepted: whether the shown phrase carries the accepted flag.
+        """
+        if self._acceptedMarker != accepted:
+            self._acceptedMarker = accepted
+            self.update()
 
     def renderedText(self) -> str:
         """The text last passed to :meth:`setRender`."""
@@ -965,11 +974,21 @@ class SegmentPreviewWidget(QWidget):
         painter = QPainter(self)
         rect = self.rect()
         painter.fillRect(rect, _PALETTE.previewBackground)
-        border = _PALETTE.previewBorder
-        painter.fillRect(0, 0, rect.width(), 1, border)
-        painter.fillRect(0, rect.height() - 1, rect.width(), 1, border)
-        painter.fillRect(0, 0, 1, rect.height(), border)
-        painter.fillRect(rect.width() - 1, 0, 1, rect.height(), border)
+        # The accepted marker: the shown phrase's accepted flag swaps the
+        # panel's border for the 2px accepted green; the plain thin border
+        # otherwise. Paint-only — the frame draws inside the widget's rect,
+        # so the swap never reflows the form.
+        if self._acceptedMarker:
+            border = _PALETTE.tokenInserted
+            thickness = 2
+        else:
+            border = _PALETTE.previewBorder
+            thickness = 1
+        width, height = rect.width(), rect.height()
+        painter.fillRect(0, 0, width, thickness, border)
+        painter.fillRect(0, height - thickness, width, thickness, border)
+        painter.fillRect(0, 0, thickness, height, border)
+        painter.fillRect(width - thickness, 0, thickness, height, border)
         offset = QPointF(-float(self._scrollOffset), 0.0)
         y = 0.0
         block = self._doc.firstBlock()
@@ -1222,20 +1241,10 @@ class ProofreadSegmentDialog(QDialog):
         self._originalEdit.setObjectName("originalEdit")
         self._originalEdit.setReadOnly(True)
         # The read-only surface scheme per the reference: a grey-tinted
-        # recessed field (background, thin border, grey text).
-        self._originalEdit.setStyleSheet(_originalFieldStyleSheet(False))
-        # Reserve the field's height so the accepted outline never reflows the
-        # form: measure both border states under the same stylesheet family
-        # (the font is fixed at creation, Phase 1).
-        outlineProbe = QLineEdit()
-        outlineProbe.setFont(self._originalEdit.font())
-        outlineProbe.setStyleSheet(_originalFieldStyleSheet(True))
-        reserved = max(
-            self._originalEdit.sizeHint().height(),
-            outlineProbe.sizeHint().height(),
-        )
-        self._originalEdit.setMinimumHeight(reserved)
-        outlineProbe.deleteLater()
+        # recessed field (background, thin border, grey text). The outline is
+        # fixed — the accepted marker lives on the preview panel now, so no
+        # height reservation is needed here.
+        self._originalEdit.setStyleSheet(_originalFieldStyleSheet())
         originalSection.addWidget(self._originalEdit)
         root.addLayout(originalSection)
 
@@ -1372,29 +1381,19 @@ class ProofreadSegmentDialog(QDialog):
         (now known) word loses its underline without the list moving. The
         suggested markers show when the phrase is accepted or the auto-seg
         switch is ON (spec §6.2); otherwise the preview is a clean original.
+        The panel's accepted outline tracks the phrase's ``accepted`` flag
+        (:meth:`SegmentPreviewWidget.setAcceptedMarker`).
         """
         if not self._phraseStates:
             self._preview.setRender("", [], [])
+            self._preview.setAcceptedMarker(False)
             return
         state = self._phraseStates[self._currentIndex]
         text = previewText(state.words, state.gaps)
         unknownSpans = [(run[0], run[1]) for run in unknownWordRuns(text, self.host)]
         showSuggested = state.accepted or self._autoSegCheck.isChecked()
         self._preview.setRender(text, self._gapSpans(state), unknownSpans, showSuggested)
-
-    def _refreshAcceptedOutline(self) -> None:
-        """Outline the Original Text field while the shown phrase is accepted.
-
-        The outline is the phrase's accepted marker: while the shown phrase's
-        ``accepted`` flag is set, the field's border becomes the 2px accepted
-        green (the accepted-marker colour); otherwise the read-only scheme's
-        plain thin border. The rest of the scheme (background, text colour)
-        is unchanged in both states. The field's reserved height (built in
-        :meth:`_buildUi`) keeps the outline from reflowing the form.
-        """
-        state = self._currentState()
-        accepted = state is not None and state.accepted
-        self._originalEdit.setStyleSheet(_originalFieldStyleSheet(accepted))
+        self._preview.setAcceptedMarker(state.accepted)
 
     def _gapSpans(self, state: ProofreadPhrase) -> list[GapSpan]:
         """One :class:`GapSpan` per gap in the rendered text.
@@ -1581,7 +1580,8 @@ class ProofreadSegmentDialog(QDialog):
         """Refresh the whole review surface from the stored word list.
 
         Resets the review inputs, then refreshes the word review, the
-        preview, the Commit gate, and the accepted outline — in that order.
+        preview (including its accepted outline), and the Commit gate — in
+        that order.
         The unknown-word list is *not* touched here: it is stable across
         spell edits and re-derives only on a segmentation change
         (:meth:`_deriveWordList`). The auto-seg switch is the source of
@@ -1591,7 +1591,6 @@ class ProofreadSegmentDialog(QDialog):
         self._refreshWordReview()
         self._refreshPreview()
         self._refreshCommitGate()
-        self._refreshAcceptedOutline()
 
     def _onTokenToggled(self, index: int) -> None:
         """A preview token was clicked: flip it and reset the spell layer.
