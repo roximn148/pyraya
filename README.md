@@ -264,6 +264,12 @@ reach the document. Inside, each phrase is reviewed in two steps:
    **+ Learn Word**, which teaches the word straight to the dictionary —
    no dialog opens — and substitutes it into the phrase.
 
+Throughout the review the **Original Text** field keeps the phrase in view
+inside a short snippet of its document surroundings — the neighbouring words
+around it, greyed out, with the phrase in darker ink — because the modal
+dialog hides the document. The snippet snaps to word boundaries (up to about
+two dozen characters a side) and stops at a paragraph edge.
+
 "Accept Phrase" fixes the current phrase and moves on; "Reset Phrase"
 restores it; Prev/Next stop at the ends of the list. "Commit All" enables
 only while at least one accepted phrase differs from its original — and
