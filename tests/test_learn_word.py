@@ -43,6 +43,7 @@ def app() -> Generator[QCoreApplication | QApplication]:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testReplaceVocabularyInvalidatesCachedEngine(app: QApplication) -> None:
     """replaceVocabulary discards the cached engine and attaches the new Vocabulary."""
     engine_before = _sharedEngine.engine()
@@ -57,6 +58,7 @@ def testReplaceVocabularyInvalidatesCachedEngine(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testResetRestoresFreshState(app: QApplication) -> None:
     """reset restores a fresh empty Vocabulary and discards the cached engine."""
     _sharedEngine.engine()
@@ -112,6 +114,7 @@ def _underlinedRanges(widget: PyRaya) -> list[tuple[int, int, object, object]]:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetLocalDictionarySwapsTheSharedDictionary(app: QApplication) -> None:
     """A host's bulk-loaded Vocabulary replaces the shared one for every widget."""
     first = PyRaya()
@@ -136,6 +139,7 @@ def testSetLocalDictionarySwapsTheSharedDictionary(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetLocalDictionaryRebuildsAreConstantNotPerWord(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -170,6 +174,7 @@ def testSetLocalDictionaryRebuildsAreConstantNotPerWord(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetLocalDictionaryRefreshesTheSpellCheckUnderline(app: QApplication) -> None:
     """Words the loaded dictionary knows lose their underline immediately."""
     widget = PyRaya()
@@ -185,6 +190,7 @@ def testSetLocalDictionaryRefreshesTheSpellCheckUnderline(app: QApplication) -> 
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetLocalDictionaryReplacesRatherThanMerges(app: QApplication) -> None:
     """The installed Vocabulary replaces the shared one; old words become unknown."""
     widget = PyRaya()
@@ -224,6 +230,7 @@ def testOneLearnTriggersOneNotification(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSharedEngineIsCreatedOnce(app: QApplication) -> None:
     """Both widgets borrow one lazily-created shared engine."""
     widget = PyRaya()
@@ -234,6 +241,7 @@ def testSharedEngineIsCreatedOnce(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnRomanWordMappabilityGate(app: QApplication) -> None:
     """An unmappable word raises AssertionError and mutates nothing."""
     vocabulary = Vocabulary()
@@ -256,6 +264,7 @@ def testLearnRomanWordMappabilityGate(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnRomanWordSuccess(app: QApplication) -> None:
     """A mappable word is learned with one add(isCompleted=True) mutation."""
     vocabulary = Vocabulary()
@@ -280,6 +289,7 @@ def testLearnRomanWordSuccess(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnRomanWordIdempotentRetry(app: QApplication) -> None:
     """A second learn increments the count and never duplicates the entry."""
     vocabulary = Vocabulary()
@@ -303,6 +313,7 @@ def testLearnRomanWordIdempotentRetry(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnRomanWordRequiresVocabulary(app: QApplication) -> None:
     """A bare engine (no localVocabulary) raises AssertionError."""
     engine = RomanInputEngine()
@@ -354,6 +365,7 @@ def testAddWordDialogEmptyFieldDisablesOk(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetAddWordHandlerLearnsViaHandler(app: QApplication) -> None:
     """An installed handler replaces the built-in dialog and learns its pick."""
     widget = PyRaya()
@@ -376,6 +388,7 @@ def testSetAddWordHandlerEmptyStringIsCancel(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnDialogBuiltInAccepted(app: QApplication, monkeypatch: pytest.MonkeyPatch) -> None:
     """The built-in dialog path learns the accepted word into the shared Vocabulary."""
     widget = PyRaya()
@@ -428,6 +441,7 @@ def testDialogOkButtonAcceptsAndCancelButtonRejects(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnWordEmitsWordAddedOnce(app: QApplication) -> None:
     """_learnWord emits wordAdded exactly once and touches no document state."""
     widget = PyRaya()
@@ -440,6 +454,7 @@ def testLearnWordEmitsWordAddedOnce(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDialogPathAddsNoUndoSteps(app: QApplication) -> None:
     """The handler-OK dialog path adds no undo steps to a non-empty document."""
     widget = PyRaya()
@@ -473,6 +488,7 @@ def _sendKey(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryActionAppearsOverUnknownWord(app: QApplication) -> None:
     """The context menu offers "Proofread word" over an unknown word.
 
@@ -494,6 +510,7 @@ def testAddToDictionaryActionAppearsOverUnknownWord(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryActionHiddenOverKnownWord(app: QApplication) -> None:
     """A word the dictionary already knows offers no proofread action."""
     widget = PyRaya()
@@ -505,6 +522,7 @@ def testAddToDictionaryActionHiddenOverKnownWord(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryActionHiddenOverNativeRegion(app: QApplication) -> None:
     """A run tagged Native offers no proofread action: only RomanUrdu words
     are candidates, the stored tag wins over the seed."""
@@ -517,6 +535,7 @@ def testAddToDictionaryActionHiddenOverNativeRegion(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryActionHiddenOverWhitespaceLatin(app: QApplication) -> None:
     """A cursor over whitespace or a Latin word offers no proofread action."""
     widget = PyRaya()
@@ -530,6 +549,7 @@ def testAddToDictionaryActionHiddenOverWhitespaceLatin(app: QApplication) -> Non
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryActionHiddenWithSelection(app: QApplication) -> None:
     """A selection spanning the unknown word offers no proofread action."""
     widget = PyRaya()
@@ -554,6 +574,7 @@ def _menuRequestPoint(widget: PyRaya, position: int) -> QPoint:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def testAddToDictionaryFollowsTheClickNotTheCaret(app: QApplication) -> None:
     """The proofread entry describes the word clicked, not the caret word.
@@ -597,6 +618,7 @@ def testAddToDictionaryFollowsTheClickNotTheCaret(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryLearnsAndClearsUnderline(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -632,6 +654,7 @@ def testAddToDictionaryLearnsAndClearsUnderline(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryRefusalLearnsNothing(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,6 +691,7 @@ def testAddToDictionaryRefusalLearnsNothing(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryMenuEntryLearnsAcceptedWord(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -693,6 +717,7 @@ def testAddToDictionaryMenuEntryLearnsAcceptedWord(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryMenuEntryCancelLearnsNothing(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -713,6 +738,7 @@ def testAddToDictionaryMenuEntryCancelLearnsNothing(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddToDictionaryMenuEntryUsesInstalledHandler(app: QApplication) -> None:
     """With a host handler installed, the menu entry routes through it (the
     handler receives the clicked word and its result is learned); the
@@ -739,6 +765,7 @@ def testAddToDictionaryMenuEntryUsesInstalledHandler(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnRowEdgeCommitSkipsDialog(app: QApplication) -> None:
     """A Left edge commit over the + [..] row moves without a dialog.
 
@@ -780,6 +807,7 @@ def testLearnRowEdgeCommitSkipsDialog(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testIsModifiedLifecycle(app: QApplication, tmp_path) -> None:
     """isModified is the host's read-only signal; PyRaya never wraps save.
 
@@ -812,6 +840,7 @@ def testIsModifiedLifecycle(app: QApplication, tmp_path) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnRowDialogIsSeededWithTheWordUnderTheCursor(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -843,6 +872,7 @@ def testLearnRowDialogIsSeededWithTheWordUnderTheCursor(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRightClickProofreadLearnAddsDirectly(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:

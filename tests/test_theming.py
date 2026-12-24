@@ -110,6 +110,7 @@ def _underlinedColor(widget: PyRaya) -> list[tuple[int, int, QColor]]:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testPaletteChangeRecolorsTheDocument(app: QApplication) -> None:
     """A setPalette to a dark palette recolors the document view-only.
 
@@ -134,6 +135,7 @@ def testPaletteChangeRecolorsTheDocument(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testPinnedRegionColorSurvivesAPaletteChange(app: QApplication) -> None:
     """A setRegionColor pin outlives a palette change.
 
@@ -202,6 +204,7 @@ def testAddRuleSurvivesAPaletteChange(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testNoOpPaletteChangeBumpsNothing(app: QApplication) -> None:
     """A no-op retheme leaves the document revision and undo stack alone.
 
@@ -227,6 +230,7 @@ def testNoOpPaletteChangeBumpsNothing(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSpellCheckUnderlineFollowsTheDarkStop(app: QApplication) -> None:
     """The spell-check underline colour follows the palette's stop.
 
@@ -243,6 +247,7 @@ def testSpellCheckUnderlineFollowsTheDarkStop(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testWidgetCreatedUnderADarkPaletteStartsDark(app: QApplication) -> None:
     """A widget constructed under a dark application palette starts dark.
 
@@ -263,6 +268,7 @@ def testWidgetCreatedUnderADarkPaletteStartsDark(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLightDarkLightRoundTripRestoresTheLightPalette(app: QApplication) -> None:
     """A dark-then-light round trip restores every light value.
 

@@ -55,6 +55,10 @@ known-first-party = ["pyraya"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "engine: pays the RomanInputEngine cold-load (the autouse shared-engine reset nulls it per test) — skip with -m 'not engine' for a fast dev-loop subset",
+    "slow: reserved for opt-in slow tests (the latency harness is the natural candidate)",
+]
 
 [tool.pyrefly]
 project-includes = ["src", "tests"]

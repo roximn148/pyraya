@@ -463,6 +463,7 @@ def testSetGutterFontRejectsInvalidFont(app: QApplication, monkeypatch) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testGutterEnabledWithActiveOverlayReplacesNoRevision(app: QApplication) -> None:
     """Enabling the gutter with an active overlay re-places it with no
     revision bump and no regionsChanged."""

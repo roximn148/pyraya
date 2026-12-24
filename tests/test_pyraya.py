@@ -87,6 +87,7 @@ def testPyrayaRightAlignment(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetAlignmentLeavesTheCursorAlone(app: QApplication) -> None:
     """setAlignment applies alignment without touching the cursor or text.
 
@@ -108,6 +109,7 @@ def testSetAlignmentLeavesTheCursorAlone(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetAlignmentPreservesASelection(app: QApplication) -> None:
     """setAlignment keeps the user's own selection intact."""
     widget = PyRaya()
@@ -559,6 +561,7 @@ def testPopupMenuDisabledWithoutSelection(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetRegionColorRehighlightsTheTint(app: QApplication) -> None:
     """Recolouring repaints the layout tint immediately and touches no
     document state.
@@ -931,6 +934,7 @@ def testUndoOfFirstTypedCharacterDeletesIt(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEnterAtEndOfTaggedParagraphContinuesItsKind(app: QApplication) -> None:
     """Enter at a tagged paragraph's end continues its kind with no hook
     and no write — provided the tag covers the paragraph's trailing

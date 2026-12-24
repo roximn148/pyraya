@@ -138,6 +138,7 @@ def testJoinersAloneAreNoWord() -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testWordUnderCursorStopsBeforeTheDigit(app: QApplication) -> None:
     """The widget's word under the cursor ends at the substituted digit."""
     widget = PyRaya()
@@ -148,6 +149,7 @@ def testWordUnderCursorStopsBeforeTheDigit(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testPresentationFormWordIsAWord(app: QApplication) -> None:
     """A presentation-form word pasted from a PDF is still one word."""
     widget = PyRaya()
@@ -168,6 +170,7 @@ def testArabicScriptInkRuleCoversEveryRange(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testPresentationFormWordDoesNotBreakTheSuggestionPath(app: QApplication) -> None:
     """A presentation-form word reaches the overlay without raising."""
     widget = PyRaya()
@@ -215,6 +218,7 @@ def testWordRunsKeepsAnInteriorJoinerAndTrimsTheEdges() -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testWidgetWordRunsGivesAbsoluteDocumentOffsets(app: QApplication) -> None:
     """The widget method reports document offsets across the block separator."""
     widget = PyRaya()
@@ -224,6 +228,7 @@ def testWidgetWordRunsGivesAbsoluteDocumentOffsets(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testWidgetWordRunsDoesNotMutateTheDocument(app: QApplication) -> None:
     """The walk only reads: no edit, no undo step, no document revision bump."""
     widget = PyRaya()

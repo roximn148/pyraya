@@ -140,6 +140,7 @@ def testDigitDoesNotSeedOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLetterStillSeedsOverlay(app: QApplication) -> None:
     """A typed letter in a RomanUrdu span still seeds the overlay."""
     widget = PyRaya()
@@ -200,6 +201,7 @@ def _commitSetup() -> tuple[PyRaya, RomanOverlay]:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCommitDigitSubstitutedSeparator(app: QApplication) -> None:
     """A digit over an active overlay commits the word; the digit substitutes.
 
@@ -216,6 +218,7 @@ def testCommitDigitSubstitutedSeparator(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCommitPunctuationSubstitutedSeparator(app: QApplication) -> None:
     """A typed mark over an active overlay commits; the mark substitutes.
 

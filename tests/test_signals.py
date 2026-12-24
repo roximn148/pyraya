@@ -138,6 +138,7 @@ def testCtrlEscInDocumentFiresAssistModeChanged(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlSpaceFiresAssistModeChanged(app: QApplication) -> None:
     """Ctrl+Space re-enters assist mode from off and announces the flip."""
     widget = PyRaya()
@@ -153,6 +154,7 @@ def testCtrlSpaceFiresAssistModeChanged(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlSpaceOnActiveAssistModeStaysSilent(app: QApplication) -> None:
     """Ctrl+Space with assist already on changes no state, so it emits nothing."""
     widget = PyRaya()
@@ -186,6 +188,7 @@ def testDoubleEscFiresAssistModeChangedOnce(app: QApplication, monkeypatch) -> N
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayCtrlEscFiresAssistModeChanged(app: QApplication) -> None:
     """Ctrl+Esc on the active overlay turns assist mode off and announces it."""
     widget = PyRaya()
@@ -242,6 +245,7 @@ def testDictionaryChangedCarriesTheInstalledVocabulary(app: QApplication) -> Non
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnNotifiesDictionaryChangeBeforeWordAdd(app: QApplication) -> None:
     """Learning announces the dictionary first, then the specific word."""
     widget = PyRaya()

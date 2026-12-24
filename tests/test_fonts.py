@@ -132,6 +132,7 @@ def testConstructorFontArgumentsAreKeywordOnly(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetFontValidatesAndRejectsBeforeStateChange(app: QApplication, monkeypatch) -> None:
     """An invalid or uninstalled font is rejected without touching any state."""
     monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda: ["Arial"]))
@@ -192,6 +193,7 @@ def testSetFontAcceptsMultiFamilyWithOneInstalled(app: QApplication, monkeypatch
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetFontPropagatesToOverlayAndReplacesIt(app: QApplication) -> None:
     """An accepted editor font updates the overlay, list metrics, and placement."""
     widget = PyRaya()
@@ -240,6 +242,7 @@ def testSetFontPropagatesToOverlayAndReplacesIt(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetFontRecomputesSeededOverlayBaseline(app: QApplication) -> None:
     """A seeded overlay recomputes its four-character baseline on font change."""
     widget = PyRaya()

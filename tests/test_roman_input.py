@@ -64,6 +64,7 @@ def engine() -> RomanInputEngine:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRomanizeArabicKnownWords(engine: RomanInputEngine) -> None:
     """romanizeArabic lowercases the encoded roman for known words."""
     assert engine.romanizeArabic("خوش") == "khosh"
@@ -72,6 +73,7 @@ def testRomanizeArabicKnownWords(engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestTierOrderAndDedup(engine: RomanInputEngine) -> None:
     """suggest merges tiers in order and globally dedupes by Arabic word."""
     exact = engine.suggest("khosh")
@@ -87,6 +89,7 @@ def testSuggestTierOrderAndDedup(engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestCap(engine: RomanInputEngine) -> None:
     """suggest caps the merged list at maxSuggestions."""
     assert len(engine.suggest("khosh")) <= 10
@@ -95,6 +98,7 @@ def testSuggestCap(engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestNoMatches(engine: RomanInputEngine) -> None:
     """suggest returns an empty list for words with no matches."""
     for word in ZERO_MATCH_WORDS:
@@ -102,6 +106,7 @@ def testSuggestNoMatches(engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestTiers(engine: RomanInputEngine) -> None:
     """suggestTiers tags each suggestion with its tier; earlier tier wins dedup."""
     tiers = engine.suggestTiers("khosh")
@@ -120,6 +125,7 @@ def testSuggestTiers(engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestDistanceConfig(engine: RomanInputEngine) -> None:
     """The distance parameter is passed through to RomanAlfaz.suggest."""
     d1 = RomanInputEngine(distance=1)
@@ -127,6 +133,7 @@ def testSuggestDistanceConfig(engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLearnRomanWordRaisesWithoutAttachedVocabulary(engine: RomanInputEngine) -> None:
     """learnRomanWord raises AssertionError without an attached Vocabulary."""
     for word in ZERO_MATCH_WORDS:
@@ -154,6 +161,7 @@ def testEngineUnavailable(monkeypatch) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDefaultWordlistIsQamoos() -> None:
     """The engine's default Vocabulary is the package's qamoos wordlist.
 
@@ -172,6 +180,7 @@ def testDefaultWordlistIsQamoos() -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEngineSeedsNoBundledBaseline() -> None:
     """The engine is qamoos-only: no bundled baseline is seeded.
 
@@ -198,6 +207,7 @@ def testEngineUnavailableOnMissingDefaultWordlist(monkeypatch) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAddVocabularyAttached(app: QApplication) -> None:
     """The local vocabulary is attached alongside the default wordlist."""
     local = Vocabulary()
@@ -230,6 +240,7 @@ def _longArabicWord() -> tuple[str, int]:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testMaxInputLengthBundledIndex(engine: RomanInputEngine) -> None:
     """maxInputLength is the bundled index's longest word plus depth plus margin.
 
@@ -245,6 +256,7 @@ def testMaxInputLengthBundledIndex(engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testMaxInputLengthTracksHostVocabulary() -> None:
     """The cap tracks the collective vocabulary live, with no re-creation.
 
@@ -261,6 +273,7 @@ def testMaxInputLengthTracksHostVocabulary() -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testMaxInputLengthReplaceVocabularyRecomputes() -> None:
     """replaceVocabulary discards the engine; the new engine's cap is fresh.
 
@@ -293,6 +306,7 @@ def testMaxInputLengthUnavailable(monkeypatch) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestTiersTruncatesToCap(engine: RomanInputEngine, monkeypatch) -> None:
     """A word past the cap is searched as its cap-length prefix."""
     captured: list[str] = []
@@ -317,6 +331,7 @@ def testSuggestTiersTruncatesToCap(engine: RomanInputEngine, monkeypatch) -> Non
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayCommitsFullWord(app: QApplication, engine: RomanInputEngine) -> None:
     """The cap is internal: a word past the cap commits in full, untruncated."""
     overlay, _ = _makeOverlay(app, engine)
@@ -390,6 +405,7 @@ class _StubEngine(RomanInputEngine):
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlaySeparatorCommits(app: QApplication, engine: RomanInputEngine) -> None:
     """Space / Enter / punctuation commit the selected suggestion plus the char."""
     overlay, _ = _makeOverlay(app, engine)
@@ -429,6 +445,7 @@ def testOverlaySeparatorCommits(app: QApplication, engine: RomanInputEngine) -> 
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayEdgeCommits(app: QApplication, engine: RomanInputEngine) -> None:
     """Left at the start / Right at the end commit without a separator.
 
@@ -473,6 +490,7 @@ def testOverlayEdgeCommits(app: QApplication, engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayEscCancels(app: QApplication, engine: RomanInputEngine) -> None:
     """Esc emits canceled with the key's modifiers and never commits."""
     overlay, _ = _makeOverlay(app, engine)
@@ -500,6 +518,7 @@ def testOverlayEscCancels(app: QApplication, engine: RomanInputEngine) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayUpDownWrapsSelection(app: QApplication, engine: RomanInputEngine) -> None:
     """Up / Down move the highlighted suggestion with wraparound."""
     overlay, _ = _makeOverlay(app, engine)
@@ -522,6 +541,7 @@ def testOverlayUpDownWrapsSelection(app: QApplication, engine: RomanInputEngine)
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testInTextCursorKeysKeepTheSelection(app: QApplication) -> None:
     """In-text cursor keys keep the highlighted row and the typed text.
 
@@ -618,6 +638,7 @@ def testSuggestionListFontChangeWithoutSelectionResetsScroll(app: QApplication) 
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRomanOverlaySetFontUpdatesLineEditAndList(
     app: QApplication, engine: RomanInputEngine
 ) -> None:
@@ -640,6 +661,7 @@ def testRomanOverlaySetFontUpdatesLineEditAndList(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestionListCappedSizeHint(app: QApplication) -> None:
     """The list's size hint caps at the visible-row limit, not the row count."""
     overlay, _ = _makeOverlay(app, _StubEngine(12))
@@ -668,6 +690,7 @@ def _stubRows() -> list[_SuggestionRow]:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestionListSizeHintIncludesDefaultMargin(app: QApplication) -> None:
     """The hint width covers the widest row plus the default margin on both sides."""
     overlay, _ = _makeOverlay(app, _StubEngine(3))
@@ -726,6 +749,7 @@ def _inkSpan(image: QImage, width: int, yStart: int, yEnd: int) -> tuple[int | N
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestionListTextVerticallyCenteredInRows(
     app: QApplication, engine: RomanInputEngine
 ) -> None:
@@ -901,6 +925,7 @@ def testSuggestionListRowTextFollowsThePaletteTextRole(app: QApplication) -> Non
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSelectKeepsSelectedRowVisible(app: QApplication) -> None:
     """select keeps the highlighted row inside the visible window."""
     overlay, _ = _makeOverlay(app, _StubEngine(12))
@@ -919,6 +944,7 @@ def testSelectKeepsSelectedRowVisible(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testMoveSelectionWrapsAndScrollsBackToTop(app: QApplication) -> None:
     """Wraparound navigation scrolls the list back to the top row."""
     overlay, _ = _makeOverlay(app, _StubEngine(12))
@@ -931,6 +957,7 @@ def testMoveSelectionWrapsAndScrollsBackToTop(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testResizeKeepsSelectedRowVisible(app: QApplication) -> None:
     """Resizing the list re-clamps the scroll so the selected row stays visible."""
     overlay, _ = _makeOverlay(app, _StubEngine(12))
@@ -946,6 +973,7 @@ def testResizeKeepsSelectedRowVisible(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayEmptyTextHidesList(app: QApplication, engine: RomanInputEngine) -> None:
     """Empty overlay text shows no rows and no undefined-word row."""
     overlay, _ = _makeOverlay(app, engine)
@@ -956,6 +984,7 @@ def testOverlayEmptyTextHidesList(app: QApplication, engine: RomanInputEngine) -
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayZeroMatchesShowsUndefinedWord(
     app: QApplication,
     engine: RomanInputEngine,
@@ -988,6 +1017,7 @@ def testOverlayZeroMatchesShowsUndefinedWord(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayFuzzyNoExactAppendsLearnRow(
     app: QApplication,
     engine: RomanInputEngine,
@@ -1010,6 +1040,7 @@ def testOverlayFuzzyNoExactAppendsLearnRow(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayLearnRowElidesLongInput(app: QApplication, engine: RomanInputEngine) -> None:
     """The undefined-word row elides typed input above 8 characters.
 
@@ -1068,6 +1099,7 @@ def testOverlayUnavailableOffersNothing(app: QApplication, monkeypatch) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayRefreshesOnEdit(app: QApplication, engine: RomanInputEngine) -> None:
     """Typing in the overlay edits the roman text and refreshes synchronously."""
     overlay, _ = _makeOverlay(app, engine)
@@ -1082,6 +1114,7 @@ def testOverlayRefreshesOnEdit(app: QApplication, engine: RomanInputEngine) -> N
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayWheelForwardsToScrollArea(
     app: QApplication,
     engine: RomanInputEngine,
@@ -1108,6 +1141,7 @@ def testOverlayWheelForwardsToScrollArea(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRomanInputFeatureOnByDefault(app: QApplication) -> None:
     """The feature is on by default; the first keystroke on a fresh widget
     seeds the overlay and never reaches the document."""
@@ -1123,6 +1157,7 @@ def testRomanInputFeatureOnByDefault(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testFirstKeystrokeOnEmptyDocumentSeedsOverlay(app: QApplication) -> None:
     """The first keystroke on an empty document seeds the overlay; the letter
     never reaches the document."""
@@ -1137,6 +1172,7 @@ def testFirstKeystrokeOnEmptyDocumentSeedsOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testKeystrokeAtEndOfUntaggedDocumentSeedsOverlay(app: QApplication) -> None:
     """Typing at the end of a non-empty untagged document seeds the overlay."""
     widget = PyRaya()
@@ -1153,6 +1189,7 @@ def testKeystrokeAtEndOfUntaggedDocumentSeedsOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEdgeCommitFromMidRunSeedLandsOnTheRunEdge(app: QApplication) -> None:
     """An edge commit from a seed anchored inside a run lands on its facing edge.
 
@@ -1231,6 +1268,7 @@ def testKeystrokeAtEndAfterLatinRegionNotIntercepted(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRomanInputFeatureSwitch(app: QApplication) -> None:
     """setRomanInputEnabled toggles the feature; romanEngine is None while off."""
     widget = PyRaya()
@@ -1244,6 +1282,7 @@ def testRomanInputFeatureSwitch(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRomanEngineLazyAndStable(app: QApplication) -> None:
     """romanEngine returns the same lazily-created engine across calls."""
     widget = PyRaya()
@@ -1339,6 +1378,7 @@ def _sendMouse(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testActivatesOnArabicWordInRomanUrduSpan(app: QApplication) -> None:
     """The cursor inside a RomanUrdu-tagged Arabic word activates the overlay."""
     widget = PyRaya()
@@ -1354,6 +1394,7 @@ def testActivatesOnArabicWordInRomanUrduSpan(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testNoOverlayOnWhitespaceDigitsLatin(app: QApplication) -> None:
     """No overlay on whitespace, digits, a Latin-region word, or feature off."""
     widget = PyRaya()
@@ -1381,6 +1422,7 @@ def testNoOverlayOnWhitespaceDigitsLatin(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testNoOverlayOnPartialContainment(app: QApplication) -> None:
     """A word not fully contained in a RomanUrdu span does not activate."""
     widget = PyRaya()
@@ -1393,6 +1435,7 @@ def testNoOverlayOnPartialContainment(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testWordEndActivatesOverlay(app: QApplication) -> None:
     """A cursor at a word's end is over the word and activates the overlay.
 
@@ -1423,6 +1466,7 @@ def testWordEndActivatesOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayStaysActiveAtWordEnd(app: QApplication) -> None:
     """Walking to the word end keeps the overlay active; leaving the word hides it."""
     widget = PyRaya()
@@ -1443,6 +1487,7 @@ def testOverlayStaysActiveAtWordEnd(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testMouseReleaseAtWordEndReactivates(app: QApplication) -> None:
     """A mouse release at the word end re-activates the overlay (scenario 2).
 
@@ -1468,6 +1513,7 @@ def testMouseReleaseAtWordEndReactivates(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlSpaceAtWordEndActivatesOverlay(app: QApplication) -> None:
     """Ctrl+Space at the word end activates the overlay over the word."""
     widget = PyRaya()
@@ -1492,6 +1538,7 @@ def testCtrlSpaceAtWordEndActivatesOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDocumentKeystrokeSyncsOverlayOnce(app: QApplication) -> None:
     """One keystroke that edits the document runs the overlay sync once.
 
@@ -1525,6 +1572,7 @@ def testDocumentKeystrokeSyncsOverlayOnce(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testGeometryBounds(app: QApplication) -> None:
     """The overlay is anchored to the word rect and stays inside the viewport."""
     widget = PyRaya()
@@ -1553,6 +1601,7 @@ def testGeometryBounds(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testTypingInSecondParagraphAfterEnterCommit(app: QApplication) -> None:
     """Typing in the second paragraph after a Ctrl+Enter commit does not crash.
 
@@ -1596,6 +1645,7 @@ def testTypingInSecondParagraphAfterEnterCommit(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testWordRectInSecondBlock(app: QApplication) -> None:
     """The word rect and the overlay anchor resolve in the second block.
 
@@ -1637,6 +1687,7 @@ def testWordRectInSecondBlock(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayWidthFitsContentAtActivation(app: QApplication) -> None:
     """At activation the overlay covers the word and the typed text only.
 
@@ -1662,6 +1713,7 @@ def testOverlayWidthFitsContentAtActivation(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayGrowsLeftwardWhileTyping(app: QApplication) -> None:
     """Typing grows the overlay leftward; the right edge and top stay pinned.
 
@@ -1696,6 +1748,7 @@ def testOverlayGrowsLeftwardWhileTyping(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSeededOverlayBaselinesAtFourRomanChars(app: QApplication) -> None:
     """A seeded overlay (no pre-existing word) baselines at four roman chars.
 
@@ -1727,6 +1780,7 @@ def testSeededOverlayBaselinesAtFourRomanChars(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayStaysPinnedWhileEditing(app: QApplication) -> None:
     """The overlay's right edge and top stay pinned while its text changes.
 
@@ -1769,6 +1823,7 @@ def testOverlayStaysPinnedWhileEditing(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayReanchorsOnResize(app: QApplication) -> None:
     """Resizing the widget reflows the document; the overlay follows the word.
 
@@ -1800,6 +1855,7 @@ def testOverlayReanchorsOnResize(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSeededOverlayReanchorsOnResize(app: QApplication) -> None:
     """A seeded overlay survives a resize: re-anchored, typed text preserved.
 
@@ -1921,6 +1977,7 @@ def _setSizeToViewport(app: QApplication, widget: PyRaya, width: int, target: in
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayFlipsListAboveOnLowWord(app: QApplication) -> None:
     """The line edit stays over a low word; only the list flips above it.
 
@@ -1968,6 +2025,7 @@ def testOverlayFlipsListAboveOnLowWord(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayDoesNotFlipWithRoomBelow(app: QApplication) -> None:
     """With room below, the list stays below the line edit (no flip).
 
@@ -1999,6 +2057,7 @@ def testOverlayDoesNotFlipWithRoomBelow(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayUnflipsOnTallerResize(app: QApplication) -> None:
     """A resize that restores room below flips the list back under the line edit.
 
@@ -2037,6 +2096,7 @@ def testOverlayUnflipsOnTallerResize(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSeededOverlayFlipsListAboveAtLowCursor(app: QApplication) -> None:
     """A seeded overlay at a low cursor flips the list above the line edit.
 
@@ -2087,6 +2147,7 @@ def testSeededOverlayFlipsListAboveAtLowCursor(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testClickActivationPinsLineEditOverFlippedList(app: QApplication) -> None:
     """A click-activated overlay's line edit sits exactly on the word.
 
@@ -2137,6 +2198,7 @@ def testClickActivationPinsLineEditOverFlippedList(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testFlippedPlacementIsIdempotent(app: QApplication) -> None:
     """Placement from identical arguments yields identical geometry.
 
@@ -2185,6 +2247,7 @@ def testFlippedPlacementIsIdempotent(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRightEdgeHugPinsOverlayRight(app: QApplication) -> None:
     """A word hugging the viewport's right edge keeps the overlay pinned.
 
@@ -2218,6 +2281,7 @@ def testRightEdgeHugPinsOverlayRight(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testScrollReanchorsActiveOverlay(app: QApplication) -> None:
     """Scrolling keeps the overlay over its word while the word is visible.
 
@@ -2304,6 +2368,7 @@ def testScrollReanchorsActiveOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testScrollOutDeactivatesOnWordRectLeavingViewport(app: QApplication) -> None:
     """A word scrolled fully below the viewport deactivates the overlay.
 
@@ -2352,6 +2417,7 @@ def testScrollOutDeactivatesOnWordRectLeavingViewport(app: QApplication) -> None
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSeededAnchorOutOfViewportDeactivates(app: QApplication) -> None:
     """A seeded overlay deactivates when its anchor line scrolls off.
 
@@ -2393,6 +2459,7 @@ def testSeededAnchorOutOfViewportDeactivates(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testUserDeactivationSuppressesRestore(app: QApplication) -> None:
     """User decisions drop the suspension; view events never override them.
 
@@ -2453,6 +2520,7 @@ def testUserDeactivationSuppressesRestore(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDocumentEditWhileSuspendedDropsRestore(app: QApplication) -> None:
     """A document edit while suspended makes the suspension stale.
 
@@ -2486,6 +2554,7 @@ def testDocumentEditWhileSuspendedDropsRestore(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testAssistOffWhileSuspendedDropsRestore(app: QApplication) -> None:
     """Assist mode turning off while suspended drops the suspension.
 
@@ -2517,6 +2586,7 @@ def testAssistOffWhileSuspendedDropsRestore(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testFlippedClampedListHeightIsIntegralRows(app: QApplication) -> None:
     """A clamped flipped list is an exact number of rows tall.
 
@@ -2566,6 +2636,7 @@ def testFlippedClampedListHeightIsIntegralRows(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testTruncatedListHeightIsIntegralRows(app: QApplication) -> None:
     """A bottom-truncated list is an exact number of rows tall.
 
@@ -2598,6 +2669,7 @@ def testTruncatedListHeightIsIntegralRows(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSeededOverlayStaysBelowWithRoom(app: QApplication) -> None:
     """A seeded overlay with room below keeps the list below the line edit."""
     widget = PyRaya()
@@ -2623,6 +2695,7 @@ def testSeededOverlayStaysBelowWithRoom(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayStaysBelowWhenAboveSpaceIsSmaller(app: QApplication) -> None:
     """The list stays below when the space above is smaller than the below.
 
@@ -2677,6 +2750,7 @@ def testOverlayStaysBelowWhenAboveSpaceIsSmaller(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayFavorsBelowWhenSpacesAreEqual(app: QApplication) -> None:
     """Equal spaces above and below favor the lower (default) orientation.
 
@@ -2723,6 +2797,7 @@ def testOverlayFavorsBelowWhenSpacesAreEqual(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDeactivatesWhenCursorLeaves(app: QApplication) -> None:
     """Leaving the word hides the overlay; the document is untouched."""
     widget = PyRaya()
@@ -2739,6 +2814,7 @@ def testDeactivatesWhenCursorLeaves(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRomanKeystrokeInterceptedInSpan(app: QApplication) -> None:
     """A roman keystroke inside a RomanUrdu span seeds the overlay, not the doc."""
     widget = PyRaya()
@@ -2756,6 +2832,7 @@ def testRomanKeystrokeInterceptedInSpan(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLatinKeystrokeNotIntercepted(app: QApplication) -> None:
     """Outside a RomanUrdu span (or feature off), roman keys type normally."""
     widget = PyRaya()
@@ -2788,6 +2865,7 @@ def testLatinKeystrokeNotIntercepted(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testReactivationAfterCommit(app: QApplication) -> None:
     """Once the overlay deactivates, the next roman keystroke re-activates it."""
     widget = PyRaya()
@@ -2809,6 +2887,7 @@ def testReactivationAfterCommit(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testIdenticalWordCommitWritesOnlyTheSeparator(app: QApplication) -> None:
     """Committing the word the overlay already stands on writes the separator only.
 
@@ -2855,6 +2934,7 @@ def testIdenticalWordCommitWritesOnlyTheSeparator(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testBareIdenticalCommitIsNoEdit(app: QApplication) -> None:
     """A bare commit over the identical word changes nothing at all.
 
@@ -2893,6 +2973,7 @@ def testBareIdenticalCommitIsNoEdit(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testIdenticalLearnCommitWritesOnlyTheSeparator(app: QApplication) -> None:
     """The reported path: learning the word already under the cursor is no rewrite.
 
@@ -2932,6 +3013,7 @@ def testIdenticalLearnCommitWritesOnlyTheSeparator(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDifferentWordCommitStillReplacesTheSpan(app: QApplication) -> None:
     """A commit whose word differs from the span replaces it, as before.
 
@@ -2961,6 +3043,7 @@ def testDifferentWordCommitStillReplacesTheSpan(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testScenario1CommitReplacesSelection(app: QApplication) -> None:
     """A scenario-1 commit over a selection replaces it, plain typing
     semantics: the committed word plus the separator take its place."""
@@ -3043,6 +3126,7 @@ def testScenario1CommitReplacesSelection(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOverlayIsMouseTransparent(app: QApplication, engine: RomanInputEngine) -> None:
     """Both the overlay container and its line edit are mouse-transparent."""
     overlay, _ = _makeOverlay(app, engine)
@@ -3051,6 +3135,7 @@ def testOverlayIsMouseTransparent(app: QApplication, engine: RomanInputEngine) -
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testPressDeactivatesAndReleaseReactivatesOverlay(app: QApplication) -> None:
     """A press in the document takes ownership and hides the overlay; the
     release resyncs, re-activating it on the word with focus in the line edit.
@@ -3086,6 +3171,7 @@ def testPressDeactivatesAndReleaseReactivatesOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDragAcrossWordCreatesSelection(app: QApplication) -> None:
     """A press-drag-release across the word selects exactly the word."""
     widget = PyRaya()
@@ -3116,6 +3202,7 @@ def testDragAcrossWordCreatesSelection(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testShiftDragExtendsSelection(app: QApplication) -> None:
     """A shift+drag from the cursor extends the selection to the release point."""
     widget = PyRaya()
@@ -3146,6 +3233,7 @@ def testShiftDragExtendsSelection(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDoubleClickSelectsWord(app: QApplication) -> None:
     """A double click on the word selects the whole word."""
     widget = PyRaya()
@@ -3170,6 +3258,7 @@ def testDoubleClickSelectsWord(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSyncOverlaySuppressedWhileMouseActive(app: QApplication) -> None:
     """A cursor move while the mouse flag is set leaves the overlay untouched;
     clearing the flag and moving again lets the resync hide it.
@@ -3199,6 +3288,7 @@ def testSyncOverlaySuppressedWhileMouseActive(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testPostCommitResyncBypassesMouseFlag(app: QApplication) -> None:
     """The post-commit resync runs even while the mouse flag is set.
 
@@ -3234,6 +3324,7 @@ def testPostCommitResyncBypassesMouseFlag(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSeparatorCommits(app: QApplication) -> None:
     """Space and typed punctuation commit the word plus separator; a plain
     Enter commits the bare word."""
@@ -3277,6 +3368,7 @@ def testSeparatorCommits(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testArabicSeparatorsCommitAsSeparatorKeys(app: QApplication) -> None:
     """The Arabic script's own separator marks commit like ASCII ones.
 
@@ -3326,6 +3418,7 @@ def testArabicSeparatorsCommitAsSeparatorKeys(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testArabicSeparatorsAreWordBoundaries(app: QApplication) -> None:
     """The Arabic separator marks terminate a word run like Latin ones.
 
@@ -3348,6 +3441,7 @@ def testArabicSeparatorsAreWordBoundaries(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testReturnCommitsWithoutNewline(app: QApplication) -> None:
     """Plain Enter commits the word without a newline; the resync is
     suppressed, and the next trigger re-activates the overlay."""
@@ -3382,6 +3476,7 @@ def testReturnCommitsWithoutNewline(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlReturnCommitsWithNewline(app: QApplication) -> None:
     """Ctrl+Enter commits the word plus a newline, opening the second block.
 
@@ -3412,6 +3507,7 @@ def testCtrlReturnCommitsWithNewline(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlUpCommitsBareAndMovesOneLineUp(app: QApplication) -> None:
     """Ctrl+Up commits the selected word bare and moves the cursor up one line.
 
@@ -3458,6 +3554,7 @@ def testCtrlUpCommitsBareAndMovesOneLineUp(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlDownCommitsBareAndMovesOneLineDown(app: QApplication) -> None:
     """Ctrl+Down commits the selected word bare and moves the cursor down one
     line: the Ctrl+Up contract's symmetric half."""
@@ -3486,6 +3583,7 @@ def testCtrlDownCommitsBareAndMovesOneLineDown(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlUpLandingOnRomanUrduWordReactivatesOverlay(app: QApplication) -> None:
     """Ctrl+Up landing on a line whose word sits under the cursor re-activates
     the overlay: the line move passes through the document's normal assist
@@ -3512,6 +3610,7 @@ def testCtrlUpLandingOnRomanUrduWordReactivatesOverlay(app: QApplication) -> Non
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlUpLandingWithoutWordStaysQuiet(app: QApplication) -> None:
     """Ctrl+Up landing where no word sits under the cursor leaves no overlay:
     the line move passes through, and the document stays quiet."""
@@ -3535,6 +3634,7 @@ def testCtrlUpLandingWithoutWordStaysQuiet(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlShiftUpDownStayListNavigation(app: QApplication) -> None:
     """Ctrl+Shift+Up/Down on the active overlay move only the list highlight:
     the exact-Ctrl mask excludes Shift, so they keep the plain Up/Down list
@@ -3566,6 +3666,7 @@ def testCtrlShiftUpDownStayListNavigation(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlUpEmptyTextCommitRemovesSpan(app: QApplication) -> None:
     """An empty-overlay commit via Ctrl+Up follows the empty-commit contract
     (span removal) plus the line move: the span is deleted, no separator is
@@ -3594,6 +3695,7 @@ def testCtrlUpEmptyTextCommitRemovesSpan(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEdgeCommits(app: QApplication) -> None:
     """Edge commits insert nothing and jump in visual (screen) order.
 
@@ -3761,6 +3863,7 @@ def testEdgeCommits(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEdgeCommitsAtBoundaryWordsWithWhitespace(app: QApplication) -> None:
     """Edge commits over a paragraph's boundary words close the overlay.
 
@@ -3815,6 +3918,7 @@ def testEdgeCommitsAtBoundaryWordsWithWhitespace(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDocumentVisualArrowKeys(app: QApplication) -> None:
     """Plain Left/Right move the document cursor in visual (screen) order."""
     widget = PyRaya()
@@ -3835,6 +3939,7 @@ def testDocumentVisualArrowKeys(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEmptyTextCommitDeletesSpan(app: QApplication) -> None:
     """An empty overlay text deletes the span and emits regionsChanged."""
     widget = PyRaya()
@@ -3874,6 +3979,7 @@ def testEmptyTextCommitDeletesSpan(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRetaggingCommitEmitsRegionsChanged(app: QApplication) -> None:
     """A write commit that destroyed a region signals the region change.
 
@@ -3910,6 +4016,7 @@ def testRetaggingCommitEmitsRegionsChanged(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEmptyDocumentScenario1Commit(app: QApplication) -> None:
     """A scenario-1 commit on an empty document inserts at position zero."""
     widget = PyRaya()
@@ -3946,6 +4053,7 @@ def testEmptyDocumentScenario1Commit(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testUndefinedWordCommitScenario1And2(app: QApplication) -> None:
     """Committing the + [..] row goes through the dialog decision.
 
@@ -4017,6 +4125,7 @@ def testUndefinedWordCommitScenario1And2(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testUndefinedWordCancelLeavesTheDocumentUntouched(app: QApplication) -> None:
     """Cancelling the learn row over a word writes nothing at all.
 
@@ -4063,6 +4172,7 @@ def testUndefinedWordCancelLeavesTheDocumentUntouched(app: QApplication) -> None
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCancelledLearnCommitDoesNotMoveTheCursor(app: QApplication) -> None:
     """A cancelled Ctrl+Up learn commit aborts both halves: no write, no move.
 
@@ -4091,6 +4201,7 @@ def testCancelledLearnCommitDoesNotMoveTheCursor(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testRightButtonReleaseDoesNotReactivateTheOverlay(app: QApplication) -> None:
     """A right-click's release leaves the dismissed overlay closed.
 
@@ -4132,6 +4243,7 @@ def testRightButtonReleaseDoesNotReactivateTheOverlay(app: QApplication) -> None
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testUnavailableEngineCommitIsNoOp(app: QApplication) -> None:
     """With an unavailable engine, committing does not touch the document."""
     widget = PyRaya()
@@ -4155,6 +4267,7 @@ def testUnavailableEngineCommitIsNoOp(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testUpAndDownSelectionThenCommit(app: QApplication) -> None:
     """Up/Down moves the selection, and the committed word follows it."""
     widget = PyRaya()
@@ -4185,6 +4298,7 @@ def testAssistModeOnByDefault(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEscOnActiveOverlayDismissesOnly(app: QApplication) -> None:
     """Esc on the active overlay dismisses it; assist mode stays on."""
     widget = PyRaya()
@@ -4201,6 +4315,7 @@ def testEscOnActiveOverlayDismissesOnly(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlEscOnActiveOverlayTurnsAssistModeOff(app: QApplication) -> None:
     """Ctrl+Esc on the active overlay dismisses it and turns assist mode off:
     the user is left alone until Ctrl+Space or setAssistEnabled."""
@@ -4223,6 +4338,7 @@ def testCtrlEscOnActiveOverlayTurnsAssistModeOff(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlEscInDocumentTurnsAssistModeOff(app: QApplication) -> None:
     """Ctrl+Esc in the document turns assist mode off directly, balancing
     Ctrl+Space's re-entry; the overlay is already inactive, so no other
@@ -4258,6 +4374,7 @@ def testCtrlEscInDocumentTurnsAssistModeOff(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testTypingReactivatesOverlayAfterEscDismissal(app: QApplication) -> None:
     """A plain-Esc dismissal leaves assist on: a roman keystroke at the
     cursor seeds the overlay again by the normal assist rules."""
@@ -4279,6 +4396,7 @@ def testTypingReactivatesOverlayAfterEscDismissal(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCursorMovementReactivatesOverlayAfterEscDismissal(app: QApplication) -> None:
     """A plain-Esc dismissal leaves assist on: moving the cursor back over
     a word re-activates the overlay by the normal assist rules."""
@@ -4308,6 +4426,7 @@ def testCursorMovementReactivatesOverlayAfterEscDismissal(app: QApplication) -> 
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testShiftEscOnActiveOverlayDismissesOnly(app: QApplication) -> None:
     """Shift+Esc on the active overlay dismisses it; assist mode stays on:
     the exact-Ctrl gate makes Ctrl+Esc the only dismiss-and-off key."""
@@ -4330,6 +4449,7 @@ def testShiftEscOnActiveOverlayDismissesOnly(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testTypingReachesDocumentWhenAssistModeOff(app: QApplication) -> None:
     """With assist mode off, a roman keystroke types into the document and
     does not seed the overlay."""
@@ -4355,6 +4475,7 @@ def testTypingReachesDocumentWhenAssistModeOff(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testMouseReleaseDoesNotReactivateWhenAssistModeOff(app: QApplication) -> None:
     """With assist mode off, a press and release over a word do not
     activate the overlay."""
@@ -4381,6 +4502,7 @@ def testMouseReleaseDoesNotReactivateWhenAssistModeOff(app: QApplication) -> Non
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlSpaceOnWordReentersAssistMode(app: QApplication) -> None:
     """Ctrl+Space over a word turns assist mode back on and activates the
     overlay over the word; the key never reaches the document."""
@@ -4413,6 +4535,7 @@ def testCtrlSpaceOnWordReentersAssistMode(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCtrlSpaceWithoutWordShowsEmptyOverlay(app: QApplication) -> None:
     """Ctrl+Space with no word under the cursor shows an empty overlay at
     the cursor; the key never reaches the document."""
@@ -4436,6 +4559,7 @@ def testCtrlSpaceWithoutWordShowsEmptyOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testCommitLeavesAssistModeOn(app: QApplication) -> None:
     """Committing leaves assist mode on: only Esc on the overlay turns it off."""
     widget = PyRaya()
@@ -4452,6 +4576,7 @@ def testCommitLeavesAssistModeOn(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEscInDocumentDoesNotFlipAssistMode(app: QApplication) -> None:
     """Esc in the document (overlay inactive) never flips assist mode."""
     widget = PyRaya()
@@ -4479,6 +4604,7 @@ def testEscInDocumentDoesNotFlipAssistMode(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetAssistEnabledTogglesOverlay(app: QApplication) -> None:
     """setAssistEnabled(False) hides a shown overlay; setAssistEnabled(True)
     only marks the mode ready and does not show the overlay."""
@@ -4499,6 +4625,7 @@ def testSetAssistEnabledTogglesOverlay(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testReEnablingFeatureResetsAssistMode(app: QApplication) -> None:
     """Re-enabling the roman-input feature resets assist mode to on."""
     widget = PyRaya()
@@ -4559,6 +4686,7 @@ def testDoubleEscInDocumentTurnsAssistModeOff(app: QApplication, monkeypatch) ->
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testDoubleEscWithActiveOverlayTurnsAssistModeOff(app: QApplication, monkeypatch) -> None:
     """Two quick Esc starting from an active overlay turn assist mode off: the
     first Esc dismisses the overlay, the second Esc (in the document)

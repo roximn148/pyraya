@@ -75,6 +75,7 @@ def _assertSameMap(widget: PyRaya) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 @pytest.mark.parametrize(
     "text",
     ["", "a", "ab", "ab\ncd", "a\n\nb", "کام۔", "\n", "a\r\nb", "\ufeffاردو"],

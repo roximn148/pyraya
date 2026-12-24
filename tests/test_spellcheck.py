@@ -88,6 +88,7 @@ def testDefaultSwitches(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testUnknownRomanUrduWordUnderlined(app: QApplication) -> None:
     """An untagged (default-kind, RomanUrdu) unknown word is underlined only.
 
@@ -118,6 +119,7 @@ def testUnknownRomanUrduWordUnderlined(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testNativeRegionNotUnderlined(app: QApplication) -> None:
     """An Arabic run tagged Native is never checked: RomanUrdu is the only
     kind the spell pass arms, and a Native tag wins over the seed."""
@@ -128,6 +130,7 @@ def testNativeRegionNotUnderlined(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testTaggedRomanUrduRegionChecked(app: QApplication) -> None:
     """A run explicitly tagged RomanUrdu is checked and underlined if unknown."""
     widget = PyRaya()
@@ -142,6 +145,7 @@ def testTaggedRomanUrduRegionChecked(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSetSpellCheckDisabledRemovesUnderline(app: QApplication) -> None:
     """Toggling the switch off removes the underline; on restores it."""
     widget = PyRaya()
@@ -156,6 +160,7 @@ def testSetSpellCheckDisabledRemovesUnderline(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSpellCheckIndependentOfRomanInput(app: QApplication) -> None:
     """Spell check keeps working with roman input disabled; the engine
     accessors keep their contracts; with both flags off the underline is
@@ -197,6 +202,7 @@ def testEngineUnavailableNoUnderline(app: QApplication, monkeypatch) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testHighlightingNotUndoable(app: QApplication) -> None:
     """Setting text with underlined words leaves no undo command behind."""
     widget = PyRaya()
@@ -206,6 +212,7 @@ def testHighlightingNotUndoable(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testUnderlinesAreExactlyTheUnknownWidgetWordRuns(app: QApplication) -> None:
     """The spell pass segments with the widget's one word-run mechanism.
 

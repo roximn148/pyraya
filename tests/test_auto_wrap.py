@@ -412,6 +412,7 @@ def testMultiLineSelectionGetsASinglePair(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLandingAtBoundaryKeepsTheOverlayClosed(app: QApplication) -> None:
     """A landing beside a boundary mark stays quiet: no overlay appears."""
     widget = PyRaya()
@@ -430,6 +431,7 @@ def testLandingAtBoundaryKeepsTheOverlayClosed(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testLandingOnWordStartActivatesTheOverlay(app: QApplication) -> None:
     """A landing on a following word activates the overlay, as a cursor move."""
     widget = PyRaya()

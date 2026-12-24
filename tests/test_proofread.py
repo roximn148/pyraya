@@ -40,6 +40,7 @@ def app() -> Generator[QCoreApplication | QApplication]:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSegmentPhraseWrapperSplitsRunTogetherWords(app: QApplication) -> None:
     """The engine wrapper exposes RomanAlfaz.segmentWords at distance 0."""
     engine = _sharedEngine.engine()
@@ -53,6 +54,7 @@ def testSegmentPhraseWrapperSplitsRunTogetherWords(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSegmentPhraseWrapperNoneWhenUnavailable(app: QApplication) -> None:
     """An unavailable engine reports no segmentation."""
     engine = RomanInputEngine()
@@ -62,6 +64,7 @@ def testSegmentPhraseWrapperNoneWhenUnavailable(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestArabicTiersLooksUpTheArabicDictionary(app: QApplication) -> None:
     """The wrapper routes Arabic-script input through the ARABIC pathway."""
     engine = _sharedEngine.engine()
@@ -83,6 +86,7 @@ def testSuggestArabicTiersLooksUpTheArabicDictionary(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testSuggestArabicTiersNoneWhenUnavailable(app: QApplication) -> None:
     """An unavailable engine reports no suggestions."""
     engine = RomanInputEngine()
@@ -108,6 +112,7 @@ def testHasErrorsIsFalseOnFreshWidget(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testHighlighterSetsHasErrorsWhenUnknownWordIsUnderlined(app: QApplication) -> None:
     """The highlighter sets hasErrors True and notifies once on a real flip."""
     widget = PyRaya()
@@ -119,6 +124,7 @@ def testHighlighterSetsHasErrorsWhenUnknownWordIsUnderlined(app: QApplication) -
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testHasErrorsStaysFalseForKnownOrNativeOrSpellCheckOff(app: QApplication) -> None:
     """Only an underlined (RomanUrdu, spell-checked) unknown word raises it."""
     known = PyRaya()
@@ -182,6 +188,7 @@ def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadMenuEntriesAndGating(app: QApplication) -> None:
     """Proofread word / document and the restored "Add to dictionary" appear per
     gate; "Add to dictionary" shares the "Proofread word" gate (spell check on +
@@ -221,6 +228,7 @@ def testProofreadMenuEntriesAndGating(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadMenuRespectsNativeAndSelectionGates(app: QApplication) -> None:
     """Native-tagged and whitespace/Latin cursors offer no proofread word."""
     widget = PyRaya()
@@ -238,6 +246,7 @@ def testProofreadMenuRespectsNativeAndSelectionGates(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadSectionSeparatorAndOrder(app: QApplication) -> None:
     """The proofread section forms one block: a separator precedes it, and
     "Add to dictionary" precedes "Proofread word", which precedes "Proofread
@@ -284,6 +293,7 @@ def testProofreadSectionSeparatorAndOrder(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadCandidatesUseSpellCheckScopeInOrder(app: QApplication) -> None:
     """Candidates are unknown RomanUrdu word runs in document order only."""
     widget = PyRaya()
@@ -296,6 +306,7 @@ def testProofreadCandidatesUseSpellCheckScopeInOrder(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadDocumentZeroCandidatesClearsFlagWithoutOpening(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -316,6 +327,7 @@ def testProofreadDocumentZeroCandidatesClearsFlagWithoutOpening(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadDocumentOpensDialogWithCollectedItems(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -339,6 +351,7 @@ def testProofreadDocumentOpensDialogWithCollectedItems(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testContextMenuDoesNotCollectProofreadCandidates(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -357,6 +370,7 @@ def testContextMenuDoesNotCollectProofreadCandidates(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadDocumentMenuActionTriggersSweep(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -377,6 +391,7 @@ def testProofreadDocumentMenuActionTriggersSweep(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadCommitPreservesExplicitRegionTag(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -397,6 +412,7 @@ def testProofreadCommitPreservesExplicitRegionTag(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadWordMenuOpensSingleItem(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -420,6 +436,7 @@ def testProofreadWordMenuOpensSingleItem(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadCommitAppliesQueuedChangesAsOneUndo(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -451,6 +468,7 @@ def testProofreadCommitAppliesQueuedChangesAsOneUndo(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadCommitAllResolvedClearsFlag(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -473,6 +491,7 @@ def testProofreadCommitAllResolvedClearsFlag(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadCancelDiscardsQueue(app: QApplication, monkeypatch: pytest.MonkeyPatch) -> None:
     """Cancel drops queued changes: the document and undo stack stay untouched."""
     widget = PyRaya()
@@ -490,6 +509,7 @@ def testProofreadCancelDiscardsQueue(app: QApplication, monkeypatch: pytest.Monk
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadLearnBypassesTheHandlerAndLearnsDirectly(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -525,6 +545,7 @@ def testProofreadLearnBypassesTheHandlerAndLearnsDirectly(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadLearnLandsTheBoxTextDirectly(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -562,6 +583,7 @@ def testProofreadLearnLandsTheBoxTextDirectly(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadDialogGetsEditorFontAtCreation(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -588,6 +610,7 @@ def testProofreadDialogGetsEditorFontAtCreation(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testOpenProofreadDialogFollowsALiveFontChange(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -611,6 +634,7 @@ def testOpenProofreadDialogFollowsALiveFontChange(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadDialogCascadeDoesNotActivateTheOverlay(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -643,6 +667,7 @@ def testProofreadDialogCascadeDoesNotActivateTheOverlay(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadDialogIsDeletedAfterClose(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,6 +693,7 @@ def testProofreadDialogIsDeletedAfterClose(
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEngineHostSplitPhraseForwardsToTheEngine(app: QApplication) -> None:
     """The host forwards splitPhrase to the engine wrapper."""
     host = EngineProofreadHost(_sharedEngine.engine(), learn=lambda word: None)
@@ -676,6 +702,7 @@ def testEngineHostSplitPhraseForwardsToTheEngine(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEngineHostIsKnownForwardsToTheEngine(app: QApplication) -> None:
     """The host forwards isKnown to the engine wrapper."""
     host = EngineProofreadHost(_sharedEngine.engine(), learn=lambda word: None)
@@ -684,6 +711,7 @@ def testEngineHostIsKnownForwardsToTheEngine(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEngineHostSuggestionsMapArabicTextAndTier(app: QApplication) -> None:
     """The host maps each (suggestion, tier) pair to a SuggestionOption."""
     engine = _sharedEngine.engine()
@@ -700,6 +728,7 @@ def testEngineHostSuggestionsMapArabicTextAndTier(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEngineHostLearnGatesOnTheFunnelResult(app: QApplication) -> None:
     """The funnel's result gates the boolean; exactly one call per learn."""
     calls: list[str] = []
@@ -716,6 +745,7 @@ def testEngineHostLearnGatesOnTheFunnelResult(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testEngineHostDegradesGracefullyWhenUnavailable(app: QApplication) -> None:
     """An unavailable engine degrades through the engine wrappers' guards."""
     engine = RomanInputEngine()
@@ -800,6 +830,7 @@ def testContextAroundStopsAtParagraphEdges(app: QApplication) -> None:
 
 
 # ******************************************************************************
+@pytest.mark.engine
 def testProofreadDialogReceivesContextsPositionally(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
