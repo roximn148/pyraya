@@ -160,6 +160,17 @@ def testAlignTokensNoneSplitIsAllLocked() -> None:
 
 
 # ******************************************************************************
+def testAlignTokensNoneSplitDropsTrailingWhitespace() -> None:
+    """The None branch drops a trailing whitespace run like the split branch:
+    the gap invariant holds and previewText does not raise."""
+    words, gaps = alignTokens("run fox ", None)
+    assert words == ["run", "fox"]
+    assert len(gaps) == len(words) - 1  # the documented invariant
+    assert [g.kind for g in gaps] == [SpaceTokenKind.LOCKED]
+    assert previewText(words, gaps) == "run fox"  # no ValueError
+
+
+# ******************************************************************************
 def testPreviewTextHonoursInsertOnlyStates() -> None:
     """LOCKED always renders; INSERTED renders when on, merges when off."""
     locked = SpaceToken(SpaceTokenKind.LOCKED, False, " ")

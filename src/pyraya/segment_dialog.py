@@ -215,6 +215,7 @@ def alignTokens(original: str, split: str | None) -> tuple[list[str], list[Space
     if split is None:
         words: list[str] = []
         lockedGaps: list[SpaceToken] = []
+        pending: SpaceToken | None = None
         i = 0
         n = len(original)
         while i < n:
@@ -222,12 +223,19 @@ def alignTokens(original: str, split: str | None) -> tuple[list[str], list[Space
                 start = i
                 while i < n and original[i].isspace():
                     i += 1
-                if words:
-                    lockedGaps.append(SpaceToken(SpaceTokenKind.LOCKED, True, original[start:i]))
+                # Buffer the run; it commits only when a word follows, so a
+                # trailing run is dropped (mirrors the split branch).
+                pending = SpaceToken(SpaceTokenKind.LOCKED, True, original[start:i])
                 continue
             start = i
             while i < n and not original[i].isspace():
                 i += 1
+            # A pending gap commits only when a word follows it; a leading
+            # gap is dropped (Phase 1 phrases carry no edge whitespace).
+            if pending is not None:
+                if words:
+                    lockedGaps.append(pending)
+                pending = None
             words.append(original[start:i])
         return words, lockedGaps
 
