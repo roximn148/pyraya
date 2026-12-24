@@ -2016,10 +2016,10 @@ class PyRaya(QPlainTextEdit):
         """The learn/proofread candidate span under the cursor.
 
         ``None`` when the cursor has a selection, when there is no word run,
-        or when the engine already knows the word. The word is the maximal
-        Arabic run :meth:`_wordUnderCursor` returns — entirely
-        RomanUrdu-resolved, so the same candidate logic the spell-check
-        pass computes.
+        when the engine is unavailable, or when the engine already knows the
+        word. The word is the maximal Arabic run :meth:`_wordUnderCursor`
+        returns — entirely RomanUrdu-resolved, so the same candidate logic
+        the spell-check pass computes.
         """
         if self.textCursor().hasSelection():
             return None
@@ -2030,7 +2030,13 @@ class PyRaya(QPlainTextEdit):
         block = self.document().findBlock(start)
         base = block.position()
         text = block.text()[start - base : end - base]
-        if self._ensureEngine().hasWord(text):
+        engine = self._ensureEngine()
+        # Mirror the highlighter's available guard: with no dictionary
+        # ``hasWord`` is False for every word, which would offer the
+        # learn/proofread entries over all of them.
+        if not engine.available:
+            return None
+        if engine.hasWord(text):
             return None
         return (start, end, text)
 

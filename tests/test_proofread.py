@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QWidget,
 )
+from romanalfaz import DictionaryNotFoundError
 
 from pyraya import PyRaya, RegionType
 from pyraya.pyraya_widget import _ContextCharBudget, _contextSide, _whitespaceWords
@@ -226,6 +227,36 @@ def testProofreadMenuEntriesAndGating(app: QApplication) -> None:
     assert "Proofread word" not in labels
     assert "Proofread document" not in labels
     assert "Add to dictionary" not in labels
+
+
+# ******************************************************************************
+def testMenuOmitsWordEntriesWhenTheEngineIsUnavailable(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unavailable engine keeps the word-level menu entries inert.
+
+    ``hasWord`` returns False when the dictionary is missing, so every word
+    would read as unknown and the menu would offer "Add to dictionary" /
+    "Proofread word" over all of them. Mirroring the highlighter's
+    ``available`` guard, the candidate gate refuses instead — the entries
+    stay hidden (and ``hasErrors`` never latches, so the document entry is
+    absent too).
+    """
+
+    def _missing(self, vocabularies=None, includeBuiltIn=True):
+        raise DictionaryNotFoundError("missing")
+
+    class _Missing:
+        __init__ = _missing
+
+    monkeypatch.setattr("pyraya.roman_input.RomanAlfaz", _Missing)
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    _moveCursor(widget, 6)  # inside the (would-be) unknown word
+    labels = _menuLabels(widget)
+    assert "Add to dictionary" not in labels
+    assert "Proofread word" not in labels
+    assert widget.hasErrors is False
 
 
 # ******************************************************************************
