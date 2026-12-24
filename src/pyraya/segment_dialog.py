@@ -969,7 +969,8 @@ class SegmentPreviewWidget(QWidget):
                 is zero-length at its boundary (``start == end``). Each span's
                 ``kind`` drives the marker shape drawn for the gap.
             unknownSpans: the character spans of the unknown words; each gets a
-                wavy spell-check underline in the palette's underline colour.
+                wavy spell-check underline in the stop's ``spellUnderline``
+                colour.
             showSuggested: whether the suggested-space markers draw at all
                 (spec §6.2). ``False`` hides every INSERTED marker for a clean
                 original view — the LOCKED dots still draw.
@@ -1227,11 +1228,13 @@ class SegmentPreviewWidget(QWidget):
     def paintEvent(self, _event: QPaintEvent) -> None:
         """Draw the surface, then the run: the gap markers, then the text.
 
-        The surface is the reference's editable-surface scheme: a white panel
-        with a visible border, so the preview reads as the editable text
-        surface (the Original Text field reads as the recessed read-only
-        one). The frame paints on the widget's outermost pixels as a
-        fillRect frame — crisp at any scroll offset.
+        The surface is the input-surface contract the main editor shares:
+        the palette's ``Base`` role carries the panel, with the stop's
+        visible border around it (the Original Text field reads as the
+        recessed read-only one). The run's ink is the stop's ``ink`` token
+        — the main editor's main-script ink. The frame paints on the
+        widget's outermost pixels as a fillRect frame — crisp at any scroll
+        offset.
 
         The zero-margin, single-block document places the run at the origin,
         so the layout draws at ``(0, 0)`` shifted left by the horizontal
@@ -1243,7 +1246,7 @@ class SegmentPreviewWidget(QWidget):
         theme = resolveTheme(self.palette())
         painter = QPainter(self)
         rect = self.rect()
-        painter.fillRect(rect, theme.proofread.previewBackground)
+        painter.fillRect(rect, self.palette().color(QPalette.ColorRole.Base))
         # The accepted marker: the shown phrase's accepted flag swaps the
         # panel's border for the 2px accepted green; the plain thin border
         # otherwise. Paint-only — the frame draws inside the widget's rect,
@@ -1267,10 +1270,11 @@ class SegmentPreviewWidget(QWidget):
             if layout is not None:
                 self._paintGapMarkers(painter, layout, y, offset)
                 # ``QTextLayout.draw`` paints the run in the painter's current
-                # pen colour, so reset it to the window text colour — the last
-                # space glyph may have left the pen as ``NoPen`` (the locked
-                # dot) or a kind colour, which would swallow or tint the text.
-                painter.setPen(QPen(self.palette().color(QPalette.ColorRole.WindowText)))
+                # pen colour, so reset it to the stop's ink — the main editor's
+                # main-script ink — the last space glyph may have left the pen
+                # as ``NoPen`` (the locked dot) or a kind colour, which would
+                # swallow or tint the text.
+                painter.setPen(QPen(theme.ink))
                 layout.draw(painter, QPointF(0.0, y) + offset)
                 y += layout.boundingRect().height()
             block = block.next()

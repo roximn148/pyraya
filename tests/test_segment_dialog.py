@@ -698,16 +698,21 @@ def testOriginalFieldCarriesTheReadOnlyScheme(app: QApplication) -> None:
 
 # ******************************************************************************
 def testPreviewPaintsTheEditableSurface(app: QApplication) -> None:
-    """The preview reads as the editable text surface per the reference: a
-    white panel with a visible border around it."""
+    """The preview paints the palette's Base surface — the input-surface
+    contract the main editor shares — with the stop's visible border."""
     preview = SegmentPreviewWidget()
     preview.resize(300, 60)
     preview.setRender("aaa", [], [])
+    # A distinctive Base (lightness 0.85 — still the light stop): the panel
+    # must follow the palette, not a fixed value.
+    tweaked = QPalette(preview.palette())
+    tweaked.setColor(QPalette.ColorRole.Base, QColor(0xC8, 0xD8, 0xE8))
+    preview.setPalette(tweaked)
     image = preview.grab().toImage()
-    # Inside the border, away from the centred text: the white panel.
-    assert _pixelClose(image, 6, 6, LightStop.proofread.previewBackground)
+    # Inside the border, away from the centred text: the palette's Base.
+    assert _pixelClose(image, 6, 6, QColor(0xC8, 0xD8, 0xE8))
     assert _pixelClose(
-        image, image.width() - 7, image.height() - 7, LightStop.proofread.previewBackground
+        image, image.width() - 7, image.height() - 7, QColor(0xC8, 0xD8, 0xE8)
     )
     # The edge: the visible border.
     assert _pixelClose(image, 0, image.height() // 2, LightStop.proofread.previewBorder)
@@ -729,7 +734,7 @@ def testPreviewOutlineSwapsWithTheAcceptedMarker(app: QApplication) -> None:
     assert _pixelClose(image, 0, edgeY, LightStop.proofread.tokenInserted)
     # The 2px frame: the second pixel is green, the third is the panel.
     assert _pixelClose(image, 1, edgeY, LightStop.proofread.tokenInserted)
-    assert _pixelClose(image, 2, edgeY, LightStop.proofread.previewBackground)
+    assert _pixelClose(image, 2, edgeY, preview.palette().color(QPalette.ColorRole.Base))
     preview.setAcceptedMarker(False)
     image = preview.grab().toImage()
     assert _pixelClose(image, 0, edgeY, LightStop.proofread.previewBorder)
@@ -750,8 +755,29 @@ def testPreviewRendersTheTextItself(app: QApplication) -> None:
         [],
     )
     image = preview.grab().toImage()
-    text_color = preview.palette().color(QPalette.ColorRole.WindowText)
-    assert _imageHasColor(image, text_color), "preview text not rendered"
+    # The run's ink is the stop's ink token — the main editor's main-script
+    # ink. Tolerance 4 separates the ink core from the stale palette-ink AA
+    # ramp (probed 2026-12-24: 0 ramp pixels within 4 of #1F2937).
+    assert _imageHasColor(image, LightStop.ink, tolerance=4), "preview text not rendered"
+
+
+# ******************************************************************************
+def testPreviewFollowsTheDarkPalette(app: QApplication) -> None:
+    """The preview is an input surface like the main editor: the dark
+    palette's Base carries the panel and the stop's ink token carries the
+    run — the inverse of the historic light-ink-on-white-paper pairing."""
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [], [])
+    preview.setPalette(_darkPalette())
+    image = preview.grab().toImage()
+    # The panel: the palette's Base (the historic white panel fails here —
+    # probed 2026-12-24: the pre-fix pixel at (6, 6) is #ffffff).
+    assert _pixelClose(image, 6, 6, QColor(0x23, 0x23, 0x23))
+    # The run: the dark stop's ink token. Tolerance 4 excludes the stale
+    # WindowText #DFDFDF (per-channel differences 6/8/12) — only genuine
+    # ink-core pixels match.
+    assert _imageHasColor(image, DarkStop.ink, tolerance=4), "dark ink missing"
 
 
 # ******************************************************************************

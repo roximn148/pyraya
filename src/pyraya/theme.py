@@ -49,10 +49,9 @@ class ProofreadTokens:
             field's phrase — the surrounding words recede toward the field
             background (lighter than :attr:`originalFieldText` on the light
             stop, darker on the dark one) so the phrase reads as the focus.
-        previewBackground: The preview's editable-paper background.
         previewBorder: The preview surface's border.
         toggleKnob: The toggle switch's sliding knob — white in both stops,
-            a component surface like the editable-paper preview.
+            a component surface.
     """
 
     tierExact: QColor
@@ -66,7 +65,6 @@ class ProofreadTokens:
     originalFieldBorder: QColor
     originalFieldText: QColor
     originalFieldContextText: QColor
-    previewBackground: QColor
     previewBorder: QColor
     toggleKnob: QColor
 
@@ -204,7 +202,6 @@ LightStop: ThemeTokens = ThemeTokens(
         originalFieldBorder=QColor(0xCC, 0xCC, 0xCC),
         originalFieldText=QColor(0x55, 0x55, 0x55),
         originalFieldContextText=QColor(0xA3, 0xA3, 0xA3),
-        previewBackground=QColor(0xFF, 0xFF, 0xFF),
         previewBorder=QColor(0x9E, 0x9E, 0x9E),
         toggleKnob=QColor(0xFF, 0xFF, 0xFF),
     ),
@@ -260,7 +257,6 @@ DarkStop: ThemeTokens = ThemeTokens(
         originalFieldBorder=QColor(0x3A, 0x3F, 0x4B),
         originalFieldText=QColor(0x9C, 0xA3, 0xAF),
         originalFieldContextText=QColor(0x6B, 0x72, 0x80),
-        previewBackground=QColor(0xFF, 0xFF, 0xFF),  # editable paper stays white
         previewBorder=QColor(0x6B, 0x72, 0x80),  # mid grey (gutterText hue)
         toggleKnob=QColor(0xFF, 0xFF, 0xFF),
     ),

@@ -172,7 +172,6 @@ def testLightStopProofreadTokensHoldTheRetunedPalette(app: QApplication) -> None
     assert proofread.originalFieldContextText.lightnessF() > (
         proofread.originalFieldText.lightnessF()
     )
-    assert proofread.previewBackground == QColor(0xFF, 0xFF, 0xFF)
     assert proofread.previewBorder == QColor(0x9E, 0x9E, 0x9E)
     assert proofread.toggleKnob == QColor(0xFF, 0xFF, 0xFF)  # the knob stays white in both stops
 
@@ -197,7 +196,6 @@ def testDarkStopProofreadTokensHoldTheFirstGuesses(app: QApplication) -> None:
     assert proofread.originalFieldContextText.lightnessF() < (
         proofread.originalFieldText.lightnessF()
     )
-    assert proofread.previewBackground == QColor(0xFF, 0xFF, 0xFF)  # editable paper stays white
     assert proofread.previewBorder == QColor(0x6B, 0x72, 0x80)  # mid grey (gutterText hue)
     assert proofread.toggleKnob == QColor(0xFF, 0xFF, 0xFF)  # the knob stays white in both stops
 
