@@ -514,9 +514,9 @@ edit, no `regionsChanged`.
 Two stops are shipped: a light stop (the palette PyRaya has always painted,
 retuned in place) and a dark stop. The stop is chosen
 by the palette's `Base` role's lightness — below 0.5 the dark stop, at or
-above the light stop. The suggestion panel's background is re-derived from
-the palette's own `Base`, so the opaque panel matches the document it floats
-over under either theme.
+above the light stop. The suggestion panel's background is resolved from the
+palette's own `Base` at paint time, so the opaque panel matches the document
+it floats over under either theme.
 
 `setRegionColor(kind, color)` pins that kind's tint: a later palette change
 no longer repoints it. Host-installed highlighter rules (`setRules`,
@@ -535,7 +535,7 @@ overlay metrics and placement, gutter) can be exercised live.
 pyraya/
 ├── pyproject.toml            # project metadata and tool configs
 ├── uv.lock                   # pinned dependencies
-├── LICENSE                   # MIT
+├── LICENSE.txt               # MIT
 ├── AGENTS.md                 # behavior contracts and test conventions
 ├── src/
 │   └── pyraya/
@@ -565,5 +565,5 @@ public surface.
 
 ## License
 
-PyRaya is MIT licensed; see `LICENSE`. It is written by RoXimn and runs on
+PyRaya is MIT licensed; see `LICENSE.txt`. It is written by RoXimn and runs on
 PySide6 with romanalfaz behind the roman-input features.
