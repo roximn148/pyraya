@@ -1709,10 +1709,21 @@ def testLearnButtonSitsRightOfTheEditBox(app: QApplication) -> None:
 
 # ******************************************************************************
 def testManualEditInnerTextIsLeftAligned(app: QApplication) -> None:
-    """The box is fully LTR: no right alignment (QLineEdit's default is left)."""
+    """The box pins absolute-left alignment: script text lands physically left.
+
+    ``AlignAbsolute`` makes the alignment ignore the paragraph's direction, so
+    pure Urdu content — which Qt would otherwise mirror to the right edge of
+    the LTR field — renders at the box's left edge (probed on Qt 6.12 with
+    the real demo fonts); Latin and mixed content are unaffected. The
+    accepted trade-off: while typing pure RTL content the caret pins at the
+    clipped left edge, and a click repositions it.
+    """
     dialog = _dialog(SAMPLE)
     edit = _child(dialog, QLineEdit, "manualEdit")
-    assert not edit.alignment() & Qt.AlignmentFlag.AlignRight
+    alignment = edit.alignment()
+    assert alignment & Qt.AlignmentFlag.AlignLeft
+    assert alignment & Qt.AlignmentFlag.AlignAbsolute
+    assert not alignment & Qt.AlignmentFlag.AlignRight
 
 
 # ******************************************************************************

@@ -1759,12 +1759,25 @@ class ProofreadSegmentDialog(QDialog):
 
         # Row 3 — Manual Edit: the box, with the Learn Word button on the
         # right. The box is fully LTR: it inherits the group's direction and
-        # QLineEdit's default left alignment — no RTL directive.
+        # pins absolute-left alignment — no RTL directive.
         manualField = QWidget(self._unknownGroup)
         manualFieldLayout = QHBoxLayout(manualField)
         manualFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._manualEdit = QLineEdit(self._unknownGroup)
         self._manualEdit.setObjectName("manualEdit")
+        # Absolute-left alignment: the alignment ignores the paragraph's
+        # direction, so pure Urdu content — which Qt would otherwise mirror
+        # to the right edge of the LTR field (an RTL paragraph placed with
+        # plain AlignLeft renders right, probed) — lands at the box's left
+        # edge. The accepted trade-off: while typing pure RTL content the
+        # caret pins at the clipped left edge; a click repositions it.
+        # AlignVCenter rides along because setAlignment replaces the whole
+        # flag set.
+        self._manualEdit.setAlignment(
+            Qt.AlignmentFlag.AlignLeft
+            | Qt.AlignmentFlag.AlignAbsolute
+            | Qt.AlignmentFlag.AlignVCenter
+        )
         manualFieldLayout.addWidget(self._manualEdit)
         self._learnButton = QPushButton("+ Learn Word", self._unknownGroup)
         self._learnButton.setObjectName("learnButton")
