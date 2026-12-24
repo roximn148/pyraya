@@ -257,10 +257,12 @@ reach the document. Inside, each phrase is reviewed in two steps:
    switch applies them all at once, and clicking a marker toggles a single
    one. Segmentation only inserts — it never removes a space.
 2. **Spell check** — the unknown words of the segmented text, one at a
-   time: pick a suggestion pill (it applies immediately), put the current
-   word back with the Word pill (which also copies it into Manual Edit), or
-   type your own into Manual Edit and press **+ Learn Word**, which
-   teaches the word to the dictionary and substitutes it into the phrase.
+   time, each arriving in all three places at once: the Word pill, the
+   suggestion pills, and the Manual Edit box (seeded with the word
+   itself). Pick a suggestion pill (it applies immediately), put the
+   current word back with the Word pill, or edit the box and press
+   **+ Learn Word**, which teaches the word straight to the dictionary —
+   no dialog opens — and substitutes it into the phrase.
 
 "Accept Phrase" fixes the current phrase and moves on; "Reset Phrase"
 restores it; Prev/Next stop at the ends of the list. "Commit All" enables
@@ -304,12 +306,14 @@ to give document offsets. Both only read: no edit, no undo step.
 
 ## Learn a word
 
-Words the dictionary does not know can be added to it. Right-click an
-unknown word in a Roman Urdu region, choose "Proofread word", and press
-"+ Learn Word" inside the dialog; or commit the `+ [..]` row in the
-suggestion list. Either way the learn dialog's field opens holding the word
-being learned, so OK is live at once. A live roman preview sits under it,
-and OK is enabled only while the field holds a mappable word. Accepting
+Words the dictionary does not know can be added to it. Inside the
+proofread dialog, "+ Learn Word" teaches the word straight to the
+dictionary — no dialog opens — and substitutes it into the phrase; a
+word that cannot be mapped is refused with inline feedback. Or commit
+the `+ [..]` row in the roman-input suggestion list: that opens the
+learn dialog, its field holding the word being learned, so OK is live
+at once. A live roman preview sits under it, and OK is enabled only
+while the field holds a mappable word. Accepting
 adds the word to the dictionary
 — its underline clears, and it becomes suggestable from roman input;
 cancelling writes nothing at all and adds nothing, so the word under the
@@ -320,8 +324,9 @@ The dictionary is shared by every widget in the process, so a word
 learned in one editor is known to all of them. Saving it to disk is the
 host application's job: it polls `localDictionary().isModified()` and
 calls `Vocabulary.save` on the shared Vocabulary — PyRaya never writes
-the file. A host can replace the dialog with its own through
-`setAddWordHandler`, and each successful learn emits `wordAdded`:
+the file. A host can replace the learn dialog with its own through
+`setAddWordHandler` (the `+ [..]` row; the proofread dialog's Learn
+Word always adds directly), and each successful learn emits `wordAdded`:
 
 ```python
 if editor.localDictionary().isModified():
