@@ -38,7 +38,6 @@ from PySide6.QtWidgets import (
 from pyraya.segment_dialog import (
     _PREVIEW_FONT_SCALE,
     GapSpan,
-    MockProofreadHost,
     ProofreadHost,
     ProofreadSegmentDialog,
     SegmentPreviewWidget,
@@ -64,6 +63,54 @@ def app() -> Generator[QCoreApplication | QApplication]:
     app = QApplication.instance() or QApplication([])
     yield app
     app.quit()
+
+
+# ******************************************************************************
+# The seam's test double — Phase 1's fake parent, moved out of the production
+# module (Phase 2's widget passes the engine-backed adapter instead).
+# ******************************************************************************
+_MOCK_KNOWN = frozenset({"dogs", "loudly", "mail", "email", "run", "fox"})
+_MOCK_SUGGESTIONS: dict[str, tuple[SuggestionOption, ...]] = {
+    "bark": (
+        SuggestionOption("bark", 0),
+        SuggestionOption("barked", 1),
+        SuggestionOption("barge", 2),
+    ),
+}
+_MOCK_SPLITS: dict[str, str] = {
+    "dogsbark loudly": "dogs bark loudly",  # inserted space between dogs/bark
+}
+
+
+class MockProofreadHost:
+    """A :class:`ProofreadHost` over fixture data — the seam's test double.
+
+    Attributes:
+        learned: every word passed to :meth:`learn`, in order.
+    """
+
+    def __init__(self) -> None:
+        """Start from a private copy of the fixture's known words."""
+        self._known = set(_MOCK_KNOWN)
+        self.learned: list[str] = []
+
+    def splitPhrase(self, text: str) -> str | None:
+        """Return the fixture's hard-coded split outcome, or `None`."""
+        return _MOCK_SPLITS.get(text)
+
+    def isKnown(self, word: str) -> bool:
+        """Whether *word* is in this host's known set."""
+        return word in self._known
+
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
+        """Return the fixture's suggestions for *word* (empty when unmapped)."""
+        return _MOCK_SUGGESTIONS.get(word, ())
+
+    def learn(self, text: str) -> bool:
+        """Record *text*, mark it known (instance-level), and succeed."""
+        self.learned.append(text)
+        self._known.add(text)
+        return True
 
 
 # ******************************************************************************
@@ -726,8 +773,14 @@ def _dialog(
     host: ProofreadHost | None = None,
     contexts: Sequence[tuple[str, str]] | None = None,
 ) -> ProofreadSegmentDialog:
-    """Build a segment dialog over the mock host (house helper pattern)."""
-    return ProofreadSegmentDialog(items, host, contexts=contexts)
+    """Build a segment dialog over the mock host (house helper pattern).
+
+    The dialog requires a host, so the helper supplies the mock when the
+    caller passes none (the production widget passes the engine adapter).
+    """
+    return ProofreadSegmentDialog(
+        items, host if host is not None else MockProofreadHost(), contexts=contexts
+    )
 
 
 SAMPLE: list[str] = ["dogsbark loudly", "e mail", "run fox"]
@@ -735,7 +788,8 @@ SAMPLE: list[str] = ["dogsbark loudly", "e mail", "run fox"]
 
 # ******************************************************************************
 def testDialogTitleDefaultsAndCounter(app: QApplication) -> None:
-    """Title 'Proofread Text'; the mock host is the default; the counter reads."""
+    """Title 'Proofread Text'; the host is wired (the helper supplies the mock);
+    the counter reads."""
     dialog = _dialog(SAMPLE)
     assert dialog.windowTitle() == "Proofread Text"
     assert isinstance(dialog.host, MockProofreadHost)

@@ -3,13 +3,12 @@
 # ******************************************************************************
 """The phrase-centric, two-step proofreading segment dialog.
 
-Phase 1 builds the dialog's UI and interaction model against an embedded mock
-host (`MockProofreadHost`) carrying fake data. The `ProofreadHost` protocol is
-the separation plane between the dialog and everything Phase 2 will need from
-the parent (document, engine, learn funnel); Phase 2 maps the seam onto the
-real engine and document. The dialog is pure UI with respect to the document:
-it produces the accepted corrections and the host applies them once. This
-module imports nothing from the engine — only the seam.
+The `ProofreadHost` protocol is the separation plane between the dialog and
+everything it needs from the parent (document, engine, learn funnel); the
+widget maps the seam onto the real engine and document with an engine-backed
+adapter. The dialog is pure UI with respect to the document: it produces the
+accepted corrections and the host applies them once. This module imports
+nothing from the engine — only the seam.
 """
 
 from collections.abc import Sequence
@@ -107,9 +106,8 @@ class SpaceToken:
 class ProofreadHost(Protocol):
     """The separation plane between the dialog and its parent.
 
-    Phase 1 is served by `MockProofreadHost`; Phase 2 replaces it with the
-    engine-backed adapter. The dialog talks only to this protocol — never to
-    the engine or the document directly.
+    The widget serves it with the engine-backed adapter; the dialog talks only
+    to this protocol — never to the engine or the document directly.
     """
 
     def splitPhrase(self, text: str) -> str | None:
@@ -156,51 +154,6 @@ class ProofreadHost(Protocol):
             True when the word was learned, False otherwise.
         """
         ...
-
-
-# ******************************************************************************
-_MOCK_KNOWN = frozenset({"dogs", "loudly", "mail", "email", "run", "fox"})
-_MOCK_SUGGESTIONS: dict[str, tuple[SuggestionOption, ...]] = {
-    "bark": (
-        SuggestionOption("bark", 0),
-        SuggestionOption("barked", 1),
-        SuggestionOption("barge", 2),
-    ),
-}
-_MOCK_SPLITS: dict[str, str] = {
-    "dogsbark loudly": "dogs bark loudly",  # inserted space between dogs/bark
-}
-
-
-class MockProofreadHost:
-    """A :class:`ProofreadHost` over fixture data — Phase 1's fake parent.
-
-    Attributes:
-        learned: every word passed to :meth:`learn`, in order.
-    """
-
-    def __init__(self) -> None:
-        """Start from a private copy of the fixture's known words."""
-        self._known = set(_MOCK_KNOWN)
-        self.learned: list[str] = []
-
-    def splitPhrase(self, text: str) -> str | None:
-        """Return the fixture's hard-coded split outcome, or `None`."""
-        return _MOCK_SPLITS.get(text)
-
-    def isKnown(self, word: str) -> bool:
-        """Whether *word* is in this host's known set."""
-        return word in self._known
-
-    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
-        """Return the fixture's suggestions for *word* (empty when unmapped)."""
-        return _MOCK_SUGGESTIONS.get(word, ())
-
-    def learn(self, text: str) -> bool:
-        """Record *text*, mark it known (instance-level), and succeed."""
-        self.learned.append(text)
-        self._known.add(text)
-        return True
 
 
 # ******************************************************************************
@@ -1472,7 +1425,7 @@ class ProofreadSegmentDialog(QDialog):
     def __init__(
         self,
         items: Sequence[str],
-        host: ProofreadHost | None = None,
+        host: ProofreadHost,
         parent: QWidget | None = None,
         contexts: Sequence[tuple[str, str]] | None = None,
     ) -> None:
@@ -1483,8 +1436,8 @@ class ProofreadSegmentDialog(QDialog):
                 never sees document positions. An empty sequence opens
                 gracefully (Review Focus 1): no phrases, nav and Commit
                 disabled.
-            host: the separation-plane instance; defaults to a fresh
-                :class:`MockProofreadHost` (Phase 1's fake parent).
+            host: the separation-plane instance, required — the dialog
+                reviews through it (splitting, lookups, suggestions, learn).
             parent: the optional parent widget. When given, the dialog takes
                 the parent's font at creation (Phase 2's propagation hook).
             contexts: optional per-phrase ``(prefix, postfix)`` context
@@ -1499,7 +1452,7 @@ class ProofreadSegmentDialog(QDialog):
         self.setWindowTitle("Proofread Text")
         if parent is not None:
             self.setFont(parent.font())
-        self.host: ProofreadHost = host if host is not None else MockProofreadHost()
+        self.host = host
         self._phraseStates: list[ProofreadPhrase] = [
             self._buildState(original) for original in items
         ]
