@@ -879,6 +879,37 @@ def testWordRowReservesItsHeightAgainstReflow(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testOriginalFieldOutlinesTheAcceptedPhrase(app: QApplication) -> None:
+    """The Original Text field carries the accepted-green outline while the
+    shown phrase is accepted, and clears with the flag."""
+    dialog = _dialog(SAMPLE)
+    field = _child(dialog, QLineEdit, "originalEdit")
+    green = _PALETTE.tokenInserted.name()
+    # fresh phrase: no outline
+    assert green not in field.styleSheet()
+    # accept phrase 0 -> advances to phrase 1 (unaccepted): no outline there
+    _child(dialog, QPushButton, "acceptButton").click()
+    assert green not in field.styleSheet()
+    # navigate back to phrase 0: accepted -> the outline
+    _child(dialog, QPushButton, "navPrev").click()
+    assert green in field.styleSheet()
+    # Reset Phrase clears the flag: the outline clears too
+    _child(dialog, QPushButton, "resetButton").click()
+    assert green not in field.styleSheet()
+
+
+# ******************************************************************************
+def testOriginalFieldReservesItsHeightAgainstTheOutline(app: QApplication) -> None:
+    """The field's height reservation covers the outlined state, so the
+    outline never reflows the form below it."""
+    dialog = _dialog(SAMPLE)
+    field = _child(dialog, QLineEdit, "originalEdit")
+    outlined = QLineEdit()
+    outlined.setStyleSheet(f"border: 2px solid {_PALETTE.tokenInserted.name()};")
+    assert field.minimumHeight() >= max(outlined.sizeHint().height(), field.sizeHint().height())
+
+
+# ******************************************************************************
 def testPillAppliesImmediatelySeedsBoxAndTicks(app: QApplication) -> None:
     """A pill click applies at once, seeds the box, keeps its tick, and leaves the row."""
     dialog = _dialog(SAMPLE)  # 'bark' unknown; suggestions bark/barked/barge

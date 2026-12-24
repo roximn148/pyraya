@@ -452,6 +452,17 @@ def _wordRevertStyleSheet(selected: bool) -> str:
 
 
 # ******************************************************************************
+def _acceptedOutlineStyleSheet() -> str:
+    """The Original Text field's accepted-phrase outline stylesheet.
+
+    Returns:
+        A 2px solid border in the accepted green — the same colour the
+        accepted space markers carry.
+    """
+    return f"border: 2px solid {_PALETTE.tokenInserted.name()};"
+
+
+# ******************************************************************************
 class SuggestionPill(QPushButton):
     """A checkable, tier-coloured suggestion pill.
 
@@ -1150,6 +1161,18 @@ class ProofreadSegmentDialog(QDialog):
         self._originalEdit = QLineEdit(self)
         self._originalEdit.setObjectName("originalEdit")
         self._originalEdit.setReadOnly(True)
+        # Reserve the field's height so the accepted outline never reflows the
+        # form: the 2px border's size hint is shorter than the default frame's,
+        # so reserve the taller of the two states.
+        outlineProbe = QLineEdit()
+        outlineProbe.setFont(self._originalEdit.font())
+        outlineProbe.setStyleSheet(_acceptedOutlineStyleSheet())
+        reserved = max(
+            self._originalEdit.sizeHint().height(),
+            outlineProbe.sizeHint().height(),
+        )
+        self._originalEdit.setMinimumHeight(reserved)
+        outlineProbe.deleteLater()
         originalSection.addWidget(self._originalEdit)
         root.addLayout(originalSection)
 
@@ -1287,6 +1310,20 @@ class ProofreadSegmentDialog(QDialog):
         unknownSpans = [(run[0], run[1]) for run in unknownWordRuns(text, self.host)]
         showSuggested = state.accepted or self._autoSegCheck.isChecked()
         self._preview.setRender(text, self._gapSpans(state), unknownSpans, showSuggested)
+
+    def _refreshAcceptedOutline(self) -> None:
+        """Outline the Original Text field while the shown phrase is accepted.
+
+        The outline is the phrase's accepted marker: the read-only Original
+        Text field carries a 2px accepted-green border — the same colour the
+        accepted space markers carry — while the shown phrase's ``accepted``
+        flag is set, and the plain default border otherwise. The field's
+        reserved height (built in :meth:`_buildUi`) keeps the outline from
+        reflowing the form.
+        """
+        state = self._currentState()
+        accepted = state is not None and state.accepted
+        self._originalEdit.setStyleSheet(_acceptedOutlineStyleSheet() if accepted else "")
 
     def _gapSpans(self, state: ProofreadPhrase) -> list[GapSpan]:
         """One :class:`GapSpan` per gap in the rendered text.
@@ -1473,16 +1510,17 @@ class ProofreadSegmentDialog(QDialog):
         """Refresh the whole review surface from the stored word list.
 
         Resets the review inputs, then refreshes the word review, the
-        preview, and the Commit gate — in that order. The unknown-word list
-        is *not* touched here: it is stable across spell edits and
-        re-derives only on a segmentation change (:meth:`_deriveWordList`).
-        The auto-seg switch is the source of truth and is never re-derived
-        here.
+        preview, the Commit gate, and the accepted outline — in that order.
+        The unknown-word list is *not* touched here: it is stable across
+        spell edits and re-derives only on a segmentation change
+        (:meth:`_deriveWordList`). The auto-seg switch is the source of
+        truth and is never re-derived here.
         """
         self._resetWordReviewInputs()
         self._refreshWordReview()
         self._refreshPreview()
         self._refreshCommitGate()
+        self._refreshAcceptedOutline()
 
     def _onTokenToggled(self, index: int) -> None:
         """A preview token was clicked: flip it and reset the spell layer.
