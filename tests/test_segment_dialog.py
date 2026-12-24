@@ -587,18 +587,12 @@ def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
 
 
 # ******************************************************************************
-def _dialog(
-    items: list[tuple[int, int, str]], host: ProofreadHost | None = None
-) -> ProofreadSegmentDialog:
+def _dialog(items: list[str], host: ProofreadHost | None = None) -> ProofreadSegmentDialog:
     """Build a segment dialog over the mock host (house helper pattern)."""
     return ProofreadSegmentDialog(items, host)
 
 
-SAMPLE: list[tuple[int, int, str]] = [
-    (0, 15, "dogsbark loudly"),
-    (15, 21, "e mail"),
-    (21, 28, "run fox"),
-]
+SAMPLE: list[str] = ["dogsbark loudly", "e mail", "run fox"]
 
 
 # ******************************************************************************
@@ -646,6 +640,7 @@ def testEmptyItemsOpensGracefully(app: QApplication) -> None:
     """Review Focus 1: zero phrases open without crashing; nav/Commit disabled."""
     dialog = _dialog([])
     assert dialog.itemCount() == 0
+    assert dialog.results() == []
     assert _child(dialog, QPushButton, "navPrev").isEnabled() is False
     assert _child(dialog, QPushButton, "navNext").isEnabled() is False
     assert _child(dialog, QPushButton, "commitButton").isEnabled() is False
@@ -913,7 +908,7 @@ def testAcceptedPhraseShowsMarkersUnderEitherSwitch(app: QApplication) -> None:
 # ******************************************************************************
 def testWordNavigationEndStopAndSegmentationChangeResetsSpellLayer(app: QApplication) -> None:
     """Word Prev/Next move with end-stop; a segmentation change resets the spell layer."""
-    dialog = _dialog([(0, 4, "abcd")], _MergeHost())
+    dialog = _dialog(["abcd"], _MergeHost())
     counter = _child(dialog, QLabel, "wordCounterLabel")
     assert dialog.unknownWordCount() == 2  # 'ab' and 'cd' are both unknown (segmented)
     assert dialog.currentWord() == "ab"  # the segmented word
@@ -938,7 +933,7 @@ def testWordNavigationEndStopAndSegmentationChangeResetsSpellLayer(app: QApplica
 # ******************************************************************************
 def testPhraseWithoutUnknownWordsDisablesWordReview(app: QApplication) -> None:
     """Review Focus 2: a phrase with no unknown words disables the review inputs."""
-    dialog = _dialog([(0, 7, "run fox")])
+    dialog = _dialog(["run fox"])
     assert dialog.unknownWordCount() == 0
     assert dialog.currentWord() is None
     revert = _child(dialog, QPushButton, "wordRevertButton")
@@ -995,7 +990,7 @@ def testPreviewUnderlinesEveryUnknownWord(app: QApplication) -> None:
 # ******************************************************************************
 def testCorrectingAWordRemovesItsUnderline(app: QApplication) -> None:
     """A corrected (now known) word loses its underline; the rest keep theirs."""
-    dialog = _dialog([(0, 5, "xy zz")], _PillMakesKnownHost())  # 'xy' suggests the known 'run'
+    dialog = _dialog(["xy zz"], _PillMakesKnownHost())  # 'xy' suggests the known 'run'
     preview = _preview(dialog)
     assert preview.unknownSpans() == [(0, 2), (3, 5)]  # both underlined
     _pills(dialog)[0].click()  # apply 'run' -> 'xy' becomes known
@@ -1020,7 +1015,7 @@ def _box(dialog: ProofreadSegmentDialog) -> QLineEdit:
 # ******************************************************************************
 def testPillRowRebuildsPerCurrentWord(app: QApplication) -> None:
     """Pills come from the host for the current word; navigation rebuilds the row."""
-    dialog = _dialog([(0, 7, "xy zz")], _UnknownHeavyHost())
+    dialog = _dialog(["xy zz"], _UnknownHeavyHost())
     assert [p.option.text for p in _pills(dialog)] == ["xy!"]
     _child(dialog, QPushButton, "wordNext").click()
     assert [p.option.text for p in _pills(dialog)] == ["zz!"]
@@ -1103,7 +1098,7 @@ def testPillAppliesImmediatelySeedsBoxAndTicks(app: QApplication) -> None:
 # ******************************************************************************
 def testCorrectingAWordDoesNotDropItFromTheList(app: QApplication) -> None:
     """Review Focus 2: a known-ifying correction keeps the word in the list."""
-    dialog = _dialog([(0, 5, "xy zz")], _PillMakesKnownHost())  # 'xy' -> the known 'run'
+    dialog = _dialog(["xy zz"], _PillMakesKnownHost())  # 'xy' -> the known 'run'
     assert dialog.unknownWordCount() == 2  # 'xy', 'zz'
     _pills(dialog)[0].click()  # apply 'run' (known) to 'xy'
     assert dialog.unknownWordCount() == 2  # 'xy' stays — no drop-out
@@ -1166,7 +1161,7 @@ def testReclickingACheckedPillKeepsItChecked(app: QApplication) -> None:
 # ******************************************************************************
 def testWordChangeResetsBoxAndSelection(app: QApplication) -> None:
     """Spec §6.3: word navigation and a token toggle reset the review inputs."""
-    dialog = _dialog([(0, 8, "ab ab cd")], _UnknownHeavyHost())
+    dialog = _dialog(["ab ab cd"], _UnknownHeavyHost())
     _pills(dialog)[0].click()  # apply 'ab!' -> box seeded, pill ticked
     assert _box(dialog).text() == "ab!"
     assert _pills(dialog)[0].isChecked() is True
@@ -1184,7 +1179,7 @@ def testWordChangeResetsBoxAndSelection(app: QApplication) -> None:
 # ******************************************************************************
 def testPillApplyIsPositionalWithDuplicateWords(app: QApplication) -> None:
     """The applied suggestion lands on the current occurrence, not an identical twin."""
-    dialog = _dialog([(0, 8, "ab ab cd")], _UnknownHeavyHost())  # three unknown words
+    dialog = _dialog(["ab ab cd"], _UnknownHeavyHost())  # three unknown words
     assert dialog.currentWord() == "ab"
     _pills(dialog)[0].click()  # suggestion 'ab!' -> first occurrence
     assert _preview(dialog).renderedText() == "ab! ab cd"  # the twin at index 1 is untouched
@@ -1194,7 +1189,7 @@ def testPillApplyIsPositionalWithDuplicateWords(app: QApplication) -> None:
 # ******************************************************************************
 def testPillApplyOnBecomingKnownWordStaysInList(app: QApplication) -> None:
     """An applied known suggestion stays in the list; the Word row holds the original."""
-    dialog = _dialog([(0, 5, "xy zz")], _PillMakesKnownHost())  # 'xy' suggestion 'run' is known
+    dialog = _dialog(["xy zz"], _PillMakesKnownHost())  # 'xy' suggestion 'run' is known
     assert dialog.currentWord() == "xy"
     _pills(dialog)[0].click()  # apply 'run' -> no drop-out, no clamp
     assert dialog.unknownWordCount() == 2  # the list is stable across the correction
@@ -1205,7 +1200,7 @@ def testPillApplyOnBecomingKnownWordStaysInList(app: QApplication) -> None:
 # ******************************************************************************
 def testWordRevertPillRestoresOriginal(app: QApplication) -> None:
     """The Word-revert pill restores the pre-correction tokens and seeds the original."""
-    dialog = _dialog([(0, 5, "ab cd")], _UnknownHeavyHost())  # words ab, cd; suggestion 'ab!'
+    dialog = _dialog(["ab cd"], _UnknownHeavyHost())  # words ab, cd; suggestion 'ab!'
     _pills(dialog)[0].click()  # apply 'ab!' -> word 'ab!'
     assert _preview(dialog).renderedText() == "ab! cd"
     _child(dialog, QPushButton, "wordRevertButton").click()  # revert
@@ -1216,7 +1211,7 @@ def testWordRevertPillRestoresOriginal(app: QApplication) -> None:
 # ******************************************************************************
 def testWordRevertOnUncorrectedWordIsNoOp(app: QApplication) -> None:
     """Reverting an uncorrected word changes nothing and seeds nothing."""
-    dialog = _dialog([(0, 5, "ab cd")], _UnknownHeavyHost())
+    dialog = _dialog(["ab cd"], _UnknownHeavyHost())
     _child(dialog, QPushButton, "wordRevertButton").click()  # 'ab' is uncorrected
     assert _preview(dialog).renderedText() == "ab cd"  # unchanged
     assert _box(dialog).text() == ""  # nothing seeded
@@ -1227,7 +1222,7 @@ def testWordRevertOnMergedRunSeedsTheMergedForm(app: QApplication) -> None:
     """A merged run reverts as a unit; the seed is the merged form (Reading A)."""
     # 'abcd' splits to 'ab cd' -> two tokens; toggling the inserted gap off
     # merges them into one segmented run.
-    dialog = _dialog([(0, 4, "abcd")], _MergeHost())
+    dialog = _dialog(["abcd"], _MergeHost())
     _preview(dialog).tokenToggled.emit(0)  # segmentation change -> merged run 'abcd'
     assert dialog.currentWord() == "abcd"  # the list re-derived over the merged run
     _box(dialog).setText("xyz")
@@ -1272,13 +1267,13 @@ def testAcceptPhraseSetsFlagAndAdvances(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testAcceptPhraseQueuesTheRenderedText(app: QApplication) -> None:
-    """Accepting queues the phrase's whole rendered str -> str outcome."""
+def testAcceptPhraseRendersTheWholeOutcome(app: QApplication) -> None:
+    """Accepting renders the phrase's whole str -> str outcome."""
     dialog = _dialog(SAMPLE)
     _child(dialog, QPushButton, "acceptButton").click()  # accept phrase 0, advance to 1
-    # accepting the segmented phrase queues its segmented text — the whole
+    # accepting the segmented phrase renders its segmented text — the whole
     # phrase's str -> str outcome, not a per-word edit
-    assert dialog.queuedChanges() == [(0, 15, "dogs bark loudly")]
+    assert dialog.results() == ["dogs bark loudly", "e mail", "run fox"]
 
 
 # ******************************************************************************
@@ -1379,40 +1374,69 @@ def testResetPhraseFlipsAnOffSwitchBackOn(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testQueuedChangesFiltersByAccepted(app: QApplication) -> None:
-    """The queue holds only accepted phrases whose rendered text differs."""
+def testResultsFilterByAccepted(app: QApplication) -> None:
+    """The parallel list renders accepted phrases; unaccepted stay verbatim."""
     dialog = _dialog(SAMPLE)
-    assert dialog.queuedChanges() == []  # nothing accepted yet
+    assert dialog.results() == ["dogsbark loudly", "e mail", "run fox"]  # nothing accepted
     dialog._phraseStates[0].accepted = True  # renders as "dogs bark loudly"
-    assert dialog.queuedChanges() == [(0, 15, "dogs bark loudly")]
+    assert dialog.results() == ["dogs bark loudly", "e mail", "run fox"]
 
 
 # ******************************************************************************
-def testAcceptedPhraseWithoutChangesIsNotQueued(app: QApplication) -> None:
-    """An accepted phrase whose rendered text equals its original is not queued."""
+def testAcceptedPhraseWithoutChangesPassesThroughVerbatim(app: QApplication) -> None:
+    """An accepted phrase whose rendered text equals its original yields it verbatim."""
     dialog = _dialog(SAMPLE)
     dialog._phraseStates[2].accepted = True  # "run fox": known, rendered == original
-    assert dialog.queuedChanges() == []
+    assert dialog.results() == ["dogsbark loudly", "e mail", "run fox"]
 
 
 # ******************************************************************************
-def testQueuedChangesDerivesAcrossPhrases(app: QApplication) -> None:
-    """Accepted phrases contribute entries where their final text differs."""
+def testResultsDeriveAcrossPhrases(app: QApplication) -> None:
+    """Each accepted phrase contributes its render; unchanged ones pass through."""
     dialog = _dialog(SAMPLE)
     # phrase 0: applied segmentation changes the text; phrase 1: 'e mail' is a
     # no-op now (no split) and renders unchanged; phrase 2: 'run fox' is
     # known/unchanged and is not accepted
     dialog._phraseStates[0].accepted = True
     dialog._phraseStates[1].accepted = True
-    assert dialog.queuedChanges() == [(0, 15, "dogs bark loudly")]
+    assert dialog.results() == ["dogs bark loudly", "e mail", "run fox"]
 
 
 # ******************************************************************************
-def testCommitEnabledOnlyWhenTheQueueIsNonEmpty(app: QApplication) -> None:
-    """Commit gates on the accepted queue's non-emptiness."""
-    dialog = _dialog([(0, 7, "run fox")])  # renders unchanged: empty queue
+def testResultsAreParallelAndPassThroughSkippedPhrases(app: QApplication) -> None:
+    """Accepted phrase 0 renders its split; skipped phrases stay verbatim."""
+    dialog = _dialog(SAMPLE)
+    dialog._acceptButton.click()
+    assert dialog.results() == ["dogs bark loudly", "e mail", "run fox"]
+
+
+# ******************************************************************************
+def testCommitGateStaysDisabledForUnchangedAccept(app: QApplication) -> None:
+    """Accepting 'e mail' (no split, no edits) changes nothing: gate stays off."""
+    dialog = _dialog(SAMPLE)
+    _child(dialog, QPushButton, "navNext").click()  # phrase 1
+    _child(dialog, QPushButton, "acceptButton").click()
+    assert dialog.results() == ["dogsbark loudly", "e mail", "run fox"]
+    assert not _child(dialog, QPushButton, "commitButton").isEnabled()
+
+
+# ******************************************************************************
+def testCommitGateEnablesOnAnyDifference(app: QApplication) -> None:
+    """A differing accepted output enables Commit; resetting it disables again."""
+    dialog = _dialog(SAMPLE)
+    dialog._acceptButton.click()
+    assert _child(dialog, QPushButton, "commitButton").isEnabled()
+    _child(dialog, QPushButton, "navPrev").click()  # back to accepted phrase 0
+    _child(dialog, QPushButton, "resetButton").click()  # clears accepted, re-derives
+    assert not _child(dialog, QPushButton, "commitButton").isEnabled()
+
+
+# ******************************************************************************
+def testCommitEnabledOnlyWhenAnOutputDiffers(app: QApplication) -> None:
+    """Commit gates on any accepted output differing from its original."""
+    dialog = _dialog(["run fox"])  # renders unchanged: no difference
     assert _child(dialog, QPushButton, "commitButton").isEnabled() is False
-    assert dialog.queuedChanges() == []
+    assert dialog.results() == ["run fox"]
     dialog2 = _dialog(SAMPLE)
     assert _child(dialog2, QPushButton, "commitButton").isEnabled() is False  # none accepted
     dialog2._phraseStates[0].accepted = True
@@ -1437,9 +1461,9 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     _box(other).setText("bark")
     _child(other, QPushButton, "learnButton").click()
     assert otherHost.learned == ["bark"]
-    _child(other, QPushButton, "acceptButton").click()  # so the queue is non-empty
+    _child(other, QPushButton, "acceptButton").click()  # so an output differs
     _child(other, QPushButton, "cancelButton").click()
     assert other.result() == QDialog.DialogCode.Rejected
-    # discarding means no further state changes: the queue is still derivable,
+    # discarding means no further state changes: the output is still derivable,
     # and the dialog never touched a document (Phase 1 has none)
-    assert other.queuedChanges() != []
+    assert other.results() == ["dogs bark loudly", "e mail", "run fox"]

@@ -8,8 +8,8 @@ host (`MockProofreadHost`) carrying fake data. The `ProofreadHost` protocol is
 the separation plane between the dialog and everything Phase 2 will need from
 the parent (document, engine, learn funnel); Phase 2 maps the seam onto the
 real engine and document. The dialog is pure UI with respect to the document:
-it queues accepted corrections and the host applies them once. This module
-imports nothing from the engine — only the seam.
+it produces the accepted corrections and the host applies them once. This
+module imports nothing from the engine — only the seam.
 """
 
 from collections.abc import Sequence
@@ -1105,23 +1105,19 @@ class ProofreadPhrase:
       spaces ``splitPhrase`` suggested, each gap carrying its on/off state.
     - **Spell-checked** — ``words``: the segmented state with per-word
       corrections applied; what the preview renders.
-    - **Accepted** — ``accepted``: the phrase is finalised for the queue.
+    - **Accepted** — ``accepted``: the phrase is finalised for the output.
 
     Attributes:
-        start: the phrase's document start offset.
-        end: the phrase's document end offset.
         original: the phrase's original text, verbatim.
         split: the segmentation outcome, or `None` when nothing to insert.
         words: the current word-token texts (mutable across review).
         gaps: the space tokens between consecutive word tokens.
         initialWords: the word tokens at load (Reset restores these).
         initialGapOn: the per-gap ``on`` values at load (Reset restores these).
-        accepted: whether this phrase's rendered result is committed to the queue.
+        accepted: whether this phrase's rendered result is committed to the output.
         wordIndex: the current word's index into the unknown-word list.
     """
 
-    start: int
-    end: int
     original: str
     split: str | None
     words: list[str]
@@ -1134,7 +1130,12 @@ class ProofreadPhrase:
 
 # ******************************************************************************
 class ProofreadSegmentDialog(QDialog):
-    """The phrase-centric, two-step proofreading dialog (Phase 1: mock data).
+    """The phrase-centric, two-step proofreading dialog (str-in, str-out).
+
+    The dialog takes a plain :class:`~collections.abc.Sequence` of phrase
+    texts and produces one output text per input phrase (:meth:`results`) —
+    it never sees document positions. Applying the output to a document is
+    the host's job.
 
     Each phrase is reviewed in two steps: **segmentation** (the preview's space
     tokens decide where words split) and then **dictionary-based word
@@ -1151,16 +1152,17 @@ class ProofreadSegmentDialog(QDialog):
 
     def __init__(
         self,
-        items: Sequence[tuple[int, int, str]],
+        items: Sequence[str],
         host: ProofreadHost | None = None,
         parent: QWidget | None = None,
     ) -> None:
         """Build the dialog over *items*.
 
         Args:
-            items: one ``(start, end, original)`` triple per phrase, in
-                document order. An empty sequence opens gracefully (Review
-                Focus 1): no phrases, nav and Commit disabled.
+            items: the original phrase texts, in document order; the dialog
+                never sees document positions. An empty sequence opens
+                gracefully (Review Focus 1): no phrases, nav and Commit
+                disabled.
             host: the separation-plane instance; defaults to a fresh
                 :class:`MockProofreadHost` (Phase 1's fake parent).
             parent: the optional parent widget. When given, the dialog takes
@@ -1172,7 +1174,7 @@ class ProofreadSegmentDialog(QDialog):
             self.setFont(parent.font())
         self.host: ProofreadHost = host if host is not None else MockProofreadHost()
         self._phraseStates: list[ProofreadPhrase] = [
-            self._buildState(start, end, original) for start, end, original in items
+            self._buildState(original) for original in items
         ]
         self._currentIndex = 0
         self._unknownRuns: list[tuple[int, int, str]] = []
@@ -1183,13 +1185,11 @@ class ProofreadSegmentDialog(QDialog):
 
     # ------------------------------------------------------------------ state
 
-    def _buildState(self, start: int, end: int, original: str) -> ProofreadPhrase:
+    def _buildState(self, original: str) -> ProofreadPhrase:
         """Build one phrase's state from the host's segmentation outcome."""
         split = self.host.splitPhrase(original)
         words, gaps = alignTokens(original, split)
         return ProofreadPhrase(
-            start=start,
-            end=end,
             original=original,
             split=split,
             words=words,
@@ -1981,10 +1981,10 @@ class ProofreadSegmentDialog(QDialog):
     def _acceptPhrase(self) -> None:
         """Accept Phrase: commit the current phrase's outcome and advance.
 
-        Sets the phrase's ``accepted`` flag — the derived queue picks up its
-        rendered text on the next refresh — and advances to the next phrase,
-        end-stop at the last (the clamp stays). It does not write any text:
-        the phrase's rendered outcome *is* its change.
+        Sets the phrase's ``accepted`` flag — the Commit gate recomputes from
+        its rendered text on the next refresh — and advances to the next
+        phrase, end-stop at the last (the clamp stays). It does not write any
+        text: the phrase's rendered outcome *is* its change.
         """
         state = self._currentState()
         if state is None:
@@ -2027,28 +2027,28 @@ class ProofreadSegmentDialog(QDialog):
         else:
             self._learnFeedback.setText("Could not learn word")
 
-    # -------------------------------------------------------- queue & commit
+    # ------------------------------------------------------- results & commit
 
-    def queuedChanges(self) -> list[tuple[int, int, str]]:
-        """The derived edit queue across all phrases, in document order.
+    def results(self) -> list[str]:
+        """One output per input phrase, parallel to the constructor's *items*.
 
-        A pure derivation (spec §6.1/§6.5), never incremental state: one
-        ``(start, end, finalText)`` entry per **accepted** phrase whose rendered
-        text differs from its original. A phrase whose default-applied
-        segmentation already changes the text contributes an entry too.
-
-        Returns:
-            the queue entries, in phrase order.
+        An accepted phrase yields its rendered text (:func:`previewText`); an
+        unaccepted (skipped) phrase — or an accepted one whose render equals its
+        original — yields its original verbatim, so the list is always full and
+        the widget's difference-filter never misaligns.
         """
-        queue: list[tuple[int, int, str]] = []
-        for state in self._phraseStates:
-            if not state.accepted:
-                continue
-            finalText = previewText(state.words, state.gaps)
-            if finalText != state.original:
-                queue.append((state.start, state.end, finalText))
-        return queue
+        return [
+            previewText(state.words, state.gaps) if state.accepted else state.original
+            for state in self._phraseStates
+        ]
 
     def _refreshCommitGate(self) -> None:
-        """Enable Commit All only while the derived queue is non-empty."""
-        self._commitButton.setEnabled(bool(self.queuedChanges()))
+        """Enable Commit All only while some output differs from its original."""
+        self._commitButton.setEnabled(
+            any(
+                out != orig
+                for out, orig in zip(
+                    self.results(), (s.original for s in self._phraseStates), strict=True
+                )
+            )
+        )
