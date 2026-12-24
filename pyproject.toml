@@ -41,6 +41,10 @@ dev = [
 line-length = 100
 target-version = "py313"
 src = ["src"]
+# Ruff 0.16 formats Python code blocks in Markdown by default; the plan/spec
+# docs are historical records whose illustrative snippets stay verbatim
+# (formatting would e.g. wrap keyword-arg-style lines in tuples).
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
