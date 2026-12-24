@@ -2113,8 +2113,42 @@ class PyRaya(QPlainTextEdit):
         self._runProofreadDialog([item])
 
     # ==========================================================================
+    def _spanStillHolds(self, start: int, end: int, word: str) -> bool:
+        """Whether the document text at ``[start, end)`` still equals ``word``.
+
+        The stale-span tripwire's check: a candidate span is safe to write
+        at only while the document still holds the reviewed word there. Word
+        runs are block-local, so the span lies within a single block; a host
+        mutation that shifts or replaces the region makes the slice differ
+        (or pushes the span past the block's text), which reads as stale.
+        """
+        document = self.document()
+        if not 0 <= start <= end:
+            return False
+        block = document.findBlock(start)
+        if not block.isValid():
+            return False
+        base = block.position()
+        text = block.text()
+        if end > base + len(text):
+            return False
+        return text[start - base : end - base] == word
+
+    # ==========================================================================
     def _runProofreadDialog(self, items: Sequence[tuple[int, int, str]]) -> None:
-        """Construct, show, and commit the PyRaya-owned proofreading dialog."""
+        """Construct, show, and commit the PyRaya-owned proofreading dialog.
+
+        A stale-span tripwire guards the commit: while the dialog is open a
+        host mutation (a timer or a queued call during the modal loop) can
+        change the document, so the candidate spans may no longer map to the
+        reviewed words. Each changed span is re-verified against the live
+        document before any write; if one is stale the whole commit is
+        dropped — rather than corrupting the document at stale offsets — and
+        the skip is logged. The check is on the span text itself, not on a
+        document signal: the learn funnel's layout-only re-highlight fires
+        ``contentsChanged`` and bumps the revision without touching the text,
+        so a legitimate learn-then-commit cascade stays clean.
+        """
         # The dialog's Learn Word adds straight to the dictionary — the
         # learn dialog (and the host handler) never open over the cascade.
         host = EngineProofreadHost(self._ensureEngine(), self._learnWordDirect)
@@ -2130,12 +2164,27 @@ class PyRaya(QPlainTextEdit):
         self._activeProofreadDialog = dialog
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
-                changes = [
-                    (start, end, output)
-                    for (start, end, original), output in zip(items, dialog.results(), strict=True)
-                    if output != original
-                ]
-                self._applyProofreadChanges(changes)
+                changes: list[tuple[int, int, str]] = []
+                stale = False
+                for (start, end, original), output in zip(items, dialog.results(), strict=True):
+                    if output != original:
+                        if not self._spanStillHolds(start, end, original):
+                            stale = True
+                            break
+                        changes.append((start, end, output))
+                if stale:
+                    # Stale spans: the document changed mid-cascade, so the
+                    # candidate offsets no longer map to the reviewed words —
+                    # drop the changes rather than corrupt the document. The
+                    # host's own change re-highlighted, so ``hasErrors``
+                    # already reflects the new content and stays untouched.
+                    logger.warning(
+                        "Proofread commit skipped: the document changed while "
+                        "the dialog was open, so the candidate spans are stale "
+                        "— the reviewed changes were not applied."
+                    )
+                else:
+                    self._applyProofreadChanges(changes)
         finally:
             self._activeProofreadDialog = None
             # Parent-owned: schedule deletion so repeated opens do not

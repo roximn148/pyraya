@@ -7,6 +7,7 @@ hasErrors, and widget mechanics.
 Runs headless via the offscreen Qt platform so no window is opened.
 """
 
+import logging
 import os
 from collections.abc import Generator
 
@@ -409,6 +410,42 @@ def testProofreadCommitPreservesExplicitRegionTag(
     assert widget.toPlainText() == "کے میں"
     assert widget._charFormatAt(0).hasProperty(RegionKindProperty) is True
     assert widget.regions()[0].kind is RegionType.RomanUrdu
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadCommitSkippedWhenTheDocumentChangesMidCascade(
+    app: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A mid-cascade document change refuses the stale-offset commit.
+
+    The host mutates the document while the modal dialog is open (a timer
+    or a queued call), so the candidate spans are stale by commit time:
+    the write is skipped — the document keeps the host's text — and the
+    skip is logged. The tripwire tracks ``contentsChanged`` (content
+    edits), not the document revision: the learn funnel's layout-only
+    re-highlight bumps the revision but never fires ``contentsChanged``,
+    so a legitimate learn-then-commit cascade stays clean (pinned by
+    ``testProofreadLearnLandsTheBoxTextDirectly``).
+    """
+    widget = PyRaya()
+    widget.setPlainText("کےمیں")
+
+    def fakeExec(self: ProofreadSegmentDialog) -> int:
+        _child(self, QPushButton, "acceptButton").click()
+        # The host mutates the document mid-cascade: the candidate span
+        # (0, 5) goes stale.
+        widget.setPlainText("نئے الفاظ")
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
+    with caplog.at_level(logging.WARNING):
+        widget._proofreadDocument()
+    # The stale commit wrote nothing: the document keeps the host's text.
+    assert widget.toPlainText() == "نئے الفاظ"
+    assert any("proofread" in record.getMessage().lower() for record in caplog.records)
 
 
 # ******************************************************************************
