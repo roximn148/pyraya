@@ -11,6 +11,8 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a18] - 2026-12-25
+
 ### Added
 
 - One canonical editor `QFont` per widget: `PyRaya.setFont(font)` validates
