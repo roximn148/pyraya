@@ -272,10 +272,12 @@ writes the differences right-to-left in one edit block — one logical undo —
 keeping the stored region tags. Engine access runs through
 `EngineProofreadHost`, which forwards segmentation, dictionary membership,
 and Arabic-script suggestions to the shared engine; any `ProofreadHost`
-implementation works. The dialog's colours follow the widget's palette
-(light or dark), and the editor's roman-input overlay stays inert while the
-dialog is open, so a learn commit's re-highlight never pops it over the word
-the menu parked the cursor on.
+implementation works. The dialog's visuals come entirely from the theme's
+proofread tokens — no stylesheet is set on any of its widgets — its colours
+follow the widget's palette (light or dark), and its widgets follow the
+editor font (its labels inherit it). The editor's roman-input overlay stays
+inert while the dialog is open, so a learn commit's re-highlight never pops
+it over the word the menu parked the cursor on.
 
 ## Word runs
 
