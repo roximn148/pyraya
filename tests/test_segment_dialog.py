@@ -14,6 +14,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QFontMetrics,
     QImage,
     QMouseEvent,
     QPainter,
@@ -334,17 +335,30 @@ def testPreviewRendersAtScaledFont(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testPreviewMinimumHeightGuardsOneLine(app: QApplication) -> None:
-    """The preview reserves at least one line of height; a bigger font raises it."""
+def testPreviewMinimumHeightIsGoldenRatioOfRenderFont(app: QApplication) -> None:
+    """The preview's minimum height is a golden-ratio multiple of the render
+    font's line height — strictly taller than one line, and it rises with the
+    font."""
+    phi = (1.0 + 5.0**0.5) / 2
     preview = SegmentPreviewWidget()
     preview.setFont(QFont("Arial", 16))
-    guard = preview.minimumHeight()
-    assert guard > 0
+    lineHeight = QFontMetrics(preview._renderFont()).height()
+    assert preview.minimumHeight() == round(phi * lineHeight)
+    assert preview.minimumHeight() > lineHeight
     preview.setFont(QFont("Arial", 30))
-    assert preview.minimumHeight() > guard
+    biggerLine = QFontMetrics(preview._renderFont()).height()
+    assert preview.minimumHeight() == round(phi * biggerLine)
 
 
 # ******************************************************************************
+# Marker-colour scan tolerance for the dialog-level pixel tests. The wavy
+# unknown-word underline (#B22222) anti-aliases toward white to within ~29
+# (max channel difference) of the rejected marker's red, while a genuinely
+# drawn marker keeps pure-core pixels (difference 0). 12 separates the two
+# populations: the underline fringe never matches, a drawn marker always does.
+_MARKER_SCAN_TOLERANCE = 12
+
+
 def _imageHasColor(image: QImage, color: QColor, tolerance: int = 48) -> bool:
     """Whether *image* holds at least one pixel close to *color*."""
     for y in range(image.height()):
@@ -848,8 +862,12 @@ def testSwitchOffHidesAndInertsSuggestedBoundaries(app: QApplication) -> None:
     preview = _preview(dialog)
     assert preview.renderedText() == "dogsbark loudly"  # the inserted space is gone
     image = preview.grab().toImage()
-    assert not _imageHasColor(image, _PALETTE.tokenInserted)  # no green accepted marker
-    assert not _imageHasColor(image, _PALETTE.tokenRejected)  # no red rejected marker
+    assert not _imageHasColor(
+        image, _PALETTE.tokenInserted, tolerance=_MARKER_SCAN_TOLERANCE
+    )  # no green accepted marker
+    assert not _imageHasColor(
+        image, _PALETTE.tokenRejected, tolerance=_MARKER_SCAN_TOLERANCE
+    )  # no red rejected marker
     _click(preview, preview.gapPos(0).toPoint())  # click the suggested boundary
     assert preview.renderedText() == "dogsbark loudly"  # inert: nothing changed
 
@@ -859,9 +877,17 @@ def testSwitchOnShowsAcceptedAndRejectedMarkers(app: QApplication) -> None:
     """Unaccepted + switch ON: green at an accepted gap, red at a rejected one."""
     dialog = _dialog(SAMPLE)
     preview = _preview(dialog)
-    assert _imageHasColor(preview.grab().toImage(), _PALETTE.tokenInserted)  # gap on
+    assert _imageHasColor(
+        preview.grab().toImage(),
+        _PALETTE.tokenInserted,
+        tolerance=_MARKER_SCAN_TOLERANCE,
+    )  # gap on
     preview.tokenToggled.emit(0)  # gap 0 off -> rejected
-    assert _imageHasColor(_preview(dialog).grab().toImage(), _PALETTE.tokenRejected)
+    assert _imageHasColor(
+        _preview(dialog).grab().toImage(),
+        _PALETTE.tokenRejected,
+        tolerance=_MARKER_SCAN_TOLERANCE,
+    )
     preview.tokenToggled.emit(0)  # still clickable under switch ON
     assert _preview(dialog).renderedText() == "dogs bark loudly"
 
@@ -875,7 +901,11 @@ def testAcceptedPhraseShowsMarkersUnderEitherSwitch(app: QApplication) -> None:
     dialog._goToPhrase(1)
     dialog._goToPhrase(0)  # re-enter accepted: kept, switch not re-applied
     assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is False
-    assert _imageHasColor(_preview(dialog).grab().toImage(), _PALETTE.tokenRejected)  # gap off
+    assert _imageHasColor(
+        _preview(dialog).grab().toImage(),
+        _PALETTE.tokenRejected,
+        tolerance=_MARKER_SCAN_TOLERANCE,
+    )  # gap off
     _preview(dialog).tokenToggled.emit(0)  # clickable despite switch OFF
     assert _preview(dialog).renderedText() == "dogs bark loudly"
 

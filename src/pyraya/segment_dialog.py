@@ -596,6 +596,7 @@ _ZERO_GAP_HIT_X_TOLERANCE = 6  # px: a zero-length (off) gap hits within ± this
 _TOKEN_Y_TOLERANCE = 6  # px: a click's y must be within this of a line's band
 _WHEEL_SCROLL_DIVISOR = 3  # angleDelta units per px of horizontal scroll
 _PREVIEW_FONT_SCALE = 1.7  # the preview run renders at this multiple of the editor font
+_GOLDEN_RATIO = (1.0 + 5.0**0.5) / 2  # the panel's display height anchors to this multiple
 _GLYPH_V_INSET = 3  # px: the space glyph's inset from the line band's top/bottom
 _GLYPH_MIN_WIDTH = 6  # px: kept for the _drawSpaceGlyph signature; width sizes no shape
 _GLYPH_DOT_RADIUS = 2.5  # px: the locked-space dot's radius
@@ -844,12 +845,12 @@ class SegmentPreviewWidget(QWidget):
         return scaled
 
     def _applyFont(self) -> None:
-        """Push the scaled render font into the document, guard one line of
-        height, and re-lay out."""
+        """Push the scaled render font into the document, guard a
+        golden-ratio-tall panel, and re-lay out."""
         renderFont = self._renderFont()
         self._doc.setDefaultFont(renderFont)
         self._relayout()
-        self.setMinimumHeight(QFontMetrics(renderFont).height())
+        self.setMinimumHeight(round(_GOLDEN_RATIO * QFontMetrics(renderFont).height()))
         self.update()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
