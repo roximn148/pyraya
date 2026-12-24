@@ -11,7 +11,7 @@ import os
 from collections.abc import Generator
 
 import pytest
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QAction, QFont, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -640,6 +640,31 @@ def testProofreadDialogCascadeDoesNotActivateTheOverlay(
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadWord((5, 9, "خلمق"))
     assert widget._overlayActive() is False
+
+
+# ******************************************************************************
+def testProofreadDialogIsDeletedAfterClose(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A closed proofread dialog is scheduled for deletion, so repeated opens
+    do not accumulate hidden dialog widget trees under the editor."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    opened: list[ProofreadSegmentDialog] = []
+
+    def fakeExec(self: ProofreadSegmentDialog) -> int:
+        opened.append(self)
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
+    widget._proofreadWord((5, 9, "خلمق"))
+    assert len(opened) == 1
+    dialog = opened[0]
+    # Drain the deferred-delete queue so the dialog's deleteLater() lands,
+    # then assert the editor no longer owns it as a child.
+    QCoreApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    assert widget.findChildren(ProofreadSegmentDialog) == []
 
 
 # ******************************************************************************

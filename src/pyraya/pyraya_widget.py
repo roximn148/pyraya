@@ -2138,6 +2138,10 @@ class PyRaya(QPlainTextEdit):
                 self._applyProofreadChanges(changes)
         finally:
             self._activeProofreadDialog = None
+            # Parent-owned: schedule deletion so repeated opens do not
+            # accumulate hidden dialog widget trees. The font-push path reads
+            # the now-cleared field, so it never touches the dialog.
+            dialog.deleteLater()
 
     # ==========================================================================
     def _applyProofreadChanges(self, changes: Sequence[tuple[int, int, str]]) -> None:
