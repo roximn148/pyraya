@@ -18,6 +18,8 @@ from pyraya import PyRaya, RegionType
 from pyraya.proofread import ProofreadDialog
 from pyraya.regions import RegionKindProperty
 from pyraya.roman_input import RomanInputEngine, _sharedEngine
+from pyraya.segment_dialog import SuggestionOption
+from pyraya.segment_host import EngineProofreadHost
 
 
 # ******************************************************************************
@@ -731,3 +733,64 @@ def testProofreadDialogCascadeDoesNotActivateTheOverlay(
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
     widget._proofreadWord((5, 9, "خلمق"))
     assert widget._overlayActive() is False
+
+
+# ******************************************************************************
+def testEngineHostSplitPhraseForwardsToTheEngine(app: QApplication) -> None:
+    """The host forwards splitPhrase to the engine wrapper."""
+    host = EngineProofreadHost(_sharedEngine.engine(), learn=lambda word: None)
+    assert host.splitPhrase("کےمیں") == "کے میں"
+    assert host.splitPhrase("کتاب") is None  # nothing to insert
+
+
+# ******************************************************************************
+def testEngineHostIsKnownForwardsToTheEngine(app: QApplication) -> None:
+    """The host forwards isKnown to the engine wrapper."""
+    host = EngineProofreadHost(_sharedEngine.engine(), learn=lambda word: None)
+    assert host.isKnown("کتاب") is True
+    assert host.isKnown("خلمق") is False
+
+
+# ******************************************************************************
+def testEngineHostSuggestionsMapArabicTextAndTier(app: QApplication) -> None:
+    """The host maps each (suggestion, tier) pair to a SuggestionOption."""
+    engine = _sharedEngine.engine()
+    host = EngineProofreadHost(engine, learn=lambda word: None)
+    options = host.suggestions("خلمق")
+    assert all(isinstance(option, SuggestionOption) for option in options)
+    expected = [
+        SuggestionOption(text=suggestion.arabic, tier=tier)
+        for suggestion, tier in engine.suggestArabicTiers("خلمق")
+    ]
+    assert list(options) == expected
+    tiers = [option.tier for option in options]
+    assert tiers == sorted(tiers)  # the wrapper's ascending order rides through
+
+
+# ******************************************************************************
+def testEngineHostLearnGatesOnTheFunnelResult(app: QApplication) -> None:
+    """The funnel's result gates the boolean; exactly one call per learn."""
+    calls: list[str] = []
+
+    def record(word: str) -> str | None:
+        calls.append(word)
+        return word  # the funnel contract: the accepted word on success
+
+    host = EngineProofreadHost(_sharedEngine.engine(), learn=record)
+    assert host.learn("قلم") is True
+    assert calls == ["قلم"]  # exactly one funnel call per learn
+    failing = EngineProofreadHost(_sharedEngine.engine(), learn=lambda word: None)
+    assert failing.learn("قلم") is False
+
+
+# ******************************************************************************
+def testEngineHostDegradesGracefullyWhenUnavailable(app: QApplication) -> None:
+    """An unavailable engine degrades through the engine wrappers' guards."""
+    engine = RomanInputEngine()
+    engine._alfaz = None
+    engine.available = False
+    host = EngineProofreadHost(engine, learn=lambda word: None)
+    assert host.splitPhrase("کےمیں") is None
+    assert host.isKnown("کتاب") is False
+    assert list(host.suggestions("خلمق")) == []
+    assert host.learn("قلم") is False
