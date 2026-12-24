@@ -330,7 +330,12 @@ always). Locked gaps are never clickable.
   before any spell substitution — undoing any applied pill or learned
   substitution, and seeds the original into the box. A merged run (a rejected
   inserted gap) reverts to the merged form: the slot's original text under the
-  current gap states (Reading A), never a split re-insertion.
+  current gap states (Reading A), never a split re-insertion. Clicking the pill
+  also **takes the selection** — the Word row is option one of an exclusive
+  selection spanning the Word pill and the suggestion pills: while selected it
+  carries a highlighted 2px outline in the unknown word's underline colour, and
+  the selection moves away (the outline clears) on a suggestion-pill click, a
+  real Manual Edit box edit, or any review-input reset.
 - **Manual Edit box** holds a **single word**: free-form typing, but
   whitespace is stripped at input — the underlying dictionary mandates
   space-free vocabulary entries, so a manual word containing a space could
