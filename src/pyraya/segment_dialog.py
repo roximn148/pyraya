@@ -1117,8 +1117,11 @@ class ProofreadSegmentDialog(QDialog):
     spell layer). The dialog talks only to its :class:`ProofreadHost` seam —
     never to the engine or a document.
 
-    The layout is all box layouts (spec §7), direction-agnostic: Phase 2's RTL
-    flip is one :meth:`setLayoutDirection` call. The dialog takes the editor
+    The layout is all box layouts (spec §7) with targeted RTL directives
+    (spec §6 — no wholesale flip): the Spell Check group goes RTL and every
+    row inside mirrors with it, the Manual Edit box pins the RTL flag
+    explicitly, and the Original Text field centers its text; everything
+    outside the group keeps its orientation. The dialog takes the editor
     font at creation (a parent's font when given) so Phase 2's font
     propagation hook keeps working; nothing hard-codes a font.
     """
@@ -1244,6 +1247,8 @@ class ProofreadSegmentDialog(QDialog):
         self._originalEdit = QLineEdit(self)
         self._originalEdit.setObjectName("originalEdit")
         self._originalEdit.setReadOnly(True)
+        # Centered reads RTL/LTR agnostic, like the preview's run.
+        self._originalEdit.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         # The read-only surface scheme per the reference: a grey-tinted
         # recessed field (background, thin border, grey text). The outline is
         # fixed — the accepted marker lives on the preview panel now, so no
@@ -1296,7 +1301,8 @@ class ProofreadSegmentDialog(QDialog):
         # 2. Spell Check: the word-review group — the current word as a revert
         # pill, the suggestion pills, and the Manual Edit / Learn row.
         # A form layout aligns the row labels ("Word:", "Suggestion(s):",
-        # "Manual Edit:") in a column with their fields to the right.
+        # "Manual Edit:") in a column; the group's RTL puts the labels right
+        # and their fields left.
         self._unknownGroup = QGroupBox("2. Spell Check", self)
         self._unknownGroup.setObjectName("unknownGroup")
         formLayout = QFormLayout()
@@ -1306,6 +1312,9 @@ class ProofreadSegmentDialog(QDialog):
         formLayout.setContentsMargins(8, 4, 8, 6)
         formLayout.setVerticalSpacing(3)
         self._unknownGroup.setLayout(formLayout)
+        # The form layout flows right-to-left per the Phase 2 directive; every
+        # row inside mirrors with it.
+        self._unknownGroup.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         root.addWidget(self._unknownGroup)
 
         # Footer: Reset Phrase (left) / Cancel / Commit All (right).
@@ -1479,11 +1488,12 @@ class ProofreadSegmentDialog(QDialog):
     def _buildWordReview(self) -> None:
         """Build the whole word-review surface inside the Spell Check group.
 
-        The group is a :class:`QFormLayout`: a 'Word:' row (the current word as
-        a revert pill with the word counter and Prev/Next nav riding on its
-        right), a 'Suggestion(s):' row holding the compact pill row, a
-        'Manual Edit:' row (box + the Learn Word button), a full-width
-        right-aligned Accept Phrase row, and the (initially empty)
+        The group is a :class:`QFormLayout` flowing right-to-left (the group's
+        RTL mirrors every row): a 'Word:' row (the current word as a revert
+        pill with the word counter and Prev/Next nav riding on its left), a
+        'Suggestion(s):' row holding the compact pill row, a 'Manual Edit:'
+        row (box + the Learn Word button on its left), a full-width Accept
+        Phrase row (its button riding left), and the (initially empty)
         learn-feedback label; then wires the auto-seg toggle, the preview's
         token toggles, and the Manual Edit box.
 
@@ -1494,7 +1504,7 @@ class ProofreadSegmentDialog(QDialog):
         assert isinstance(groupLayout, QFormLayout)
 
         # Row 1 — Word: the current word as a pill-styled revert button, with
-        # the word counter and the Prev/Next nav riding on the right. The pill
+        # the word counter and the Prev/Next nav riding on the left. The pill
         # is the selection's first option: it takes the click selection like
         # the suggestion pills and carries the highlighted outline while it is
         # selected (:meth:`_refreshWordRevertStyle`).
@@ -1528,13 +1538,14 @@ class ProofreadSegmentDialog(QDialog):
         wordFieldLayout.addWidget(self._wordNext)
         groupLayout.addRow(QLabel("Word:", self._unknownGroup), wordField)
 
-        # Row 2 — Suggestion(s): the compact pill row; a trailing stretch keeps
-        # the pills at the left (Learn Word sits on the Manual Edit row instead).
+        # Row 2 — Suggestion(s): the compact pill row; under the group's RTL
+        # the stretch trails on the left and the pills pack right — first pill
+        # rightmost (Learn Word sits on the Manual Edit row instead).
         self._pillRow = QWidget(self._unknownGroup)
         self._pillRow.setObjectName("suggestionRow")
         self._pillRowLayout = QHBoxLayout(self._pillRow)
         self._pillRowLayout.setContentsMargins(0, 0, 0, 0)
-        self._pillRowLayout.addStretch()  # keeps the pills compact at the left
+        self._pillRowLayout.addStretch()  # under RTL: trails left, pills pack right
         # Reserve the row's height so it never reflows the form: an empty row
         # (no unknown words, a word with no suggestions) would otherwise
         # collapse below the pills. The probe measures the tallest pill
@@ -1546,12 +1557,15 @@ class ProofreadSegmentDialog(QDialog):
         probe.deleteLater()
         groupLayout.addRow(QLabel("Suggestion(s):", self._unknownGroup), self._pillRow)
 
-        # Row 3 — Manual Edit: the box, with the Learn Word button on the right.
+        # Row 3 — Manual Edit: the box, with the Learn Word button on the left.
         manualField = QWidget(self._unknownGroup)
         manualFieldLayout = QHBoxLayout(manualField)
         manualFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._manualEdit = QLineEdit(self._unknownGroup)
         self._manualEdit.setObjectName("manualEdit")
+        # Belt-and-braces per the user's directive: the box carries the RTL
+        # flag explicitly, independent of the group's inheritance.
+        self._manualEdit.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         manualFieldLayout.addWidget(self._manualEdit)
         self._learnButton = QPushButton("+ Learn Word", self._unknownGroup)
         self._learnButton.setObjectName("learnButton")
@@ -1560,7 +1574,7 @@ class ProofreadSegmentDialog(QDialog):
         manualFieldLayout.addWidget(self._learnButton)
         groupLayout.addRow(QLabel("Manual Edit:", self._unknownGroup), manualField)
 
-        # Row 4 — Accept Phrase, right-aligned (spans the full row).
+        # Row 4 — Accept Phrase, left-aligned under the group's RTL (spans the full row).
         actionRow = QWidget(self._unknownGroup)
         actionLayout = QHBoxLayout(actionRow)
         actionLayout.setContentsMargins(0, 0, 0, 0)
@@ -1808,8 +1822,9 @@ class ProofreadSegmentDialog(QDialog):
             return
         for option in self.host.suggestions(word):
             pill = SuggestionPill(option, self._pillRow)
-            # Insert before the trailing stretch so the pills stay compact and
-            # left-ordered (the stretch must remain the row's last item).
+            # Insert before the trailing stretch so the pills stay compact
+            # (the stretch must remain the row's last item); under the
+            # group's RTL the first pill lands rightmost.
             self._pillRowLayout.insertWidget(self._pillRowLayout.count() - 1, pill)
             pill.chosen.connect(self._onPillChosen)
 

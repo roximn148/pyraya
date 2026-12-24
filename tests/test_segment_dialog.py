@@ -1,9 +1,10 @@
 # ******************************************************************************
 # Copyright (c) 2026, RoXimn. All rights reserved.
 # ******************************************************************************
-"""Tests for the proofread segment dialog (Phase 1: the mock-data phase).
+"""Tests for the proofread segment dialog.
 
-Runs headless via the offscreen Qt platform so no window is opened.
+The dialog runs against ``MockProofreadHost`` (the seam's test double); the
+suite runs headless via the offscreen Qt platform so no window is opened.
 """
 
 import os
@@ -26,6 +27,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QGroupBox,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -1455,7 +1457,7 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     dialog = _dialog(SAMPLE, host)
     assert _child(dialog, QPushButton, "commitButton").isEnabled() is False  # none accepted
     _child(dialog, QPushButton, "acceptButton").click()  # accept phrase 1, advance
-    assert _child(dialog, QPushButton, "commitButton").isEnabled() is True  # queue non-empty
+    assert _child(dialog, QPushButton, "commitButton").isEnabled() is True  # so an output differs
     _child(dialog, QPushButton, "commitButton").click()
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert host.learned == []  # nothing learned en route
@@ -1471,6 +1473,43 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     # discarding means no further state changes: the output is still derivable,
     # and the dialog never touched a document (Phase 1 has none)
     assert other.results() == ["dogs bark loudly", "e mail", "run fox"]
+
+
+# ******************************************************************************
+def testOriginalFieldTextIsCentered(app: QApplication) -> None:
+    dialog = _dialog(SAMPLE)
+    field = _child(dialog, QLineEdit, "originalEdit")
+    assert field.alignment() & Qt.AlignmentFlag.AlignHCenter
+
+
+# ******************************************************************************
+def testUnknownGroupAndManualEditCarryTheRtlFlag(app: QApplication) -> None:
+    dialog = _dialog(SAMPLE)
+    group = _child(dialog, QGroupBox, "unknownGroup")
+    assert group.layoutDirection() == Qt.LayoutDirection.RightToLeft
+    edit = _child(dialog, QLineEdit, "manualEdit")
+    assert edit.layoutDirection() == Qt.LayoutDirection.RightToLeft  # explicit flag
+    row = _child(dialog, QWidget, "suggestionRow")
+    assert row.layoutDirection() == Qt.LayoutDirection.RightToLeft  # inherited
+
+
+# ******************************************************************************
+def testPillsFlowRightToLeft(app: QApplication) -> None:
+    """The first suggestion pill sits rightmost; the row flows right-to-left."""
+    dialog = _dialog(SAMPLE)  # phrase 0: 'bark' with three suggestions
+    dialog.show()  # offscreen: resolves the geometry
+    pills = dialog._pills()
+    assert len(pills) == 3
+    assert pills[0].geometry().x() > pills[-1].geometry().x()
+
+
+# ******************************************************************************
+def testLearnButtonSitsLeftOfTheEditBox(app: QApplication) -> None:
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    learn = _child(dialog, QPushButton, "learnButton")
+    edit = _child(dialog, QLineEdit, "manualEdit")
+    assert learn.geometry().right() <= edit.geometry().left()
 
 
 # ******************************************************************************
