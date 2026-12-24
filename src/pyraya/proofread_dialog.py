@@ -1823,7 +1823,7 @@ class ProofreadDialog(QDialog):
         footer.addWidget(self._commitButton)
         root.addLayout(footer)
 
-        # Word-review surface (Task 6): current-word display + word nav inside
+        # Word-review surface: current-word display + word nav inside
         # the unknown group, plus the auto-seg / token-toggle wiring. Built last
         # so the auto-seg checkbox's initial setChecked does not fire its handler.
         self._buildWordReview()
@@ -2096,7 +2096,7 @@ class ProofreadDialog(QDialog):
         manualLabel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         groupLayout.addRow(manualLabel, manualField)
 
-        # Row 4 — learn feedback: the inline failure surface (Task 8 fills it).
+        # Row 4 — learn feedback: the inline failure surface.
         self._learnFeedback = QLabel("", self._unknownGroup)
         self._learnFeedback.setObjectName("learnFeedback")
         groupLayout.addRow(self._learnFeedback)
