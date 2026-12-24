@@ -62,65 +62,50 @@ into this release version.
   three font buttons (`Arial 12`, `Jalebi Mono 14`, `Calibri 10`): each
   click calls `PyRaya.setFont` with its font, so the dynamic font path —
   reflow, overlay metrics and placement, gutter — can be exercised live.
-- Gutter font propagation through the override path: `GutterArea.setGutterFont`
-  now copies the font and installs it as the gutter widget's explicit font, so
-  an editor font change with no override updates the gutter's paint font,
-  width, and margins, while a hidden `GutterArea` receives the current
-  effective font when re-enabled. `SuggestionList` and `RomanOverlay` follow
-  live font changes (`SuggestionList` resolves row height, width, and size
-  hint from its current font).
 
 ### Changed
 
-- The gutter now follows the editor font by default. `setGutterFont` accepts
-  `QFont | None` (returning `True` when accepted, `False` for an invalid or
-  uninstalled font), stores a copy of an override, and treats `None` as
-  clearing the override; `gutterFont()` returns the effective font (the
-  override or the editor font). An editor font change leaves an overridden
-  gutter's font and width untouched. An override set while the gutter is
-  disabled is stored and applied when enabled.
-- `setGutterFont` now rejects invalid or uninstalled fonts through the same
-  validation gate as `setFont`, returning `False` without changing state.
+- The gutter now follows the editor font by default: with no override, an
+  editor font change updates the gutter's paint font, width, and margins,
+  and a hidden `GutterArea` receives the current effective font when
+  re-enabled. `setGutterFont` accepts `QFont | None`, rejects invalid or
+  uninstalled fonts through the same validation gate as `setFont` (returning
+  `True` when accepted, `False` without changing state), stores a copy of an
+  override, and treats `None` as clearing it; `gutterFont()` returns the
+  effective font (the override or the editor font). An editor font change
+  leaves an overridden gutter's font and width untouched; an override set
+  while the gutter is disabled is stored and applied when enabled.
 - A `FontChange` event arriving from outside `PyRaya.setFont` (for example a
   stylesheet or Qt internals) now logs a warning pointing to
   `PyRaya.setFont(...)`; it performs no corrective propagation. Parent-widget
-  and application font changes still do not propagate into PyRaya.
-- `romanalfaz >= 0.3.0a3`: `RomanAlfaz.wordSegmentation(phrase,
-  maxSegmentLength=None) -> str | None` inserts only missing spaces and
-  preserves every original code point, returning `None` when there is
-  nothing to insert, and `suggest` / `getExactMatches` / `getBestMatch`
-  take a `script` argument with the new `Script` enum (`ROMAN` / `ARABIC`),
-  the arabic pathway looking up the normalized arabic dictionary directly
-  (the 0.3.0a1 / 0.3.0a2 dev stages — 0.3.0a3 is the first published 0.3.x
-  release). `RomanInputEngine.segmentPhrase` and the new
-  `RomanInputEngine.suggestArabicTiers` wrap the two surfaces, and
-  PyRaya's proofreading dialog consumes both. 0.3.0a3 also orders
-  frequency-tied arabic suggestions by the Urdu alphabetical collation
-  instead of Unicode code point, so tied candidates in the overlay list
-  and the dialog's suggestion pills read alphabetically.
-- `romanalfaz >= 0.3.0a4`: the engine now constructs `RomanAlfaz` with
-  `includeBuiltIn=False`, so the bundled `UrduWords5k.sym` baseline never
-  seeds the index — 0.3.0a4 composes explicit vocabularies additively with
-  the built-in base by default, and the flag keeps PyRaya's qamoos-only
-  engine (pinned by `testEngineSeedsNoBundledBaseline`). The segmentation
-  wrapper calls the renamed `RomanAlfaz.segmentWords`. 0.3.0a4 also
-  brings a precompiled default index (faster cold start, silent fallback to
-  a rebuild), memoized `suggest()` hot paths, per-vocabulary mutation
-  deltas instead of full recompiles, and a positive-integer frequency fence
-  at `Vocabulary` construction (`qamoos.sym` is fence-clean).
-- The context menu's "Add to dictionary" entry is kept beside the new
-  "Proofread word" / "Proofread document" entries and now shares their
-  gate: it appears only while spell check is enabled and the cursor rests
-  on an unknown word (previously it appeared whenever the word was
-  unknown, regardless of the spell-check flag). It opens the learn
-  dialog (the built-in `AddWordDialog` or a host-installed handler), as
-  does the overlay's `+ [..]` row; the proofreading dialog's Learn
-  action adds straight to the dictionary.
-- `RomanInputEngine.wordSegmentation` is renamed `segmentPhrase` (the
-  wrapper over romanalfaz's `segmentWords`); the wrapper is new in this
-  cycle and never shipped under the old name, so no released contract
-  changes. The proofreading dialog and the test suite follow the new
-  name.
+  and application font changes do not propagate into PyRaya.
+- `romanalfaz` upgraded 0.2.0a1 → 0.3.0a4. The 0.3.x line reworks
+  segmentation and suggestions: `RomanAlfaz.segmentWords(phrase,
+  maxSegmentLength=None)` inserts only missing spaces, preserving every
+  original code point, and returns `None` when there is nothing to insert;
+  `suggest` / `getExactMatches` / `getBestMatch` take a `script` argument
+  with a `Script` enum (`ROMAN` / `ARABIC`), the arabic pathway looking up
+  the normalized arabic dictionary directly and ordering frequency-tied
+  candidates by Urdu alphabetical collation instead of Unicode code point,
+  so tied candidates read alphabetically in the overlay list and the
+  proofreading dialog. `RomanInputEngine.segmentPhrase` and the new
+  `RomanInputEngine.suggestArabicTiers` wrap the two surfaces, and PyRaya's
+  proofreading dialog consumes both. The engine constructs `RomanAlfaz`
+  with `includeBuiltIn=False`, so the bundled `UrduWords5k.sym` baseline
+  never seeds the index and PyRaya's engine stays qamoos-only (pinned by
+  `testEngineSeedsNoBundledBaseline`). The upgrade also brings a
+  precompiled default index (faster cold start, silent fallback to a
+  rebuild), memoized `suggest()` hot paths, per-vocabulary mutation deltas
+  instead of full recompiles, and a positive-integer frequency fence at
+  `Vocabulary` construction (`qamoos.sym` is fence-clean).
+- The context menu's "Add to dictionary" entry now shares the candidate
+  gate of the word-level proofread entries: it appears only while spell
+  check is enabled, the engine is available, and the cursor rests on an
+  unknown word (previously it appeared for any unknown word, regardless of
+  the spell-check flag). It opens the learn dialog (the built-in
+  `AddWordDialog` or a host-installed handler), as does the overlay's
+  `+ [..]` row; the proofreading dialog's Learn action adds straight to
+  the dictionary.
 - Theming converged onto a six-role semantic-token bundle: each stop now
   defines `primary`, `secondary`, `success`, `info`, `warning`, and `danger`
   roles, every one a `foreground` accent ink plus a `background` surface tint
@@ -140,15 +125,13 @@ into this release version.
 - A fresh `PyRaya()` no longer starts with its document marked modified: the
   initial alignment merge is performed with document signals blocked and the
   modified flag cleared, so host dirty-tracking starts from a clean widget.
+- The dark stop's punctuation rule ink lightens from `#2E6B2E` to `#4ADE80`
+  (the Tailwind green-400 hue shared by the dark stop's other ink rules,
+  equal to `semantic.success.foreground`), raising its contrast on dark
+  surfaces; the light stop keeps `#2E6B2E`.
 
 ### Removed
 
-- `ProofreadDialog` (and its `pyraya.proofread` module) is removed from the
-  public API, replaced by `ProofreadSegmentDialog`. This is a breaking change
-  for hosts that imported `ProofreadDialog`: use `ProofreadSegmentDialog` —
-  a str-in, parallel-str-out text transformer — with `EngineProofreadHost`
-  or a custom `ProofreadHost`; the widget maps `results()` back onto its own
-  document spans.
 - `PyRaya.setFontFamily` and `PyRaya.setFontSize` are removed in favour of
   `PyRaya.setFont(font)`. This is a breaking change for hosts that called
   either method; construct the desired `QFont` and call `setFont` (or pass
