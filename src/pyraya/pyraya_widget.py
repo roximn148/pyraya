@@ -3227,9 +3227,10 @@ class PyRaya(QPlainTextEdit):
         Builds on Qt's standard text-editing context menu (Undo, Redo, Cut,
         Copy, Paste, Delete and Select All, with their usual enable states)
         and appends the region actions and, while spell check is on, the
-        "Proofread word" action when the cursor rests on an unknown
-        RomanUrdu word and the "Proofread document" action when
-        :attr:`hasErrors` is True.
+        proofreading section — the "Proofread word" action when the cursor
+        rests on an unknown RomanUrdu word, then the "Proofread document"
+        action when :attr:`hasErrors` is True. A separator precedes the
+        section whenever at least one of the two is offered.
 
         Returns:
             The context menu with editing, region, and proofreading actions.
@@ -3265,6 +3266,11 @@ class PyRaya(QPlainTextEdit):
 
         if self.isSpellCheckEnabled():
             candidate = self._learnCandidateSpan()
+            # The two proofread entries form one section, preceded by a
+            # separator — but only when the section is non-empty, so a clean
+            # document leaves no dangling separator trailing the menu.
+            if candidate is not None or self.hasErrors:
+                menu.addSeparator()
             if candidate is not None:
                 action = QAction("Proofread word", self)
                 action.triggered.connect(lambda _checked, item=candidate: self._proofreadWord(item))

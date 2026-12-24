@@ -232,6 +232,47 @@ def testProofreadMenuRespectsNativeAndSelectionGates(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testProofreadSectionSeparatorAndOrder(app: QApplication) -> None:
+    """The proofread entries form one section: a separator precedes it and
+    "Proofread word" precedes "Proofread document"."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    assert widget.hasErrors is True
+
+    # Both entries offered: the separator sits immediately before the
+    # section, and the word entry precedes the document entry.
+    _moveCursor(widget, 6)  # inside the unknown word
+    actions = widget.createPopupMenu().actions()
+    # ``texts`` is annotated because ``widget.hasErrors`` is a Qt ``Property``
+    # descriptor pyrefly cannot resolve to ``bool``; the preceding assert
+    # degrades the comprehension's inference to ``list[Never]`` without it.
+    texts: list[str] = [a.text() for a in actions]
+    wordIdx = texts.index("Proofread word")
+    docIdx = texts.index("Proofread document")
+    assert wordIdx < docIdx
+    assert actions[wordIdx - 1].isSeparator()
+
+    # Document entry only (cursor on a known word): the separator still
+    # precedes the section's first entry.
+    _moveCursor(widget, 1)
+    actions = widget.createPopupMenu().actions()
+    texts = [a.text() for a in actions]
+    assert "Proofread word" not in texts
+    assert actions[texts.index("Proofread document") - 1].isSeparator()
+
+    # Spell check on with nothing to proofread (a fresh clean document): the
+    # section is empty, so no dangling separator trails the menu.
+    clean = PyRaya()
+    clean.setPlainText("کتاب")
+    _moveCursor(clean, 1)
+    actions = clean.createPopupMenu().actions()
+    texts = [a.text() for a in actions]
+    assert "Proofread word" not in texts
+    assert "Proofread document" not in texts
+    assert not actions[-1].isSeparator()
+
+
+# ******************************************************************************
 def testProofreadCandidatesUseSpellCheckScopeInOrder(app: QApplication) -> None:
     """Candidates are unknown RomanUrdu word runs in document order only."""
     widget = PyRaya()
