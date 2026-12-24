@@ -37,9 +37,12 @@ dialog or workflow beyond the parent widget's wiring points. Four workstreams:
 - `ProofreadPhrase` loses `start`/`end`; it keeps the text states (original /
   segmented / spell-checked), the `accepted` flag, and the word index.
 - New accessor `results() -> list[str]`: the **full list parallel to `items`** —
-  an accepted phrase yields its rendered text (`previewText(words, gaps)`), an
-  unaccepted phrase yields its original verbatim. `queuedChanges()` is retired
-  with the spans; difference-filtering is the widget's job (§4).
+  every input phrase gets a corresponding output: an accepted phrase yields its
+  rendered text (`previewText(words, gaps)`); an unaccepted (skipped) phrase
+  yields its original verbatim. A phrase the user never accepted, or accepted
+  without changing anything, is returned unchanged — it never produces a
+  document write. `queuedChanges()` is retired with the spans;
+  difference-filtering is the widget's job (§4).
 - Commit gate ("Commit All"): enabled iff at least one output differs from its
   input. Empty `items` opens gracefully as in Phase 1 (nav + Commit disabled).
 - Accept/reject stay plain `QDialog` semantics (Commit → accept, Cancel →
@@ -86,8 +89,11 @@ dialog or workflow beyond the parent widget's wiring points. Four workstreams:
   `EngineProofreadHost(self._ensureEngine(), lambda word: self._learnDialog(word, prefill=word))`;
   passes `[word for _, _, word in items]` to the dialog; on `Accepted`, maps
   outputs back onto spans —
-  `changes = [(start, end, out) for (start, end, original), out in zip(items, dialog.results()) if out != original]` —
-  and applies them through the **unchanged** `_applyProofreadChanges`
+  `changes = [(start, end, out) for (start, end, original), out in zip(items, dialog.results()) if out != original]`
+  — the parallel list guarantees every phrase maps to its own span, and skipped
+  phrases or accepted-but-unchanged ones come back equal to their originals,
+  so the filter drops them and the document is never touched for them. The
+  filtered differences apply through the **unchanged** `_applyProofreadChanges`
   (right-to-left, one edit block, region-tag preservation, `hasErrors`
   clear-then-re-raise, `_committing` guard).
 - The empty sweep (zero candidates) still clears `hasErrors` without opening
