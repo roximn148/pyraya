@@ -1138,6 +1138,11 @@ class ProofreadSegmentDialog(QDialog):
     def _buildUi(self) -> None:
         """Lay out the dialog per spec §7 — all box layouts, pinned names."""
         root = QVBoxLayout(self)
+        # Compact chrome: tight outer margins and spacing so the dialog does not
+        # sprawl vertically (the row-height reservations below are independent
+        # of these, so the anti-reflow pins hold).
+        root.setContentsMargins(9, 6, 9, 6)
+        root.setSpacing(4)
 
         # Nav bar: the phrase counter + Prev/Next (end-stop at each end).
         navBar = QHBoxLayout()
@@ -1157,6 +1162,8 @@ class ProofreadSegmentDialog(QDialog):
 
         # Original Text: the label with the read-only original text beneath it.
         originalSection = QVBoxLayout()
+        originalSection.setContentsMargins(0, 0, 0, 0)
+        originalSection.setSpacing(2)
         originalSection.addWidget(QLabel("Original Text:", self))
         self._originalEdit = QLineEdit(self)
         self._originalEdit.setObjectName("originalEdit")
@@ -1183,6 +1190,8 @@ class ProofreadSegmentDialog(QDialog):
         self._segmentGroup = QGroupBox("1. Segmentation", self)
         self._segmentGroup.setObjectName("segmentGroup")
         segLayout = QVBoxLayout()
+        segLayout.setContentsMargins(8, 4, 8, 6)
+        segLayout.setSpacing(3)
         self._segmentGroup.setLayout(segLayout)
 
         # Preview row: the 'Preview' label with the auto-segmentation toggle
@@ -1221,7 +1230,13 @@ class ProofreadSegmentDialog(QDialog):
         # "Manual Edit:") in a column with their fields to the right.
         self._unknownGroup = QGroupBox("2. Spell Check", self)
         self._unknownGroup.setObjectName("unknownGroup")
-        self._unknownGroup.setLayout(QFormLayout())
+        formLayout = QFormLayout()
+        # Compact chrome (see the root layout): tight margins and row spacing.
+        # The group-box title is reserved by the style's contentsRect, so the
+        # small top margin cannot collide with it.
+        formLayout.setContentsMargins(8, 4, 8, 6)
+        formLayout.setVerticalSpacing(3)
+        self._unknownGroup.setLayout(formLayout)
         root.addWidget(self._unknownGroup)
 
         # Footer: Reset Phrase (left) / Cancel / Commit All (right).
