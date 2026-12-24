@@ -753,7 +753,7 @@ def testLearnRowDialogIsSeededWithTheWordUnderTheCursor(
 def testRightClickLearnDialogIsSeededWithTheCandidateWord(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Proofread word -> Learn opens the learn dialog holding the segment."""
+    """Proofread word -> Learn opens the learn dialog holding the candidate word."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     _moveCursor(widget, 6)

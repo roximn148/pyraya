@@ -8,7 +8,8 @@ engine: pure forwarding from the four protocol methods to the shared
 romanalfaz engine's wrappers — segmentation, membership, Arabic-script
 suggestions — and the widget's learn funnel. The dialog module stays
 engine-free by design; this module is the sanctioned exception home. The
-widget constructs the host; it is not exported from ``pyraya`` yet.
+widget constructs the host; it is exported from ``pyraya``, so a host
+building its own dialog can construct it directly.
 """
 
 from collections.abc import Callable, Sequence

@@ -104,7 +104,7 @@ it follows the editor font again. `gutterFont()` returns the effective font
 - A wavy underline under words the dictionary does not know. See
   [Spell check](#spell-check).
 - Proofread the word under the cursor or the whole document: segment
-  run-together words, pick suggestions, or learn segments into the shared
+  run-together words, pick suggestions, or learn words into the shared
   dictionary. See [Proofread](#proofread).
 - Unknown words can be learned into the shared dictionary, from the
   proofreading dialog or the `+ [..]` suggestion row. See
@@ -243,22 +243,39 @@ one sweep:
   the document.
 
 Both entries are offered only while spell check is enabled, and the document
-entry only while `hasErrors` is true. The dialog (the re-exported
-`ProofreadDialog`) shows the original word unchanged above its segmentation
-outcome — `segmentPhrase` inserts missing spaces and preserves every
-original code point. Each segment is marked known or flagged against the
-live dictionary; a flagged segment offers suggestions (looked up in the
-native arabic dictionary) and Learn, which opens the learn dialog through
-the same funnel as the overlay. A Segmentation checkbox, checked each time
-the dialog opens, switches between the split and the whole word for the
-current item and the remaining ones. Previous/Next stop at the list ends;
-Accept queues the displayed result when it differs from the original and
-Skip leaves it alone — both then advance to the next word, staying on the
-last — and Commit writes every queued change right-to-left in one edit
-block (one logical undo). Cancel leaves the document untouched. The
-editor's roman-input overlay stays inert while the dialog is open, so a
-learn commit's re-highlight never pops it over the word the menu parked
-the cursor on.
+entry only while `hasErrors` is true.
+
+The dialog is `ProofreadSegmentDialog`: a pure text transformer that takes
+the candidate phrases — never document positions — and answers `results()`
+with one output per input phrase, in the same order. An accepted phrase
+renders its reviewed text; a skipped phrase, or one accepted without
+changes, comes back verbatim, so only phrases you actually changed ever
+reach the document. Inside, each phrase is reviewed in two steps:
+
+1. **Segmentation** — the preview shows the phrase as one shaped run,
+   marking the spaces the engine suggests inserting; the auto-segmentation
+   switch applies them all at once, and clicking a marker toggles a single
+   one. Segmentation only inserts — it never removes a space.
+2. **Spell check** — the unknown words of the segmented text, one at a
+   time: pick a suggestion pill (it applies immediately), put the current
+   word back with the Word pill, or type your own into Manual Edit and
+   press **+ Learn Word**, which teaches the word to the dictionary and
+   substitutes it into the phrase.
+
+"Accept Phrase" fixes the current phrase and moves on; "Reset Phrase"
+restores it; Prev/Next stop at the ends of the list. "Commit All" enables
+only while at least one accepted phrase differs from its original — and
+Cancel leaves the document untouched.
+
+On commit the widget maps the results back onto the candidate spans and
+writes the differences right-to-left in one edit block — one logical undo —
+keeping the stored region tags. Engine access runs through
+`EngineProofreadHost`, which forwards segmentation, dictionary membership,
+and Arabic-script suggestions to the shared engine; any `ProofreadHost`
+implementation works. The dialog's colours follow the widget's palette
+(light or dark), and the editor's roman-input overlay stays inert while the
+dialog is open, so a learn commit's re-highlight never pops it over the word
+the menu parked the cursor on.
 
 ## Word runs
 
@@ -287,11 +304,11 @@ to give document offsets. Both only read: no edit, no undo step.
 
 Words the dictionary does not know can be added to it. Right-click an
 unknown word in a Roman Urdu region, choose "Proofread word", and press
-Learn inside the dialog; or commit the `+ [..]` row in the suggestion list.
-Either way the dialog's field opens holding the segment being learned, so OK
-is live at once. A live roman preview
-sits under it, and OK is enabled only while the field holds a mappable
-word. Accepting adds the word to the dictionary
+"+ Learn Word" inside the dialog; or commit the `+ [..]` row in the
+suggestion list. Either way the learn dialog's field opens holding the word
+being learned, so OK is live at once. A live roman preview sits under it,
+and OK is enabled only while the field holds a mappable word. Accepting
+adds the word to the dictionary
 — its underline clears, and it becomes suggestable from roman input;
 cancelling writes nothing at all and adds nothing, so the word under the
 cursor stays exactly as it was. The `+ [..]` row produces Arabic only:
@@ -467,12 +484,13 @@ whether or not the overlay is open.
 
 ## Theming
 
-The document and the roman-input suggestion list resolve their colours from
-the widget's effective `QPalette`, so they follow a light or dark theme with
-no configuration. A `setPalette` on the widget, or an application palette
-swap, repoints the document's ink, the region tint, the spell-check
-underline, and the suggestion panel's tier tints and border — view-only, no
-document edit, no `regionsChanged`.
+The document, the roman-input suggestion list, and the proofread dialog
+resolve their colours from the widget's effective `QPalette`, so they
+follow a light or dark theme with no configuration. A `setPalette` on the
+widget, or an application palette swap, repoints the document's ink, the
+region tint, the spell-check underline, the suggestion panel's tier tints
+and border, and the proofread dialog's colours — view-only, no document
+edit, no `regionsChanged`.
 
 Two stops are shipped: a light stop (the palette PyRaya has always painted,
 retuned in place) and a dark stop. The stop is chosen
@@ -506,6 +524,8 @@ pyraya/
 │       ├── gutter.py         # line-number gutter: digits, GutterArea
 │       ├── regions.py        # region model: kinds, spans, seed, stored-tag property
 │       ├── roman_input.py    # roman-input engine and overlay widgets
+│       ├── segment_dialog.py # the proofread segment dialog: two-step phrase correction
+│       ├── segment_host.py   # the engine-backed proofread host adapter
 │       ├── theme.py          # palette-derived theme tokens
 │       ├── wrapping.py       # bracket and quote pairs for auto-wrap
 │       ├── __init__.py       # public API and the demo entry point

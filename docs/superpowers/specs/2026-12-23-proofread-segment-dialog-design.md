@@ -22,6 +22,9 @@
   vertical line (accepted space), a red dashed vertical line (rejected space),
   a grey dot (locked) — visible and clickable per the acceptance × switch rule
   (§6.1, §6.2, §7).
+  Wired into the widget and reshaped (str→str contract, adapter, theming,
+  layout directives) by
+  `docs/superpowers/specs/2026-12-24-proofread-segment-dialog-phase2-design.md`.
 - **Target version:** Unreleased (Phase 1 of the proofread-dialog redesign; the
   dialog is not wired into the widget until Phase 2 — the version bump is a
   release-time `ver:` step)
