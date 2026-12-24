@@ -856,6 +856,18 @@ def testPillRowRebuildsPerCurrentWord(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testSuggestionRowReservesItsHeightAgainstReflow(app: QApplication) -> None:
+    """The suggestion row reserves the tallest pill state's height, so an
+    empty row (no unknown words, a word with no suggestions) does not
+    collapse and reflow the form below it."""
+    dialog = _dialog(SAMPLE)
+    row = _child(dialog, QWidget, "suggestionRow")
+    checked = SuggestionPill(SuggestionOption("x", 0))
+    checked.setChecked(True)  # the 2px border makes the checked pill tallest
+    assert row.minimumHeight() >= checked.sizeHint().height()
+
+
+# ******************************************************************************
 def testPillAppliesImmediatelySeedsBoxAndTicks(app: QApplication) -> None:
     """A pill click applies at once, seeds the box, keeps its tick, and leaves the row."""
     dialog = _dialog(SAMPLE)  # 'bark' unknown; suggestions bark/barked/barge

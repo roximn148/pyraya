@@ -1399,6 +1399,15 @@ class ProofreadSegmentDialog(QDialog):
         self._pillRowLayout = QHBoxLayout(self._pillRow)
         self._pillRowLayout.setContentsMargins(0, 0, 0, 0)
         self._pillRowLayout.addStretch()  # keeps the pills compact at the left
+        # Reserve the row's height so it never reflows the form: an empty row
+        # (no unknown words, a word with no suggestions) would otherwise
+        # collapse below the pills. The probe measures the tallest pill
+        # state — the checked pill's 2px border — and the font is fixed at
+        # creation (Phase 1), so one measurement holds for the dialog's life.
+        probe = SuggestionPill(SuggestionOption("", 0))
+        probe.setChecked(True)
+        self._pillRow.setMinimumHeight(probe.sizeHint().height())
+        probe.deleteLater()
         groupLayout.addRow(QLabel("Suggestion(s):", self._unknownGroup), self._pillRow)
 
         # Row 3 — Manual Edit: the box, with the Learn Word button on the right.
