@@ -1632,15 +1632,20 @@ class ProofreadSegmentDialog(QDialog):
         self._preview = SegmentPreviewWidget(self._segmentGroup)
         segLayout.addWidget(self._preview, 1)
 
-        # Legend: three static glyphs explaining the markers' shapes, with the
-        # Accept Phrase button riding the row's right end (a spacer between).
-        # The legend's text renders at _LEGEND_FONT_SCALE of the dialog font.
+        # Legend: one short line — a "Spaces:" prefix, then each word keeps its
+        # own glyph marker (the shapes the preview paints over the gaps) —
+        # with the Accept Phrase button riding the row's right end (a spacer
+        # between). The legend's text renders at _LEGEND_FONT_SCALE of the
+        # dialog font.
         legendRow = QHBoxLayout()
         self._legendLabels: list[QLabel] = []
+        prefix = QLabel("Spaces:", self._segmentGroup)
+        self._legendLabels.append(prefix)
+        legendRow.addWidget(prefix)
         for kind, on, text in (
-            (SpaceTokenKind.LOCKED, True, "Original Space"),
-            (SpaceTokenKind.INSERTED, True, "Accepted Space"),
-            (SpaceTokenKind.INSERTED, False, "Rejected Space"),
+            (SpaceTokenKind.LOCKED, True, "Original,"),
+            (SpaceTokenKind.INSERTED, True, "Accepted,"),
+            (SpaceTokenKind.INSERTED, False, "Rejected"),
         ):
             legendRow.addWidget(_LegendGlyph(kind, on, self._segmentGroup))
             label = QLabel(text, self._segmentGroup)

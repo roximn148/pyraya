@@ -1952,8 +1952,18 @@ def testAcceptPhraseRidesTheLegendRow(app: QApplication) -> None:
     group = _child(dialog, QGroupBox, "segmentGroup")
     assert accept.parent() is group
     legend = dialog._legendLabels
-    assert len(legend) == 3
+    assert len(legend) == 4  # the "Spaces:" prefix plus the three marked words
     assert accept.geometry().left() > legend[-1].geometry().right()
+
+
+# ******************************************************************************
+def testLegendReadsTheShortenedSpacesLine(app: QApplication) -> None:
+    """The legend is one short line: a "Spaces:" prefix, then each word keeps
+    its own glyph marker — the labels read "Spaces:", "Original,",
+    "Accepted,", "Rejected"."""
+    dialog = _dialog(SAMPLE)
+    texts = [label.text() for label in dialog._legendLabels]
+    assert texts == ["Spaces:", "Original,", "Accepted,", "Rejected"]
 
 
 # ******************************************************************************
@@ -1974,8 +1984,8 @@ def testLegendFontsFollowALiveFontChange(app: QApplication) -> None:
     first = [label.font().pointSizeF() for label in dialog._legendLabels]
     dialog.setFont(QFont("Arial", 30))
     second = [label.font().pointSizeF() for label in dialog._legendLabels]
-    assert first == [pytest.approx(16 * _LEGEND_FONT_SCALE, rel=0.01)] * 3
-    assert second == [pytest.approx(30 * _LEGEND_FONT_SCALE, rel=0.01)] * 3
+    assert first == [pytest.approx(16 * _LEGEND_FONT_SCALE, rel=0.01)] * 4
+    assert second == [pytest.approx(30 * _LEGEND_FONT_SCALE, rel=0.01)] * 4
 
 
 # ******************************************************************************
