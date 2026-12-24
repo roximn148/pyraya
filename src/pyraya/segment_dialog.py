@@ -1397,7 +1397,11 @@ class _LegendGlyph(QWidget):
         super().__init__(parent)
         self._kind = kind
         self._on = on
-        self.setFixedSize(18, 18)
+        # 12 px wide (was 18): the marker shape is thin (~4 px) and centred, so
+        # the box's dead padding is the larger half of the text-to-marker gap —
+        # narrowing it (paired with the legend row's 1 px spacing) halves the
+        # visible gap. The height stays 18; the row's height is label-driven.
+        self.setFixedSize(12, 18)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         """Paint the kind's glyph centred in the widget."""
@@ -1723,6 +1727,11 @@ class ProofreadSegmentDialog(QDialog):
         # between). The legend's text renders at _LEGEND_FONT_SCALE of the
         # app/UI font (the dialog's base).
         legendRow = QHBoxLayout()
+        # Tightened text-to-marker spacing: an explicit 1 px item spacing (a
+        # nested row would otherwise follow the Segmentation group's 3 px) —
+        # paired with the narrowed glyph box (_LegendGlyph) it halves the
+        # visible gap between each label and its marker shape.
+        legendRow.setSpacing(1)
         self._legendLabels: list[QLabel] = []
         prefix = QLabel("Spaces:", self._segmentGroup)
         self._legendLabels.append(prefix)

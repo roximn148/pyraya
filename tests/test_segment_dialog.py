@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -49,6 +50,7 @@ from pyraya.segment_dialog import (
     SuggestionPill,
     ToggleSwitch,
     _drawSpaceGlyph,
+    _LegendGlyph,
     _OriginalField,
     _PrimaryActionButton,
     alignTokens,
@@ -1979,6 +1981,44 @@ def testLegendReadsTheShortenedSpacesLine(app: QApplication) -> None:
     dialog = _dialog(SAMPLE)
     texts = [label.text() for label in dialog._legendLabels]
     assert texts == ["Spaces:", "Original,", "Accepted,", "Rejected"]
+
+
+# ******************************************************************************
+def testLegendTextMarkerGapIsHalved(app: QApplication) -> None:
+    """The legend's visible text-to-marker gap is halved.
+
+    The gap the eye measures runs from each label's text edge to the painted
+    marker shape: the row's item spacing plus the dead padding inside the
+    glyph box (the shapes are thin — a ~4 px dot and ~4 px / ~2 px bars —
+    centred in the box). Probed at the old geometry (the 3 px spacing the
+    nested row inherits from the Segmentation group, an 18 px box): 10 px for
+    the dot and the accepted bar, 11 px for the rejected bar. Tightening to an
+    explicit 1 px row spacing and a 12 px glyph box lands the visible gap near
+    5 / 5 / 6 px — about half. Both levers are load-bearing: the row spacing
+    must be explicit (a nested layout otherwise follows the group's 3 px), and
+    the glyph box must shrink (its dead padding is the larger half of the gap).
+    """
+    dialog = _dialog(SAMPLE)
+    prefix = dialog._legendLabels[0]
+    segLayout = dialog._segmentGroup.layout()
+    assert segLayout is not None
+    legendRow: QHBoxLayout | None = None
+    for i in range(segLayout.count()):
+        item = segLayout.itemAt(i)
+        nested = item.layout() if item is not None else None
+        if not isinstance(nested, QHBoxLayout):
+            continue
+        items = [nested.itemAt(j) for j in range(nested.count())]
+        if any(it is not None and it.widget() is prefix for it in items):
+            legendRow = nested
+            break
+    assert legendRow is not None
+    assert legendRow.spacing() == 1
+    glyphs = dialog._segmentGroup.findChildren(_LegendGlyph)
+    assert len(glyphs) == 3
+    for glyph in glyphs:
+        assert glyph.width() == 12
+        assert glyph.height() == 18
 
 
 # ******************************************************************************
