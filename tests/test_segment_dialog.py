@@ -45,6 +45,7 @@ from pyraya.segment_dialog import (
     SuggestionPill,
     ToggleSwitch,
     _drawSpaceGlyph,
+    _originalFieldStyleSheet,
     alignTokens,
     gapRenders,
     previewText,
@@ -453,6 +454,52 @@ def testSpaceGlyphBarsShareHeightWithRoundedCaps(app: QApplication) -> None:
     assert _glyphRowInk(green, _PALETTE.tokenInserted, greenRows[0]) < greenMid
     redMid = max(_glyphRowInk(red, _PALETTE.tokenRejected, r) for r in redRows)
     assert _glyphRowInk(red, _PALETTE.tokenRejected, redRows[0]) < redMid
+
+
+# ******************************************************************************
+def _pixelClose(image: QImage, x: int, y: int, color: QColor, tolerance: int = 24) -> bool:
+    """Whether the pixel at (*x*, *y*) is close to *color*."""
+    px = image.pixelColor(x, y)
+    return (
+        abs(px.red() - color.red()) <= tolerance
+        and abs(px.green() - color.green()) <= tolerance
+        and abs(px.blue() - color.blue()) <= tolerance
+    )
+
+
+# ******************************************************************************
+def testOriginalFieldCarriesTheReadOnlyScheme(app: QApplication) -> None:
+    """The Original Text field reads as a recessed read-only surface per the
+    reference — a grey-tinted background, grey text, and a thin light border;
+    the accepted state keeps the scheme and swaps the border for the accepted
+    green."""
+    dialog = _dialog(SAMPLE)
+    field = _child(dialog, QLineEdit, "originalEdit")
+    sheet = field.styleSheet()
+    assert _PALETTE.originalFieldBackground.name() in sheet
+    assert _PALETTE.originalFieldText.name() in sheet
+    assert _PALETTE.originalFieldBorder.name() in sheet
+    # Accepted: the scheme persists, the border becomes the accepted green.
+    _child(dialog, QPushButton, "acceptButton").click()
+    _child(dialog, QPushButton, "navPrev").click()
+    sheet = field.styleSheet()
+    assert _PALETTE.originalFieldBackground.name() in sheet
+    assert _PALETTE.tokenInserted.name() in sheet
+
+
+# ******************************************************************************
+def testPreviewPaintsTheEditableSurface(app: QApplication) -> None:
+    """The preview reads as the editable text surface per the reference: a
+    white panel with a visible border around it."""
+    preview = SegmentPreviewWidget()
+    preview.resize(300, 60)
+    preview.setRender("aaa", [], [])
+    image = preview.grab().toImage()
+    # Inside the border, away from the centred text: the white panel.
+    assert _pixelClose(image, 6, 6, _PALETTE.previewBackground)
+    assert _pixelClose(image, image.width() - 7, image.height() - 7, _PALETTE.previewBackground)
+    # The edge: the visible border.
+    assert _pixelClose(image, 0, image.height() // 2, _PALETTE.previewBorder)
 
 
 # ******************************************************************************
@@ -979,13 +1026,18 @@ def testOriginalFieldOutlinesTheAcceptedPhrase(app: QApplication) -> None:
 
 # ******************************************************************************
 def testOriginalFieldReservesItsHeightAgainstTheOutline(app: QApplication) -> None:
-    """The field's height reservation covers the outlined state, so the
+    """The field's height reservation covers both stylesheet states (the
+    accepted outline's 2px border against the plain 1px border), so the
     outline never reflows the form below it."""
     dialog = _dialog(SAMPLE)
     field = _child(dialog, QLineEdit, "originalEdit")
-    outlined = QLineEdit()
-    outlined.setStyleSheet(f"border: 2px solid {_PALETTE.tokenInserted.name()};")
-    assert field.minimumHeight() >= max(outlined.sizeHint().height(), field.sizeHint().height())
+    heights = [field.sizeHint().height()]
+    for accepted in (False, True):
+        probe = QLineEdit()
+        probe.setFont(field.font())
+        probe.setStyleSheet(_originalFieldStyleSheet(accepted))
+        heights.append(probe.sizeHint().height())
+    assert field.minimumHeight() >= max(heights)
 
 
 # ******************************************************************************

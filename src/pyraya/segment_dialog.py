@@ -402,6 +402,11 @@ class _Phase1Palette:
     tokenInserted: QColor
     tokenRejected: QColor
     unknownUnderline: QColor
+    originalFieldBackground: QColor
+    originalFieldBorder: QColor
+    originalFieldText: QColor
+    previewBackground: QColor
+    previewBorder: QColor
 
 
 _PALETTE = _Phase1Palette(
@@ -413,6 +418,13 @@ _PALETTE = _Phase1Palette(
     tokenInserted=QColor(0x4F, 0x9D, 0x4F),
     tokenRejected=QColor(0xE8, 0x5D, 0x75),
     unknownUnderline=QColor("#B22222"),
+    # The reference's surface schemes: the Original Text field reads as a
+    # recessed read-only surface, the preview as an editable white panel.
+    originalFieldBackground=QColor(0xF0, 0xF0, 0xF0),
+    originalFieldBorder=QColor(0xCC, 0xCC, 0xCC),
+    originalFieldText=QColor(0x6F, 0x6F, 0x6F),
+    previewBackground=QColor(0xFF, 0xFF, 0xFF),
+    previewBorder=QColor(0x9E, 0x9E, 0x9E),
 )
 
 
@@ -452,14 +464,30 @@ def _wordRevertStyleSheet(selected: bool) -> str:
 
 
 # ******************************************************************************
-def _acceptedOutlineStyleSheet() -> str:
-    """The Original Text field's accepted-phrase outline stylesheet.
+def _originalFieldStyleSheet(accepted: bool) -> str:
+    """The Original Text field's stylesheet for its phrase state.
+
+    The field reads as a recessed, read-only surface per the reference — a
+    grey-tinted background, grey text, and a thin light border — while the
+    shown phrase is unaccepted. When the phrase is accepted, the border
+    becomes the 2px accepted green (the accepted-marker colour); the rest of
+    the scheme is unchanged in both states.
+
+    Args:
+        accepted: whether the shown phrase carries the accepted flag.
 
     Returns:
-        A 2px solid border in the accepted green — the same colour the
-        accepted space markers carry.
+        The stylesheet string for the field.
     """
-    return f"border: 2px solid {_PALETTE.tokenInserted.name()};"
+    if accepted:
+        border = f"border: 2px solid {_PALETTE.tokenInserted.name()};"
+    else:
+        border = f"border: 1px solid {_PALETTE.originalFieldBorder.name()};"
+    return (
+        f"background-color: {_PALETTE.originalFieldBackground.name()};"
+        f" color: {_PALETTE.originalFieldText.name()};"
+        f" {border}"
+    )
 
 
 # ******************************************************************************
@@ -922,13 +950,26 @@ class SegmentPreviewWidget(QWidget):
     # --------------------------------------------------------------- painting
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        """Draw the run: the gap markers, then the text.
+        """Draw the surface, then the run: the gap markers, then the text.
+
+        The surface is the reference's editable-surface scheme: a white panel
+        with a visible border, so the preview reads as the editable text
+        surface (the Original Text field reads as the recessed read-only
+        one). The frame paints on the widget's outermost pixels as a
+        fillRect frame — crisp at any scroll offset.
 
         The zero-margin, single-block document places the run at the origin,
         so the layout draws at ``(0, 0)`` shifted left by the horizontal
         scroll offset; the markers follow the same shift.
         """
         painter = QPainter(self)
+        rect = self.rect()
+        painter.fillRect(rect, _PALETTE.previewBackground)
+        border = _PALETTE.previewBorder
+        painter.fillRect(0, 0, rect.width(), 1, border)
+        painter.fillRect(0, rect.height() - 1, rect.width(), 1, border)
+        painter.fillRect(0, 0, 1, rect.height(), border)
+        painter.fillRect(rect.width() - 1, 0, 1, rect.height(), border)
         offset = QPointF(-float(self._scrollOffset), 0.0)
         y = 0.0
         block = self._doc.firstBlock()
@@ -1180,12 +1221,15 @@ class ProofreadSegmentDialog(QDialog):
         self._originalEdit = QLineEdit(self)
         self._originalEdit.setObjectName("originalEdit")
         self._originalEdit.setReadOnly(True)
+        # The read-only surface scheme per the reference: a grey-tinted
+        # recessed field (background, thin border, grey text).
+        self._originalEdit.setStyleSheet(_originalFieldStyleSheet(False))
         # Reserve the field's height so the accepted outline never reflows the
-        # form: the 2px border's size hint is shorter than the default frame's,
-        # so reserve the taller of the two states.
+        # form: measure both border states under the same stylesheet family
+        # (the font is fixed at creation, Phase 1).
         outlineProbe = QLineEdit()
         outlineProbe.setFont(self._originalEdit.font())
-        outlineProbe.setStyleSheet(_acceptedOutlineStyleSheet())
+        outlineProbe.setStyleSheet(_originalFieldStyleSheet(True))
         reserved = max(
             self._originalEdit.sizeHint().height(),
             outlineProbe.sizeHint().height(),
@@ -1341,16 +1385,16 @@ class ProofreadSegmentDialog(QDialog):
     def _refreshAcceptedOutline(self) -> None:
         """Outline the Original Text field while the shown phrase is accepted.
 
-        The outline is the phrase's accepted marker: the read-only Original
-        Text field carries a 2px accepted-green border — the same colour the
-        accepted space markers carry — while the shown phrase's ``accepted``
-        flag is set, and the plain default border otherwise. The field's
-        reserved height (built in :meth:`_buildUi`) keeps the outline from
-        reflowing the form.
+        The outline is the phrase's accepted marker: while the shown phrase's
+        ``accepted`` flag is set, the field's border becomes the 2px accepted
+        green (the accepted-marker colour); otherwise the read-only scheme's
+        plain thin border. The rest of the scheme (background, text colour)
+        is unchanged in both states. The field's reserved height (built in
+        :meth:`_buildUi`) keeps the outline from reflowing the form.
         """
         state = self._currentState()
         accepted = state is not None and state.accepted
-        self._originalEdit.setStyleSheet(_acceptedOutlineStyleSheet() if accepted else "")
+        self._originalEdit.setStyleSheet(_originalFieldStyleSheet(accepted))
 
     def _gapSpans(self, state: ProofreadPhrase) -> list[GapSpan]:
         """One :class:`GapSpan` per gap in the rendered text.
