@@ -438,10 +438,11 @@ def testProofreadCancelDiscardsQueue(app: QApplication, monkeypatch: pytest.Monk
 
 
 # ******************************************************************************
-def testProofreadLearnRoutesThroughWidgetFunnel(
+def testProofreadLearnBypassesTheHandlerAndLearnsDirectly(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Learn inside the dialog uses setAddWordHandler, learns, and clears flag."""
+    """Learn inside the dialog adds straight to the dictionary: the host
+    handler never intercepts, no dialog opens, and the underline clears."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     calls: list[str] = []
@@ -464,7 +465,7 @@ def testProofreadLearnRoutesThroughWidgetFunnel(
 
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadDocument()
-    assert calls == ["خلمق"]  # exactly one funnel call, with the box's word
+    assert calls == []  # the handler is bypassed — the learn is direct
     assert added == ["خلمق"]
     assert widget.localDictionary().counter["خلمق"] == 1
     assert widget.toPlainText() == "کتاب خلمق"
@@ -472,12 +473,11 @@ def testProofreadLearnRoutesThroughWidgetFunnel(
 
 
 # ******************************************************************************
-def testProofreadLearnWritesTheBoxTextNotTheFunnelReturn(
+def testProofreadLearnLandsTheBoxTextDirectly(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The box text substitutes into the slot and lands in the document; the
-    funnel is called with the box's word, and its return never reaches the
-    document."""
+    """The box text substitutes into the slot and lands in the dictionary;
+    a handler's return never intercepts the direct learn."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     triggers: list[str] = []
@@ -491,21 +491,21 @@ def testProofreadLearnWritesTheBoxTextNotTheFunnelReturn(
     def fakeExec(self: ProofreadSegmentDialog) -> int:
         _child(self, QLineEdit, "manualEdit").setText("قلم")
         _child(self, QPushButton, "learnButton").click()
-        # The box text substituted into the word's slot — not the funnel's
-        # return ("کلمہ"); the preview renders the substituted text.
+        # The box text substituted into the word's slot; the preview renders
+        # the substituted text.
         assert _child(self, SegmentPreviewWidget, "segmentPreview").renderedText() == "قلم"
         _child(self, QPushButton, "acceptButton").click()
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadDocument()
-    # The funnel's trigger was the BOX's word ("قلم") — not the document's
-    # segment candidate ("خلمق"), which differs from the box text: the
-    # trigger's source is pinned, exactly one call.
-    assert triggers == ["قلم"]
-    # The funnel's return was learned into the dictionary...
-    assert widget.localDictionary().counter["کلمہ"] == 1
-    # ...and the box text — never the funnel's return — landed in the document.
+    # The handler never intercepts the direct learn...
+    assert triggers == []
+    # ...the box text — learned directly — landed in the dictionary, and the
+    # handler's return ("کلمہ") never reached it.
+    assert widget.localDictionary().counter["قلم"] == 1
+    assert "کلمہ" not in widget.localDictionary().counter
+    # The box text — never the handler's return — landed in the document.
     assert widget.toPlainText() == "کتاب قلم"
 
 

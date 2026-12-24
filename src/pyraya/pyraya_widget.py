@@ -1828,7 +1828,9 @@ class PyRaya(QPlainTextEdit):
         re-opens the dialog on ``AssertionError`` (the mappability
         pre-validation is belt-and-braces behind the dialog's live feedback,
         so this stays open with the user's text until they accept or cancel),
-        and treats an empty accepted field as a cancel.
+        and treats an empty accepted field as a cancel. This funnel stays on
+        the overlay's ``+ Learn`` row; the proofread dialog learns directly
+        through :meth:`_learnWordDirect`.
         """
         if self._addWordHandler is not None:
             word = self._addWordHandler(trigger)
@@ -1872,6 +1874,30 @@ class PyRaya(QPlainTextEdit):
         self._highlighter.rehighlight()
         self.dictionaryChanged.emit(self.localDictionary())
         self.wordAdded.emit(word)
+
+    # ==========================================================================
+    def _learnWordDirect(self, word: str) -> str | None:
+        """Learn ``word`` straight into the shared Vocabulary — no dialog.
+
+        The proofread dialog's Learn Word funnel: the word lands in the
+        dictionary in one step (:meth:`_learnWord`'s mutation, re-highlight,
+        and signals). An unmappable word — or a missing Vocabulary — refuses
+        gracefully: ``None``, which the dialog surfaces as its inline
+        feedback. The built-in ``AddWordDialog`` and a host-installed
+        handler stay on the overlay's ``+ Learn`` row; the dialog never
+        opens them.
+
+        Args:
+            word: the Arabic-script word to learn.
+
+        Returns:
+            The word on success, ``None`` on refusal.
+        """
+        try:
+            self._learnWord(word)
+        except AssertionError:
+            return None
+        return word
 
     # ==========================================================================
     def _wordTextAtCursor(self) -> str | None:
@@ -1964,10 +1990,9 @@ class PyRaya(QPlainTextEdit):
     # ==========================================================================
     def _runProofreadDialog(self, items: Sequence[tuple[int, int, str]]) -> None:
         """Construct, show, and commit the PyRaya-owned proofreading dialog."""
-        host = EngineProofreadHost(
-            self._ensureEngine(),
-            lambda word: self._learnDialog(word, prefill=word),
-        )
+        # The dialog's Learn Word adds straight to the dictionary — the
+        # learn dialog (and the host handler) never open over the cascade.
+        host = EngineProofreadHost(self._ensureEngine(), self._learnWordDirect)
         dialog = ProofreadSegmentDialog([word for _, _, word in items], host, parent=self)
         dialog.setFont(QFont(self.font()))
         self._activeProofreadDialog = dialog

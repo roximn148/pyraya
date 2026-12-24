@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
+    QLabel,
     QLineEdit,
     QMenu,
     QPushButton,
@@ -599,48 +600,69 @@ def testAddToDictionaryFollowsTheClickNotTheCaret(app: QApplication) -> None:
 def testAddToDictionaryLearnsAndClearsUnderline(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Learning from the proofread dialog learns the word and clears the underline.
+    """Learning from the proofread dialog adds the word straight to the
+    dictionary — no handler, no dialog — and clears the underline.
 
-    The handler accepts the prefilled segment, ``wordAdded`` fires once, and
-    the spell-check underline for the word is gone from the text layouts.
+    ``wordAdded`` fires once, and the spell-check underline for the word is
+    gone from the text layouts.
     """
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     assert [(start, end) for start, end, _, _ in _underlinedRanges(widget)] == [(5, 9)]
     emitted: list[str] = []
     widget.wordAdded.connect(lambda word: emitted.append(word))
-    widget.setAddWordHandler(lambda _trigger: "خلمق")
+    opened: list[str] = []
+
+    def rejectUnexpected(dialog: AddWordDialog) -> QDialog.DialogCode:
+        opened.append(dialog.word())
+        return QDialog.DialogCode.Rejected
 
     def fakeExec(dialog: ProofreadSegmentDialog) -> int:
         dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
+    monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadWord((5, 9, "خلمق"))
+    assert opened == []  # the learn dialog never opens over the cascade
     assert emitted == ["خلمق"]
     assert widget.localDictionary().counter["خلمق"] == 1
     assert _underlinedRanges(widget) == []
 
 
 # ******************************************************************************
-def testAddToDictionaryCancelLearnsNothing(
+def testAddToDictionaryRefusalLearnsNothing(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A canceling handler leaves the Vocabulary untouched and emits nothing."""
+    """A refused learn leaves the Vocabulary untouched and emits nothing.
+
+    The direct funnel refuses an unmappable word (the mappability
+    pre-validation): the dialog shows inline feedback, no dictionary
+    mutation happens, and ``wordAdded`` never fires.
+    """
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     emitted: list[str] = []
     widget.wordAdded.connect(lambda word: emitted.append(word))
-    widget.setAddWordHandler(lambda _trigger: None)
+    opened: list[str] = []
 
-    def fakeExec(dialog: ProofreadSegmentDialog) -> int:
-        dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
-        dialog.findChildren(QPushButton, "learnButton")[0].click()
+    def rejectUnexpected(dialog: AddWordDialog) -> QDialog.DialogCode:
+        opened.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
+    def fakeExec(dialog: ProofreadSegmentDialog) -> int:
+        # 'کA' carries a Latin character: unmappable, the direct learn refuses.
+        dialog.findChildren(QLineEdit, "manualEdit")[0].setText("کA")
+        dialog.findChildren(QPushButton, "learnButton")[0].click()
+        feedback = dialog.findChildren(QLabel, "learnFeedback")[0]
+        assert feedback.text() == "Could not learn word"
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadWord((5, 9, "خلمق"))
+    assert opened == []  # the learn dialog never opens over the cascade
     assert emitted == []
     assert dict(widget.localDictionary().counter) == {}
 
@@ -750,17 +772,18 @@ def testLearnRowDialogIsSeededWithTheWordUnderTheCursor(
 
 
 # ******************************************************************************
-def testRightClickLearnDialogIsSeededWithTheCandidateWord(
+def testRightClickProofreadLearnAddsDirectly(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Proofread word -> Learn opens the learn dialog holding the candidate word."""
+    """Proofread word -> Learn adds straight to the dictionary: the built-in
+    learn dialog never opens over the cascade."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     _moveCursor(widget, 6)
-    seen: list[str] = []
+    opened: list[str] = []
 
-    def rejectSeeded(dialog: AddWordDialog) -> QDialog.DialogCode:
-        seen.append(dialog.word())
+    def rejectUnexpected(dialog: AddWordDialog) -> QDialog.DialogCode:
+        opened.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
     def fakeExec(dialog: ProofreadSegmentDialog) -> int:
@@ -768,9 +791,10 @@ def testRightClickLearnDialogIsSeededWithTheCandidateWord(
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(AddWordDialog, "exec", rejectSeeded)
+    monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     menu = widget.createPopupMenu()
     action = next(a for a in menu.actions() if a.text() == "Proofread word")
     action.trigger()
-    assert seen == ["خلمق"]
+    assert opened == []  # the learn dialog never opens
+    assert widget.localDictionary().counter["خلمق"] == 1  # learned directly

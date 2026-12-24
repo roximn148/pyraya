@@ -803,7 +803,7 @@ def testSegmentationChangeResetsTheSpellLayer(app: QApplication) -> None:
     _preview(dialog).tokenToggled.emit(0)  # segmentation change (dogs|bark off)
     assert _preview(dialog).renderedText() == "dogsbark loudly"  # substitution reverted
     assert dialog.currentWord() == "dogsbark"  # list re-derived over the new boundary
-    assert _box(dialog).text() == ""  # inputs reset
+    assert _box(dialog).text() == "dogsbark"  # inputs reset; box re-seeds the merged word
     assert all(not p.isChecked() for p in _pills(dialog))  # tick cleared
 
 
@@ -857,7 +857,7 @@ def testLeavingUnacceptedPhraseDiscardsEdits(app: QApplication) -> None:
     dialog._goToPhrase(0)  # come back (unaccepted)
     assert _preview(dialog).renderedText() == "dogs bark loudly"  # discarded + switch re-applied
     assert dialog._autoSegCheck.isChecked() is True  # switch state carried
-    assert _box(dialog).text() == ""  # review inputs reset
+    assert _box(dialog).text() == "bark"  # review inputs reset; box re-seeds the word
 
 
 # ******************************************************************************
@@ -990,6 +990,7 @@ def testPhraseWithoutUnknownWordsDisablesWordReview(app: QApplication) -> None:
     assert revert.isEnabled() is False
     assert _child(dialog, QPushButton, "wordPrev").isEnabled() is False
     assert _child(dialog, QPushButton, "wordNext").isEnabled() is False
+    assert _box(dialog).text() == ""  # no word to seed
 
 
 # ******************************************************************************
@@ -1216,21 +1217,45 @@ def testReclickingACheckedPillKeepsItChecked(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testWordChangeResetsBoxAndSelection(app: QApplication) -> None:
-    """Spec §6.3: word navigation and a token toggle reset the review inputs."""
+def testWordChangeReseedsBoxAndClearsSelection(app: QApplication) -> None:
+    """Spec §6.3: word navigation and a token toggle reset the review inputs
+    and re-seed the box with the landed word."""
     dialog = _dialog(["ab ab cd"], _UnknownHeavyHost())
     _pills(dialog)[0].click()  # apply 'ab!' -> box seeded, pill ticked
     assert _box(dialog).text() == "ab!"
     assert _pills(dialog)[0].isChecked() is True
     _child(dialog, QPushButton, "wordNext").click()  # word change: inputs reset
-    assert _box(dialog).text() == ""
+    assert _box(dialog).text() == "ab"  # re-seeded with the landed word (the twin)
     assert all(not p.isChecked() for p in _pills(dialog))
     # a token toggle that shifts boundaries resets too (SAMPLE phrase 0's
     # INSERTED gap merges 'dogs' + 'bark' into one run)
     other = _dialog(SAMPLE)
     _box(other).setText("typed")
     _preview(other).tokenToggled.emit(0)
-    assert _box(other).text() == ""
+    assert _box(other).text() == "dogsbark"  # re-seeded with the merged run
+
+
+# ******************************************************************************
+def testEntrySeedsTheBoxWithTheCurrentWord(app: QApplication) -> None:
+    """Seeding an unknown word populates all three review options: the Word
+    pill, the suggestion row, and the Manual Edit box."""
+    dialog = _dialog(SAMPLE)
+    word = dialog.currentWord()
+    assert word == "bark"
+    assert _child(dialog, QPushButton, "wordRevertButton").text() == word
+    assert [p.option.text for p in _pills(dialog)] == ["bark", "barked", "barge"]
+    assert _box(dialog).text() == word  # the box matches the Word pill
+
+
+# ******************************************************************************
+def testWordNavigationSeedsTheBoxWithTheNewWord(app: QApplication) -> None:
+    """Word Prev/Next re-seed the box with the landed word."""
+    dialog = _dialog(["ab cd"], _UnknownHeavyHost())
+    assert _box(dialog).text() == "ab"
+    _child(dialog, QPushButton, "wordNext").click()
+    assert _box(dialog).text() == "cd"
+    _child(dialog, QPushButton, "wordPrev").click()
+    assert _box(dialog).text() == "ab"
 
 
 # ******************************************************************************
@@ -1313,12 +1338,13 @@ def testWordRevertOnMergedRunSeedsTheMergedForm(app: QApplication) -> None:
 
 # ******************************************************************************
 def testLearnButtonGatesOnNonBlankBox(app: QApplication) -> None:
-    """Learn Word is enabled only while the box holds a non-blank word."""
+    """Learn Word is enabled only while the box holds a non-blank word —
+    and the entry seed makes the box non-blank from the start."""
     dialog = _dialog(SAMPLE)
     learn = _child(dialog, QPushButton, "learnButton")
-    assert learn.isEnabled() is False
+    assert learn.isEnabled() is True  # entry-seeded with 'bark'
     _box(dialog).setText("   ")
-    assert learn.isEnabled() is False
+    assert learn.isEnabled() is False  # stripped to blank at input
     _box(dialog).setText("bark")
     assert learn.isEnabled() is True
 
@@ -1434,7 +1460,7 @@ def testResetPhraseRestoresInitialState(app: QApplication) -> None:
     _child(dialog, QPushButton, "resetButton").click()  # reset phrase 0
     assert _preview(dialog).renderedText() == "dogs bark loudly"  # tokens restored
     assert dialog.currentWord() == "bark"  # word index reset
-    assert _box(dialog).text() == ""
+    assert _box(dialog).text() == "bark"  # re-seeded with the reset word
     assert dialog._phraseStates[0].accepted is False
     assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is True
 
@@ -1554,41 +1580,41 @@ def testOriginalFieldTextIsCentered(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testUnknownGroupAndManualEditCarryTheRtlFlag(app: QApplication) -> None:
+def testUnknownGroupAndManualEditAreLtr(app: QApplication) -> None:
     dialog = _dialog(SAMPLE)
     group = _child(dialog, QGroupBox, "unknownGroup")
-    assert group.layoutDirection() == Qt.LayoutDirection.RightToLeft
+    assert group.layoutDirection() == Qt.LayoutDirection.LeftToRight
     edit = _child(dialog, QLineEdit, "manualEdit")
-    assert edit.layoutDirection() == Qt.LayoutDirection.RightToLeft  # explicit flag
+    assert edit.layoutDirection() == Qt.LayoutDirection.LeftToRight  # no RTL flag
     row = _child(dialog, QWidget, "suggestionRow")
-    assert row.layoutDirection() == Qt.LayoutDirection.RightToLeft  # inherited
+    assert row.layoutDirection() == Qt.LayoutDirection.LeftToRight  # inherited
 
 
 # ******************************************************************************
-def testPillsFlowRightToLeft(app: QApplication) -> None:
-    """The first suggestion pill sits rightmost; the row flows right-to-left."""
+def testPillsFlowLeftToRight(app: QApplication) -> None:
+    """The first suggestion pill sits leftmost; the row flows left-to-right."""
     dialog = _dialog(SAMPLE)  # phrase 0: 'bark' with three suggestions
     dialog.show()  # offscreen: resolves the geometry
     pills = dialog._pills()
     assert len(pills) == 3
-    assert pills[0].geometry().x() > pills[-1].geometry().x()
+    assert pills[0].geometry().x() < pills[-1].geometry().x()
 
 
 # ******************************************************************************
-def testLearnButtonSitsLeftOfTheEditBox(app: QApplication) -> None:
+def testLearnButtonSitsRightOfTheEditBox(app: QApplication) -> None:
     dialog = _dialog(SAMPLE)
     dialog.show()
     learn = _child(dialog, QPushButton, "learnButton")
     edit = _child(dialog, QLineEdit, "manualEdit")
-    assert learn.geometry().right() <= edit.geometry().left()
+    assert learn.geometry().left() >= edit.geometry().right()
 
 
 # ******************************************************************************
-def testManualEditInnerTextIsRightAligned(app: QApplication) -> None:
-    """The box's inner text is right-aligned: the RTL flag alone does not align."""
+def testManualEditInnerTextIsLeftAligned(app: QApplication) -> None:
+    """The box is fully LTR: no right alignment (QLineEdit's default is left)."""
     dialog = _dialog(SAMPLE)
     edit = _child(dialog, QLineEdit, "manualEdit")
-    assert edit.alignment() & Qt.AlignmentFlag.AlignRight
+    assert not edit.alignment() & Qt.AlignmentFlag.AlignRight
 
 
 # ******************************************************************************

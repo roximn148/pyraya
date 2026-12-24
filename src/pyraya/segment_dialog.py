@@ -1500,8 +1500,9 @@ class ProofreadSegmentDialog(QDialog):
         # 2. Spell Check: the word-review group — the current word as a revert
         # pill, the suggestion pills, and the Manual Edit / Learn row.
         # A form layout aligns the row labels ("Word:", "Suggestion(s):",
-        # "Manual Edit:") in a column; the group's RTL puts the labels right
-        # and their fields left.
+        # "Manual Edit:") in a column; the group flows left-to-right (the
+        # dialog's own direction — a QDialog does not inherit an RTL parent's)
+        # with the labels left and their fields right.
         self._unknownGroup = QGroupBox("2. Spell Check", self)
         self._unknownGroup.setObjectName("unknownGroup")
         formLayout = QFormLayout()
@@ -1511,9 +1512,6 @@ class ProofreadSegmentDialog(QDialog):
         formLayout.setContentsMargins(8, 4, 8, 6)
         formLayout.setVerticalSpacing(3)
         self._unknownGroup.setLayout(formLayout)
-        # The form layout flows right-to-left per the Phase 2 directive; every
-        # row inside mirrors with it.
-        self._unknownGroup.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         root.addWidget(self._unknownGroup)
 
         # Footer: Reset Phrase (left) / Cancel / Commit All (right).
@@ -1653,11 +1651,11 @@ class ProofreadSegmentDialog(QDialog):
 
         Per-phrase: other phrases keep their state. The phrase's words and gaps
         go back to their load-time values, its ``accepted`` flag clears, the
-        word index resets, and the review inputs clear (the Manual Edit box
-        under the guard, the pill selection, the learn feedback). The global
-        auto-seg switch flips back ON (snapping the non-LOCKED gaps; a no-op
-        when already ON), then the word list re-derives over the restored
-        segmentation and everything refreshes.
+        word index resets, and the learn feedback clears. The global auto-seg
+        switch flips back ON (snapping the non-LOCKED gaps; a no-op when
+        already ON), then the word list re-derives over the restored
+        segmentation and everything refreshes — the refresh reseeds the
+        Manual Edit box with the first word and clears the pill selection.
         """
         if not self._phraseStates:
             return
@@ -1665,13 +1663,6 @@ class ProofreadSegmentDialog(QDialog):
         self._discardPhraseEdits(state)
         state.accepted = False
         self._learnFeedback.setText("")
-        self._settingBox = True
-        try:
-            self._manualEdit.clear()
-        finally:
-            self._settingBox = False
-        for pill in self._pills():
-            pill.setChecked(False)
         self._autoSegCheck.setChecked(True)  # snaps + resets if OFF; no-op if ON
         self._deriveWordList(state)
         self._rederive()
@@ -1687,14 +1678,14 @@ class ProofreadSegmentDialog(QDialog):
     def _buildWordReview(self) -> None:
         """Build the whole word-review surface inside the Spell Check group.
 
-        The group is a :class:`QFormLayout` flowing right-to-left (the group's
-        RTL mirrors every row): a 'Word:' row (the current word as a revert
-        pill with the word counter and Prev/Next nav riding on its left), a
-        'Suggestion(s):' row holding the compact pill row, a 'Manual Edit:'
-        row (box + the Learn Word button on its left), a full-width Accept
-        Phrase row (its button riding left), and the (initially empty)
-        learn-feedback label; then wires the auto-seg toggle, the preview's
-        token toggles, and the Manual Edit box.
+        The group is a :class:`QFormLayout` flowing left-to-right (the
+        dialog's direction; no RTL directive): a 'Word:' row (the current word
+        as a revert pill with the word counter and Prev/Next nav riding on its
+        right), a 'Suggestion(s):' row holding the compact pill row, a
+        'Manual Edit:' row (box + the Learn Word button on its right), a
+        full-width Accept Phrase row (its button riding right), and the
+        (initially empty) learn-feedback label; then wires the auto-seg
+        toggle, the preview's token toggles, and the Manual Edit box.
 
         Built at the end of :meth:`_buildUi` so the auto-seg toggle's initial
         ``setChecked`` (done in :meth:`_buildUi`) does not fire its handler.
@@ -1703,7 +1694,7 @@ class ProofreadSegmentDialog(QDialog):
         assert isinstance(groupLayout, QFormLayout)
 
         # Row 1 — Word: the current word as a pill-styled revert button, with
-        # the word counter and the Prev/Next nav riding on the left. The pill
+        # the word counter and the Prev/Next nav riding on the right. The pill
         # is the selection's first option: it takes the click selection like
         # the suggestion pills and carries the highlighted outline while it is
         # selected (:meth:`_refreshWordRevertStyle`).
@@ -1734,14 +1725,14 @@ class ProofreadSegmentDialog(QDialog):
         wordFieldLayout.addWidget(self._wordNext)
         groupLayout.addRow(QLabel("Word:", self._unknownGroup), wordField)
 
-        # Row 2 — Suggestion(s): the compact pill row; under the group's RTL
-        # the stretch trails on the left and the pills pack right — first pill
-        # rightmost (Learn Word sits on the Manual Edit row instead).
+        # Row 2 — Suggestion(s): the compact pill row; under the group's LTR
+        # the stretch trails on the right and the pills pack left — first pill
+        # leftmost (Learn Word sits on the Manual Edit row instead).
         self._pillRow = QWidget(self._unknownGroup)
         self._pillRow.setObjectName("suggestionRow")
         self._pillRowLayout = QHBoxLayout(self._pillRow)
         self._pillRowLayout.setContentsMargins(0, 0, 0, 0)
-        self._pillRowLayout.addStretch()  # under RTL: trails left, pills pack right
+        self._pillRowLayout.addStretch()  # under LTR: trails right, pills pack left
         # Reserve the row's height so it never reflows the form: an empty row
         # (no unknown words, a word with no suggestions) would otherwise
         # collapse below the pills. The probe's size hint reserves the widest
@@ -1752,18 +1743,14 @@ class ProofreadSegmentDialog(QDialog):
         probe.deleteLater()
         groupLayout.addRow(QLabel("Suggestion(s):", self._unknownGroup), self._pillRow)
 
-        # Row 3 — Manual Edit: the box, with the Learn Word button on the left.
+        # Row 3 — Manual Edit: the box, with the Learn Word button on the
+        # right. The box is fully LTR: it inherits the group's direction and
+        # QLineEdit's default left alignment — no RTL directive.
         manualField = QWidget(self._unknownGroup)
         manualFieldLayout = QHBoxLayout(manualField)
         manualFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._manualEdit = QLineEdit(self._unknownGroup)
         self._manualEdit.setObjectName("manualEdit")
-        # Belt-and-braces per the user's directive, in two explicit parts: the
-        # RTL flag pins the direction independent of the group's inheritance,
-        # and the alignment achieves the right-aligned inner text — the flag
-        # alone does not align text (probed on Qt 6.12).
-        self._manualEdit.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-        self._manualEdit.setAlignment(Qt.AlignmentFlag.AlignRight)
         manualFieldLayout.addWidget(self._manualEdit)
         self._learnButton = QPushButton("+ Learn Word", self._unknownGroup)
         self._learnButton.setObjectName("learnButton")
@@ -1772,7 +1759,7 @@ class ProofreadSegmentDialog(QDialog):
         manualFieldLayout.addWidget(self._learnButton)
         groupLayout.addRow(QLabel("Manual Edit:", self._unknownGroup), manualField)
 
-        # Row 4 — Accept Phrase, left-aligned under the group's RTL (spans the full row).
+        # Row 4 — Accept Phrase, right-aligned under the group's LTR (spans the full row).
         actionRow = QWidget(self._unknownGroup)
         actionLayout = QHBoxLayout(actionRow)
         actionLayout.setContentsMargins(0, 0, 0, 0)
@@ -1967,17 +1954,21 @@ class ProofreadSegmentDialog(QDialog):
         return len(self._unknownRuns)
 
     def _resetWordReviewInputs(self) -> None:
-        """Clear the current word's review inputs.
+        """Reset the current word's review inputs and seed the box.
 
-        Empties the Manual Edit box under the ``_settingBox`` guard (so the
-        clear does not read as a user edit), unchecks every pill, and clears
-        the Word pill's selection. Called on word navigation, phrase
-        navigation, and token toggles — every :meth:`_rederive` refresh
-        resets the inputs — so no stale box survives a boundary shift.
+        Seeds the Manual Edit box with the current word under the
+        ``_settingBox`` guard (so the seed does not read as a user edit) —
+        the box arrives populated with the word the review is about, and
+        stays empty only when there is no current word — unchecks every
+        pill, and clears the Word pill's selection. Called on word
+        navigation, phrase navigation, and token toggles — every
+        :meth:`_rederive` refresh resets the inputs — so no stale box
+        survives a boundary shift.
         """
         self._settingBox = True
         try:
-            self._manualEdit.clear()
+            word = self.currentWord()
+            self._manualEdit.setText(word if word is not None else "")
         finally:
             self._settingBox = False
         for pill in self._pills():
@@ -2020,7 +2011,7 @@ class ProofreadSegmentDialog(QDialog):
             pill = SuggestionPill(option, self._pillRow)
             # Insert before the trailing stretch so the pills stay compact
             # (the stretch must remain the row's last item); under the
-            # group's RTL the first pill lands rightmost.
+            # group's LTR the first pill lands leftmost.
             self._pillRowLayout.insertWidget(self._pillRowLayout.count() - 1, pill)
             pill.chosen.connect(self._onPillChosen)
 
@@ -2247,7 +2238,8 @@ class ProofreadSegmentDialog(QDialog):
                 self._applyBoxTextToRun(state, run, boxText)
             self._rederive()
             # the box keeps the applied text: re-seed after the refresh
-            # cleared it (the `_onWordRevert` / `_onPillChosen` pattern)
+            # seeded the original word (the `_onWordRevert` /
+            # `_onPillChosen` pattern)
             self._settingBox = True
             try:
                 self._manualEdit.setText(boxText)
