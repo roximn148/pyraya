@@ -54,6 +54,7 @@ from pyraya.segment_dialog import (
     _LegendGlyph,
     _OriginalField,
     _PrimaryActionButton,
+    _WordPillButton,
     alignTokens,
     gapRenders,
     previewText,
@@ -2244,6 +2245,18 @@ def testWordRevertPillSelectionFollowsTheDangerRole(app: QApplication) -> None:
     assert _hasColorNear(pill.grab().toImage(), LightStop.semantic.danger.foreground)
     dialog.setPalette(_darkPalette())
     assert _hasColorNear(pill.grab().toImage(), DarkStop.semantic.danger.foreground)
+
+
+# ******************************************************************************
+def testDisabledWordPillMutes(app: QApplication) -> None:
+    """A disabled Word pill mutes its border and text at _MUTED_ALPHA,
+    consistent with the primary action buttons' disabled state."""
+    pill = _WordPillButton("word")
+    pill.setEnabled(True)
+    border, text = pill._borderColour(), pill._textColour()
+    pill.setEnabled(False)
+    assert pill._borderColour() != border
+    assert pill._textColour() != text
 
 
 # ******************************************************************************

@@ -436,6 +436,12 @@ class _PillButton(QPushButton):
         any state-dependent prefix (e.g. the suggestion tick)."""
         return self.text()
 
+    def _muted(self, colour: QColor) -> QColor:
+        """The colour at :data:`_MUTED_ALPHA` while disabled, else unchanged."""
+        if self.isEnabled():
+            return colour
+        return QColor(colour.red(), colour.green(), colour.blue(), _MUTED_ALPHA)
+
     def paintEvent(self, _event: QPaintEvent) -> None:
         """Paint the pill shape and the centred text."""
         painter = QPainter(self)
@@ -787,13 +793,19 @@ class _WordPillButton(_PillButton):
         self.update()
 
     def _borderColour(self) -> QColor:
-        """The selection's highlight colour, or the plain warning-orange."""
+        """The selection's highlight colour, or the plain warning-orange,
+        muted while disabled."""
         theme = resolveTheme(self.palette())
-        return (
+        colour = (
             theme.semantic.danger.foreground
             if self._selected
             else theme.semantic.warning.foreground
         )
+        return self._muted(colour)
+
+    def _textColour(self) -> QColor:
+        """The centred text, muted while disabled."""
+        return self._muted(super()._textColour())
 
     def _borderWidth(self) -> float:
         """The thickened outline while selected."""
@@ -823,12 +835,6 @@ class _PrimaryActionButton(_PillButton):
     def _textColour(self) -> QColor:
         """The primary ink, muted while disabled."""
         return self._muted(resolveTheme(self.palette()).semantic.primary.foreground)
-
-    def _muted(self, colour: QColor) -> QColor:
-        """The colour at :data:`_MUTED_ALPHA` while disabled, else unchanged."""
-        if self.isEnabled():
-            return colour
-        return QColor(colour.red(), colour.green(), colour.blue(), _MUTED_ALPHA)
 
 
 # ******************************************************************************
