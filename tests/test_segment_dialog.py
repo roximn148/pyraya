@@ -711,9 +711,7 @@ def testPreviewPaintsTheEditableSurface(app: QApplication) -> None:
     image = preview.grab().toImage()
     # Inside the border, away from the centred text: the palette's Base.
     assert _pixelClose(image, 6, 6, QColor(0xC8, 0xD8, 0xE8))
-    assert _pixelClose(
-        image, image.width() - 7, image.height() - 7, QColor(0xC8, 0xD8, 0xE8)
-    )
+    assert _pixelClose(image, image.width() - 7, image.height() - 7, QColor(0xC8, 0xD8, 0xE8))
     # The edge: the visible border.
     assert _pixelClose(image, 0, image.height() // 2, LightStop.proofread.previewBorder)
 
