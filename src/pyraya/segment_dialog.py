@@ -1441,7 +1441,7 @@ class _LegendGlyph(QWidget):
             self._kind,
             self._on,
             QPointF(self.width() / 2, self.height() / 2),
-            float(self.height()) - 6.0,
+            float(self.height()) - 2 * _GLYPH_V_INSET,
             8.0,
             resolveTheme(self.palette()),
         )
@@ -1464,7 +1464,6 @@ class ProofreadPhrase:
 
     Attributes:
         original: the phrase's original text, verbatim.
-        split: the segmentation outcome, or `None` when nothing to insert.
         words: the current word-token texts (mutable across review).
         gaps: the space tokens between consecutive word tokens.
         initialWords: the word tokens at load (Reset restores these).
@@ -1474,7 +1473,6 @@ class ProofreadPhrase:
     """
 
     original: str
-    split: str | None
     words: list[str]
     gaps: list[SpaceToken]
     initialWords: list[str]
@@ -1662,7 +1660,6 @@ class ProofreadSegmentDialog(QDialog):
         words, gaps = alignTokens(original, split)
         return ProofreadPhrase(
             original=original,
-            split=split,
             words=words,
             gaps=gaps,
             initialWords=list(words),
@@ -1958,9 +1955,12 @@ class ProofreadSegmentDialog(QDialog):
         self._discardPhraseEdits(state)
         state.accepted = False
         self._learnFeedback.setText("")
-        self._autoSegCheck.setChecked(True)  # snaps + resets if OFF; no-op if ON
-        self._deriveWordList(state)
-        self._rederive()
+        switchWasOn = self._autoSegCheck.isChecked()
+        self._autoSegCheck.setChecked(True)  # OFF → toggled snaps + derives + rederives
+        if switchWasOn:
+            # Already ON: setChecked raises no signal, so the derive rides here.
+            self._deriveWordList(state)
+            self._rederive()
 
     # -------------------------------------------------------- word review
 
@@ -2121,6 +2121,19 @@ class ProofreadSegmentDialog(QDialog):
         self._refreshPreview()
         self._refreshCommitGate()
 
+    def _refreshWordSurface(self) -> None:
+        """Refresh only the word-review surface: the inputs reset, then the
+        word review (display, nav, and the suggestion row).
+
+        The preview and the Commit gate are skipped: both read the
+        phrase's words, gaps, and accepted flag — never the word index —
+        so a word-only navigation leaves them unchanged, and the
+        preview's unknown-span derivation (a host pass per word) does
+        not run.
+        """
+        self._resetWordReviewInputs()
+        self._refreshWordReview()
+
     def _onTokenToggled(self, index: int) -> None:
         """A preview token was clicked: flip it and reset the spell layer.
 
@@ -2249,7 +2262,7 @@ class ProofreadSegmentDialog(QDialog):
         if state is None or state.wordIndex <= 0:
             return
         state.wordIndex -= 1
-        self._rederive()
+        self._refreshWordSurface()
 
     def _nextWord(self) -> None:
         """Move to the next unknown word (end-stop at the last)."""
@@ -2257,7 +2270,7 @@ class ProofreadSegmentDialog(QDialog):
         if state is None or state.wordIndex >= len(self._unknownRuns) - 1:
             return
         state.wordIndex += 1
-        self._rederive()
+        self._refreshWordSurface()
 
     def currentWord(self) -> str | None:
         """The current unknown word's text, or `None` when there are none.
@@ -2378,9 +2391,11 @@ class ProofreadSegmentDialog(QDialog):
     def _onWordRevert(self) -> None:
         """Revert the current word to its initial (pre-correction) tokens.
 
-        The revert group is the run's covered tokens plus the contiguous empty
-        tokens that follow (the remnants a prior correction collapsed), so a
-        multi-token merged run reverts as a unit. The click always seeds the
+        The revert group is the run's covered tokens: the spans intersect
+        over the segmented structure, so the remnants a prior correction
+        collapsed — emptied covered tokens of this same run — are already
+        in the group, and a multi-token merged run reverts as a unit.
+        The click always seeds the
         box (:meth:`_revertSeed` — under the current rendering gaps, so a
         merged run seeds the merged form (Reading A), never the split form):
         an uncorrected word has nothing to restore, but the seed still
@@ -2398,16 +2413,11 @@ class ProofreadSegmentDialog(QDialog):
         covered = self._coveredTokens(state, run)
         if not covered:
             return
-        group = list(covered)
-        nextIndex = group[-1] + 1
-        while nextIndex < len(state.words) and state.words[nextIndex] == "":
-            group.append(nextIndex)
-            nextIndex += 1
-        if not all(state.words[i] == state.initialWords[i] for i in group):
-            for i in group:
+        if not all(state.words[i] == state.initialWords[i] for i in covered):
+            for i in covered:
                 state.words[i] = state.initialWords[i]
             self._rederive()
-        seed = self._revertSeed(state, group)
+        seed = self._revertSeed(state, covered)
         self._settingBox = True
         try:
             self._manualEdit.setText(seed)
