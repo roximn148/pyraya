@@ -47,12 +47,11 @@ from pyraya.segment_dialog import (
     SuggestionPill,
     ToggleSwitch,
     _drawSpaceGlyph,
-    _originalFieldStyleSheet,
     alignTokens,
     gapRenders,
     previewText,
 )
-from pyraya.theme import LightStop
+from pyraya.theme import DarkStop, LightStop
 
 
 # ******************************************************************************
@@ -185,10 +184,21 @@ def testSuggestionPillSelectedShowsTick(app: QApplication) -> None:
 
 # ******************************************************************************
 def testSuggestionPillTierColoursDiffer(app: QApplication) -> None:
-    """The three tiers carry distinct colours (green / orange / red)."""
-    styles = [SuggestionPill(SuggestionOption(f"w{t}", t)).styleSheet() for t in (0, 1, 2)]
-    assert len(set(styles)) == 3
-    assert all(styles)
+    """The three tiers paint their own colour (green / orange / red)."""
+    colours = (
+        LightStop.proofread.tierExact,
+        LightStop.proofread.tierNear,
+        LightStop.proofread.tierFar,
+    )
+    # the three tier tokens are distinct ...
+    assert len({(c.red(), c.green(), c.blue()) for c in colours}) == 3
+    # ... and each tier's pill paints its own colour (border or tint).
+    for tier, colour in enumerate(colours):
+        pill = SuggestionPill(SuggestionOption(f"w{tier}", tier))
+        pill.resize(pill.sizeHint())
+        pill.show()
+        app.processEvents()
+        assert _hasColorNear(pill.grab().toImage(), colour), f"tier {tier} colour missing"
 
 
 # ******************************************************************************
@@ -486,24 +496,42 @@ def _pixelClose(image: QImage, x: int, y: int, color: QColor, tolerance: int = 2
 
 
 # ******************************************************************************
+def _hasColorNear(image: QImage, color: QColor, tolerance: int = _MARKER_SCAN_TOLERANCE) -> bool:
+    """Whether *image* holds any pixel within *tolerance* of *color*.
+
+    The paint-mechanism observation point: a widget that paints a theme
+    colour leaves pure-core pixels for it (anti-aliased fringe stays
+    further away), so a whole-image scan answers "did this widget paint
+    that colour" without reading any stylesheet.
+    """
+    for y in range(image.height()):
+        for x in range(image.width()):
+            if _pixelClose(image, x, y, color, tolerance):
+                return True
+    return False
+
+
+# ******************************************************************************
 def testOriginalFieldCarriesTheReadOnlyScheme(app: QApplication) -> None:
     """The Original Text field reads as a recessed read-only surface per the
-    reference — a grey-tinted background, grey text, and a thin light border.
-    The outline is fixed: the accepted marker lives on the preview panel, so
-    no green border ever appears on the field."""
+    reference — a grey-tinted background, grey text, and a thin light border
+    (palette + paint, no stylesheet). The outline is fixed: the accepted
+    marker lives on the preview panel, so no green ever appears on the field."""
     dialog = _dialog(SAMPLE)
+    dialog.show()
+    app.processEvents()
     field = _child(dialog, QLineEdit, "originalEdit")
-    sheet = field.styleSheet()
-    assert sheet == _originalFieldStyleSheet(LightStop)
-    assert LightStop.proofread.originalFieldBackground.name() in sheet
-    assert LightStop.proofread.originalFieldText.name() in sheet
-    assert LightStop.proofread.originalFieldBorder.name() in sheet
+    proofread = LightStop.proofread
+    # the background and the ink ride the palette, resolved from the stop
+    assert field.palette().color(QPalette.ColorRole.Base) == proofread.originalFieldBackground
+    assert field.palette().color(QPalette.ColorRole.Text) == proofread.originalFieldText
+    # the thin border is painted in the stop's border colour
+    assert _hasColorNear(field.grab().toImage(), proofread.originalFieldBorder)
     # Accepted: the scheme persists and the field stays green-free.
     _child(dialog, QPushButton, "acceptButton").click()
     _child(dialog, QPushButton, "navPrev").click()
-    sheet = field.styleSheet()
-    assert sheet == _originalFieldStyleSheet(LightStop)
-    assert LightStop.proofread.tokenInserted.name() not in sheet
+    assert field.palette().color(QPalette.ColorRole.Base) == proofread.originalFieldBackground
+    assert not _hasColorNear(field.grab().toImage(), proofread.tokenInserted)
 
 
 # ******************************************************************************
@@ -979,20 +1007,28 @@ def testWordRowPillHighlightFollowsTheClickSelection(app: QApplication) -> None:
     """The Word pill highlights only as the click selection, exclusively across
     the Word pill and the suggestion pills."""
     dialog = _dialog(SAMPLE)  # 'bark' unknown; suggestions bark/barked/barge
+    dialog.show()
+    app.processEvents()
     wordPill = _child(dialog, QPushButton, "wordRevertButton")
-    red = LightStop.spellUnderline.name()
-    # fresh word: nothing selected — the plain grey outline
-    assert "1px solid" in wordPill.styleSheet() and red not in wordPill.styleSheet()
-    # clicking the Word pill selects it (uncorrected: the revert no-ops, the
+    red = LightStop.spellUnderline
+    grey = LightStop.proofread.tokenLocked
+
+    def paintsSelectedOutline() -> bool:
+        return _hasColorNear(wordPill.grab().toImage(), red)
+
+    # fresh word: nothing selected — the plain grey outline, no red
+    assert not paintsSelectedOutline()
+    assert _hasColorNear(wordPill.grab().toImage(), grey)
+    # clicking the Word pill selects it (the revert seeds the box, the
     # selection still takes) — the highlighted red outline
     wordPill.click()
-    assert "2px solid" in wordPill.styleSheet() and red in wordPill.styleSheet()
+    assert paintsSelectedOutline()
     # clicking a suggestion pill moves the selection to it
     _pills(dialog)[1].click()  # apply 'barked'
-    assert "1px solid" in wordPill.styleSheet() and red not in wordPill.styleSheet()
+    assert not paintsSelectedOutline()
     # reverting via the Word pill re-selects it after the reset clears it
     wordPill.click()
-    assert "2px solid" in wordPill.styleSheet() and red in wordPill.styleSheet()
+    assert paintsSelectedOutline()
 
 
 # ******************************************************************************
@@ -1091,12 +1127,12 @@ def testAcceptedMarkerOutlinesThePreviewPanel(app: QApplication) -> None:
 
     # Fresh phrase: the plain edge; the field never carries the green.
     assert not edgeIsGreen()
-    assert LightStop.proofread.tokenInserted.name() not in field.styleSheet()
+    assert not _hasColorNear(field.grab().toImage(), LightStop.proofread.tokenInserted)
     # Accept phrase 0 -> advances; back to phrase 0: the panel's edge is green.
     _child(dialog, QPushButton, "acceptButton").click()
     _child(dialog, QPushButton, "navPrev").click()
     assert edgeIsGreen()
-    assert LightStop.proofread.tokenInserted.name() not in field.styleSheet()
+    assert not _hasColorNear(field.grab().toImage(), LightStop.proofread.tokenInserted)
     # Reset Phrase clears the flag: the edge returns to the plain border.
     _child(dialog, QPushButton, "resetButton").click()
     assert not edgeIsGreen()
@@ -1593,34 +1629,70 @@ def _hasGreenNear(image: QImage, target: tuple[int, int, int]) -> bool:
 
 
 # ******************************************************************************
-def testOriginalFieldStyleSheetFollowsThePalette(app: QApplication) -> None:
+def testOriginalFieldSchemeFollowsThePalette(app: QApplication) -> None:
+    """The field's palette scheme re-resolves from the parent's new stop."""
     dialog = _dialog(SAMPLE)
     field = _child(dialog, QLineEdit, "originalEdit")
-    assert "f0f0f0" in field.styleSheet()
+    assert (
+        field.palette().color(QPalette.ColorRole.Base)
+        == LightStop.proofread.originalFieldBackground
+    )
     dialog.setPalette(_darkPalette())  # test_theming.py's construction
-    assert "2b2b2b" in field.styleSheet()
+    assert (
+        field.palette().color(QPalette.ColorRole.Base) == DarkStop.proofread.originalFieldBackground
+    )
+    assert field.palette().color(QPalette.ColorRole.Text) == DarkStop.proofread.originalFieldText
+
+
+# ******************************************************************************
+def testOriginalFieldSchemeFollowsABaseOnlyPaletteSwap(app: QApplication) -> None:
+    """The masked-role blind spot, pinned: a palette change that alters *only*
+    ``Base`` — the very role ``resolveTheme`` reads — never reaches a masked
+    child (probed on Qt 6.12: the field's resolved palette is unchanged, so
+    Qt sends no event). The dialog's ``changeEvent`` push keeps the field's
+    scheme in step through it."""
+    dialog = _dialog(SAMPLE)
+    field = _child(dialog, QLineEdit, "originalEdit")
+    assert (
+        field.palette().color(QPalette.ColorRole.Base)
+        == LightStop.proofread.originalFieldBackground
+    )
+    tweaked = QPalette(dialog.palette())
+    # Base-only, across the stop threshold — the role the field masks.
+    tweaked.setColor(QPalette.ColorRole.Base, QColor(0x23, 0x23, 0x23))
+    dialog.setPalette(tweaked)
+    assert (
+        field.palette().color(QPalette.ColorRole.Base) == DarkStop.proofread.originalFieldBackground
+    )
 
 
 # ******************************************************************************
 def testWordRevertPillSelectionFollowsTheSpellUnderline(app: QApplication) -> None:
     """The selected Word pill's outline is the stop's spellUnderline."""
     dialog = _dialog(SAMPLE)  # phrase 0's unknown word is 'bark'
+    dialog.show()
+    app.processEvents()
     pill = _child(dialog, QPushButton, "wordRevertButton")
     pill.click()  # takes the selection
-    assert "b22222" in pill.styleSheet()
+    assert _hasColorNear(pill.grab().toImage(), LightStop.spellUnderline)
     dialog.setPalette(_darkPalette())
-    assert "f87171" in pill.styleSheet()
+    assert _hasColorNear(pill.grab().toImage(), DarkStop.spellUnderline)
 
 
 # ******************************************************************************
 def testSuggestionPillTintFollowsThePalette(app: QApplication) -> None:
     dialog = _dialog(SAMPLE)  # phrase 0: three suggestion pills
-    before = [_pill.styleSheet() for _pill in dialog._pills()]
+    dialog.show()
+    app.processEvents()
+    first = dialog._pills()[0]
+    lightExact = LightStop.proofread.tierExact
+    darkExact = DarkStop.proofread.tierExact
+    # the light stop's exact tier rides the first pill ...
+    assert _hasColorNear(first.grab().toImage(), lightExact)
     dialog.setPalette(_darkPalette())
-    after = [_pill.styleSheet() for _pill in dialog._pills()]
-    assert before != after
-    # the dark exact tier is (0x4A, 0xDE, 0x80) — its components ride the tint
-    assert any("222" in sheet and "128" in sheet for sheet in after)
+    # ... and the dark stop's (a different green) replaces it
+    assert _hasColorNear(first.grab().toImage(), darkExact)
+    assert not _hasColorNear(first.grab().toImage(), lightExact)
 
 
 # ******************************************************************************
@@ -1659,24 +1731,40 @@ def testAcceptedMarkerGreenFollowsThePalette(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testDialogFontChangeReachesTheStylesheetWidgets(app: QApplication) -> None:
-    """A live setFont reaches the stylesheet widgets through the dialog's push.
+def testDialogFontChangeReachesThePaintedWidgets(app: QApplication) -> None:
+    """A live setFont cascades to every widget through Qt's natural propagation.
 
-    Qt excludes stylesheet-carrying widgets from the parent's live font
-    cascade (probed on Qt 6.12: a plain child follows the parent's font, a
-    stylesheet child does not), so the dialog's ``FontChange`` branch mirrors
-    the palette workaround and pushes ``self.font()`` into the Original field,
-    the Word revert pill, and every suggestion pill. A second live change
-    proves the push tracks successive font changes.
+    With no stylesheet on any widget there is no ``WA_StyleSheet`` exclusion
+    (probed on Qt 6.12: a plain child follows the parent's font, a
+    stylesheet child does not), so the dialog's font change cascades into the
+    Original field, the Word revert pill, every suggestion pill, and the plain
+    labels — the painted widgets read ``self.font()`` at paint time, so the
+    whole dialog follows the editor font. A second live change proves the
+    cascade tracks successive font changes.
     """
     dialog = _dialog(SAMPLE)  # phrase 0: 'dogsbark loudly' — three suggestion pills
     original = _child(dialog, QLineEdit, "originalEdit")
     revert = _child(dialog, QPushButton, "wordRevertButton")
+    counter = _child(dialog, QLabel, "phraseCounterLabel")
     dialog.setFont(QFont("Arial", 16))
     assert original.font().pointSize() == 16
     assert revert.font().pointSize() == 16
     assert [pill.font().pointSize() for pill in dialog._pills()] == [16, 16, 16]
+    # the labels carry no font of their own — they inherit the cascade too
+    assert counter.font().pointSize() == 16
     dialog.setFont(QFont("Arial", 30))
     assert original.font().pointSize() == 30
     assert revert.font().pointSize() == 30
     assert [pill.font().pointSize() for pill in dialog._pills()] == [30, 30, 30]
+    assert counter.font().pointSize() == 30
+
+
+# ******************************************************************************
+def testNoWidgetInTheDialogCarriesAStylesheet(app: QApplication) -> None:
+    """The directive, pinned: no stylesheet is set on any widget in the dialog
+    — every visual comes from the theme (palette + paint). A per-widget sheet
+    is what broke the font cascade (the ``WA_StyleSheet`` exclusion), so the
+    ban is structural: the dialog's whole tree stays sheet-free."""
+    dialog = _dialog(SAMPLE)
+    offenders = [w for w in [dialog, *dialog.findChildren(QWidget)] if w.styleSheet()]
+    assert offenders == []

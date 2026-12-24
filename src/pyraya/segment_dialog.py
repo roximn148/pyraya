@@ -22,6 +22,7 @@ from PySide6.QtCore import (
     QPoint,
     QPointF,
     QRectF,
+    QSize,
     Qt,
     Signal,
 )
@@ -386,53 +387,214 @@ def unknownWordRuns(text: str, host: ProofreadHost) -> list[tuple[int, int, str]
 
 
 # ******************************************************************************
-def _wordRevertStyleSheet(selected: bool, theme: ThemeTokens) -> str:
-    """The Word pill's stylesheet for its selection state.
+# Pill shape tuning (the suggestion pills and the Word revert pill): the
+# QSS-era geometry carried over — radius, padding, border widths. The size
+# hint reserves the widest border state in every state, so the selection
+# outline can never reflow the row.
+_PILL_RADIUS = 9.0  # px: the shape's corner radius
+_PILL_PADDING_H = 10  # px: the text's horizontal padding
+_PILL_PADDING_V = 3  # px: the text's vertical padding
+_PILL_BORDER_WIDTH = 1  # px: the resting border
+_PILL_MAX_BORDER_WIDTH = 2  # px: the selected/checked border (the reservation)
+
+
+def _paintPillShape(
+    painter: QPainter,
+    width: float,
+    height: float,
+    border_width: float,
+    fill: QColor | None,
+    border: QColor,
+) -> None:
+    """Paint the rounded pill shape: an optional tint fill and the border.
+
+    The border stroke is centred on a path inset by half its width, so the
+    whole stroke stays inside the widget rect at every width.
 
     Args:
-        selected: whether the pill carries the click selection.
-        theme: the resolved theme stop the colours come from.
-
-    Returns:
-        The stylesheet string: the highlighted 2px outline in the unknown
-        word's underline colour when selected, the plain grey border
-        otherwise.
+        painter: the active painter.
+        width: the widget's width.
+        height: the widget's height.
+        border_width: the border stroke width in px.
+        fill: the fill colour, or ``None`` for an unfilled shape.
+        border: the border colour.
     """
-    colour = theme.spellUnderline if selected else theme.proofread.tokenLocked
-    width = 2 if selected else 1
-    return f"border: {width}px solid {colour.name()}; border-radius: 9px; padding: 3px 10px;"
+    rect = QRectF(
+        border_width / 2.0,
+        border_width / 2.0,
+        width - border_width,
+        height - border_width,
+    )
+    if fill is not None:
+        painter.setBrush(fill)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(rect, _PILL_RADIUS, _PILL_RADIUS)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(border, border_width))
+    painter.drawRoundedRect(rect, _PILL_RADIUS, _PILL_RADIUS)
 
 
 # ******************************************************************************
-def _originalFieldStyleSheet(theme: ThemeTokens) -> str:
-    """The Original Text field's stylesheet.
+class _PillButton(QPushButton):
+    """Base for the dialog's two pill widgets: painted, zero stylesheet.
 
-    The field reads as a recessed, read-only surface per the reference — a
-    grey-tinted background, grey text, and a thin light border. The outline
-    is fixed: the accepted phrase's marker lives on the preview panel
+    The rounded shape (optional tint fill + border), the centred text, and
+    the state-independent size hint live here; the subclasses resolve the
+    fill and border from the theme per paint. Every colour comes from the
+    resolved stop at paint time and the font rides Qt's natural cascade —
+    with no stylesheet on the widget there is no ``WA_StyleSheet``
+    exclusion (probed on Qt 6.12), so a palette change repaints (equal-value
+    swaps are silent) and a font change cascades on its own. The size hint
+    reserves the widest border state in every state, so a selection state
+    change never reflows the row.
+    """
+
+    def _fillColour(self) -> QColor | None:
+        """The shape's fill colour, or ``None`` for an unfilled shape."""
+        return None
+
+    def _borderColour(self) -> QColor:
+        """The shape's border colour."""
+        return resolveTheme(self.palette()).proofread.tokenLocked
+
+    def _borderWidth(self) -> float:
+        """The shape's border width in px."""
+        return float(_PILL_BORDER_WIDTH)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        """Paint the pill shape and the centred text."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _paintPillShape(
+            painter,
+            float(self.width()),
+            float(self.height()),
+            self._borderWidth(),
+            self._fillColour(),
+            self._borderColour(),
+        )
+        textRect = self.rect().adjusted(
+            int(_PILL_PADDING_H),
+            int(_PILL_PADDING_V),
+            -int(_PILL_PADDING_H),
+            -int(_PILL_PADDING_V),
+        )
+        painter.setPen(self.palette().color(QPalette.ColorRole.ButtonText))
+        painter.drawText(textRect, Qt.AlignmentFlag.AlignCenter, self.text())
+
+    def sizeHint(self) -> QSize:
+        """The pill's size: the text plus the padding and the widest border.
+
+        State-independent — the hint reserves :data:`_PILL_MAX_BORDER_WIDTH`
+        in every state, so a selection state change never reflows the row.
+        """
+        metrics = QFontMetrics(self.font())
+        width = (
+            metrics.horizontalAdvance(self.text())
+            + 2 * int(_PILL_PADDING_H)
+            + 2 * _PILL_MAX_BORDER_WIDTH
+        )
+        height = metrics.height() + 2 * int(_PILL_PADDING_V) + 2 * _PILL_MAX_BORDER_WIDTH
+        return QSize(width, height)
+
+
+# ******************************************************************************
+class _OriginalField(QLineEdit):
+    """The read-only Original Text field: a recessed, theme-coloured surface.
+
+    The background and the ink ride the palette (``Base`` and ``Text``,
+    resolved from the theme stop) and the thin border is painted in the
+    stop's border colour — no stylesheet. The field reads as a recessed,
+    read-only surface per the reference; the outline is fixed: the accepted
+    phrase's marker lives on the preview panel
     (:meth:`SegmentPreviewWidget.setAcceptedMarker`), not here.
 
-    Args:
-        theme: the resolved theme stop the colours come from.
-
-    Returns:
-        The stylesheet string for the field.
+    The stop resolves from the *parent dialog's* palette: this field masks
+    ``Base``, so self-resolution would mispick the stop (its own ``Base`` is
+    the token, not the palette role :func:`~pyraya.theme.resolveTheme`
+    reads). The masked ``Base`` has one blind spot (probed on Qt 6.12): a
+    parent palette change that alters *only* ``Base`` across the stop
+    threshold leaves the field's resolved palette unchanged, so no
+    ``PaletteChange`` reaches it. The dialog's :meth:`changeEvent` covers
+    the blind spot — it always receives its own ``PaletteChange`` and pushes
+    the scheme — while this class's own handler covers the propagated
+    changes; the equal-value checks keep the overlap silent.
     """
-    proofread = theme.proofread
-    return (
-        f"background-color: {proofread.originalFieldBackground.name()};"
-        f" color: {proofread.originalFieldText.name()};"
-        f" border: 1px solid {proofread.originalFieldBorder.name()};"
-    )
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        """Build the field with its scheme resolved from the parent's stop.
+
+        Args:
+            parent: the dialog (the palette source); optional for tests.
+        """
+        super().__init__(parent)
+        self.setObjectName("originalEdit")
+        self.setFrame(False)
+        self._applyingPalette = False
+        self._applyThemePalette()
+
+    def _stopPalette(self) -> QPalette:
+        """The palette the stop resolves from: the parent dialog's.
+
+        Returns:
+            The parent's palette, or this widget's when parentless.
+        """
+        parent = self.parentWidget()
+        return parent.palette() if parent is not None else self.palette()
+
+    def _applyThemePalette(self) -> None:
+        """Re-resolve the background/ink from the parent's stop; equal is a no-op."""
+        proofread = resolveTheme(self._stopPalette()).proofread
+        palette = self.palette()
+        if (
+            palette.color(QPalette.ColorRole.Base) == proofread.originalFieldBackground
+            and palette.color(QPalette.ColorRole.Text) == proofread.originalFieldText
+        ):
+            return
+        # The setPalette below re-fires this widget's PaletteChange
+        # synchronously (probed), so the guard keeps the recursion at one
+        # level and the equal-value check keeps no-op swaps silent.
+        self._applyingPalette = True
+        try:
+            palette.setColor(QPalette.ColorRole.Base, proofread.originalFieldBackground)
+            palette.setColor(QPalette.ColorRole.Text, proofread.originalFieldText)
+            self.setPalette(palette)
+        finally:
+            self._applyingPalette = False
+
+    def changeEvent(self, event: QEvent) -> None:
+        """Re-resolve the scheme when a palette change reaches the field.
+
+        Args:
+            event: The event to handle.
+        """
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and not self._applyingPalette:
+            self._applyThemePalette()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Draw the field (background + text), then the thin border over its edges.
+
+        Args:
+            event: The paint event.
+        """
+        super().paintEvent(event)
+        proofread = resolveTheme(self._stopPalette()).proofread
+        painter = QPainter(self)
+        painter.setPen(QPen(proofread.originalFieldBorder))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0))
 
 
 # ******************************************************************************
-class SuggestionPill(QPushButton):
+class SuggestionPill(_PillButton):
     """A checkable, tier-coloured suggestion pill.
 
     Clicking emits :attr:`chosen` with the option's text; the dialog owns
     selection exclusivity and Manual Edit population (spec §7). A checked
-    (selected) pill shows a tick prefix and a thickened border.
+    (selected) pill shows a tick prefix and a thickened border. The tier
+    colour and tint resolve from the pill's own palette per paint, so a
+    palette change repaints at the new stop with no hook.
 
     Attributes:
         option: the suggestion this pill offers.
@@ -452,36 +614,81 @@ class SuggestionPill(QPushButton):
         self.setObjectName("suggestionPill")
         self.setCheckable(True)
         self.clicked.connect(self._emitChosen)
-        self.toggled.connect(lambda _on: self._refreshStyle())
-        self._refreshStyle()
+        self.toggled.connect(lambda _on: self._syncLabel())
 
     def _emitChosen(self, _checked: bool) -> None:
         """Emit :attr:`chosen` with the option's text on a click."""
         self.chosen.emit(self.option.text)
 
-    def _refreshStyle(self) -> None:
-        """Keep the tick prefix and the tier stylesheet in sync with the state.
+    def _syncLabel(self) -> None:
+        """The tick prefix tracks the checked state; the shape repaints."""
+        self.setText(("✓ " if self.isChecked() else "") + self.option.text)
+        self.update()
 
-        The tier colour and tint resolve from the pill's own palette per
-        call, so a palette change that re-refreshes the style repoints the
-        tint at the new stop.
-        """
+    def _tierColour(self) -> QColor:
+        """The tier's colour at the resolved stop."""
         proofread = resolveTheme(self.palette()).proofread
         if self.option.tier == 0:
-            colour = proofread.tierExact
-        elif self.option.tier == 1:
-            colour = proofread.tierNear
-        else:
-            colour = proofread.tierFar
-        width = 2 if self.isChecked() else 1
-        self.setText(("✓ " if self.isChecked() else "") + self.option.text)
-        self.setStyleSheet(
-            "background-color: rgba("
-            f"{colour.red()}, {colour.green()}, {colour.blue()},"
-            f" {proofread.tierTintAlpha / 255.0:.2f});"
-            f" border: {width}px solid {colour.name()};"
-            " border-radius: 9px; padding: 3px 10px;"
-        )
+            return proofread.tierExact
+        if self.option.tier == 1:
+            return proofread.tierNear
+        return proofread.tierFar
+
+    def _fillColour(self) -> QColor | None:
+        """The tier colour at the tint alpha."""
+        colour = self._tierColour()
+        alpha = resolveTheme(self.palette()).proofread.tierTintAlpha
+        return QColor(colour.red(), colour.green(), colour.blue(), alpha)
+
+    def _borderColour(self) -> QColor:
+        """The tier colour at full strength."""
+        return self._tierColour()
+
+    def _borderWidth(self) -> float:
+        """The thickened border while checked."""
+        return 2.0 if self.isChecked() else float(_PILL_BORDER_WIDTH)
+
+
+# ******************************************************************************
+class _WordPillButton(_PillButton):
+    """The Word row's revert pill: the click selection's first option.
+
+    Selected, it carries the highlighted outline in the unknown word's
+    underline colour; unselected, the plain grey border (the shape is
+    otherwise unfilled). The selection is exclusive across the Word pill and
+    the suggestion pills; the dialog drives it through
+    :meth:`setSelectedState`, and the colours resolve per paint from the
+    resolved stop, so a palette change repaints at the new stop with no hook.
+    """
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        """Build an unselected Word pill.
+
+        Args:
+            text: the button's initial text.
+            parent: the optional parent widget.
+        """
+        super().__init__(text, parent)
+        self._selected = False
+        self.setObjectName("wordRevertButton")
+
+    def setSelectedState(self, selected: bool) -> None:
+        """Pin the selection state and repaint the outline.
+
+        Args:
+            selected: whether the pill carries the click selection.
+        """
+        self._selected = selected
+        self.update()
+
+    def _borderColour(self) -> QColor:
+        """The selection's highlight colour, or the plain grey."""
+        theme = resolveTheme(self.palette())
+        return theme.spellUnderline if self._selected else theme.proofread.tokenLocked
+
+    def _borderWidth(self) -> float:
+        """The thickened outline while selected."""
+        return 2.0 if self._selected else float(_PILL_BORDER_WIDTH)
 
 
 # ******************************************************************************
@@ -1162,53 +1369,24 @@ class ProofreadSegmentDialog(QDialog):
     # ----------------------------------------------------------------- events
 
     def changeEvent(self, event: QEvent) -> None:
-        """Re-apply the stylesheet-driven colours on a palette change and push
-        the font into the stylesheet widgets on a font change.
+        """Keep the Original field's palette scheme in step with the dialog.
 
-        The Original field, the Word revert pill, and the suggestion pills
-        carry their colours as stylesheets; a ``PaletteChange`` rebuilds
-        them from the dialog's (now new) palette. Qt excludes stylesheet
-        widgets from palette propagation (``WA_StyleSheet``), so the
-        dialog's palette is pushed into the three before they re-style —
-        their palettes (and the palette-driven parts of their rendering)
-        resolve at the new stop. A ``FontChange`` pushes the dialog's font
-        into the same three widget groups: Qt excludes stylesheet-carrying
-        widgets from the parent's live font cascade as well (probed on Qt
-        6.12 — a plain child follows the parent's font, a stylesheet child
-        does not), so without the push they would keep their construction
-        font across a live editor font change. Qt fires ``FontChange`` only
-        on an actual font change, so a no-op set never reaches the push;
-        the constructor's own ``setFont(parent.font())`` fires the event
-        before ``_buildUi`` creates the widgets, and the push is skipped
-        until they exist — the children inherit the dialog's font at
-        creation, so there is no creation-time staleness to repair.
-        The per-paint widgets (the preview, the legend glyphs) need no hook
-        — the palette-change repaint carries them. A no-op swap re-applies
-        identical stylesheets: harmless and view-only, and the dialog's
-        state (size, results, gates, phrase index) is never touched.
+        The field masks ``Base``/``Text`` (its scheme rides the palette), and
+        a parent palette change that alters *only* ``Base`` never reaches a
+        masked child (probed on Qt 6.12: the field's resolved palette is
+        unchanged, so Qt sends no event) — the very role ``resolveTheme``
+        reads. The dialog always receives its own ``PaletteChange``, so this
+        push covers the masked-role blind spot; the field's own
+        ``changeEvent`` handler covers the propagated changes (equal-value
+        checks keep the overlap silent). No other widget needs a push: the
+        pills, the preview, and the legend glyphs mask nothing and resolve
+        per paint, so the propagated repaint carries them.
 
         Args:
             event: The event to handle.
         """
-        if event.type() == QEvent.Type.PaletteChange:
-            self._originalEdit.setPalette(self.palette())
-            self._originalEdit.setStyleSheet(_originalFieldStyleSheet(resolveTheme(self.palette())))
-            self._wordRevertButton.setPalette(self.palette())
-            self._refreshWordRevertStyle()
-            for pill in self._pills():
-                pill.setPalette(self.palette())
-                pill._refreshStyle()
-        elif event.type() == QEvent.Type.FontChange:
-            # The constructor's own ``setFont(parent.font())`` fires this
-            # event before ``_buildUi`` creates the widgets; the children
-            # inherit the dialog's font at creation instead (probed: no
-            # creation-time staleness), so the push only runs once they
-            # exist.
-            if hasattr(self, "_originalEdit"):
-                self._originalEdit.setFont(self.font())
-                self._wordRevertButton.setFont(self.font())
-                for pill in self._pills():
-                    pill.setFont(self.font())
+        if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_originalEdit"):
+            self._originalEdit._applyThemePalette()
         super().changeEvent(event)
 
     # ------------------------------------------------------------------ state
@@ -1266,16 +1444,15 @@ class ProofreadSegmentDialog(QDialog):
         originalSection.setContentsMargins(0, 0, 0, 0)
         originalSection.setSpacing(2)
         originalSection.addWidget(QLabel("Original Text:", self))
-        self._originalEdit = QLineEdit(self)
-        self._originalEdit.setObjectName("originalEdit")
+        self._originalEdit = _OriginalField(self)
         self._originalEdit.setReadOnly(True)
         # Centered reads RTL/LTR agnostic, like the preview's run.
         self._originalEdit.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         # The read-only surface scheme per the reference: a grey-tinted
-        # recessed field (background, thin border, grey text). The outline is
-        # fixed — the accepted marker lives on the preview panel now, so no
-        # height reservation is needed here.
-        self._originalEdit.setStyleSheet(_originalFieldStyleSheet(resolveTheme(self.palette())))
+        # recessed field — the background/ink ride the palette and the thin
+        # border is painted (no stylesheet), both resolved from the dialog's
+        # stop. The outline is fixed — the accepted marker lives on the
+        # preview panel now, so no height reservation is needed here.
         originalSection.addWidget(self._originalEdit)
         root.addLayout(originalSection)
 
@@ -1534,16 +1711,13 @@ class ProofreadSegmentDialog(QDialog):
         wordField.setObjectName("wordRow")
         wordFieldLayout = QHBoxLayout(wordField)
         wordFieldLayout.setContentsMargins(0, 0, 0, 0)
-        self._wordRevertButton = QPushButton("", self._unknownGroup)
-        self._wordRevertButton.setObjectName("wordRevertButton")
+        self._wordRevertButton = _WordPillButton("", self._unknownGroup)
         self._refreshWordRevertStyle()
         # Reserve the row's height so the highlighted pill's growth does not
-        # reflow the form: the probe measures the highlighted state, and the
-        # font is fixed at creation (Phase 1).
-        probe = QPushButton("")
-        probe.setStyleSheet(_wordRevertStyleSheet(True, resolveTheme(self.palette())))
-        wordField.setMinimumHeight(probe.sizeHint().height())
-        probe.deleteLater()
+        # reflow the form: the pill's size hint is state-independent (it
+        # reserves the 2px selected border in every state), so one
+        # measurement holds, and the font is fixed at creation (Phase 1).
+        wordField.setMinimumHeight(self._wordRevertButton.sizeHint().height())
         self._wordRevertButton.clicked.connect(self._onWordRevert)
         wordFieldLayout.addWidget(self._wordRevertButton)
         wordFieldLayout.addStretch()
@@ -1570,11 +1744,10 @@ class ProofreadSegmentDialog(QDialog):
         self._pillRowLayout.addStretch()  # under RTL: trails left, pills pack right
         # Reserve the row's height so it never reflows the form: an empty row
         # (no unknown words, a word with no suggestions) would otherwise
-        # collapse below the pills. The probe measures the tallest pill
-        # state — the checked pill's 2px border — and the font is fixed at
-        # creation (Phase 1), so one measurement holds for the dialog's life.
+        # collapse below the pills. The probe's size hint reserves the widest
+        # border state in every state, and the font is fixed at creation
+        # (Phase 1), so one measurement holds for the dialog's life.
         probe = SuggestionPill(SuggestionOption("", 0))
-        probe.setChecked(True)
         self._pillRow.setMinimumHeight(probe.sizeHint().height())
         probe.deleteLater()
         groupLayout.addRow(QLabel("Suggestion(s):", self._unknownGroup), self._pillRow)
@@ -1813,18 +1986,16 @@ class ProofreadSegmentDialog(QDialog):
         self._refreshWordRevertStyle()
 
     def _refreshWordRevertStyle(self) -> None:
-        """Paint the Word pill's border for its selection state.
+        """Repaint the Word pill's outline for its selection state.
 
         The Word pill is the selection's first option: selected, it carries
         the highlighted 2px outline in the unknown word's underline colour;
         unselected, the plain grey border. The selection is exclusive across
-        the Word pill and the suggestion pills. The colours resolve from the
-        dialog's palette per call, so a palette change that re-refreshes the
-        style repoints the outline at the new stop.
+        the Word pill and the suggestion pills. The pill resolves its
+        colours per paint from the resolved stop, so a palette change
+        repaints at the new stop with no hook.
         """
-        self._wordRevertButton.setStyleSheet(
-            _wordRevertStyleSheet(self._wordPillSelected, resolveTheme(self.palette()))
-        )
+        self._wordRevertButton.setSelectedState(self._wordPillSelected)
 
     def _pills(self) -> list[SuggestionPill]:
         """The suggestion pills currently in the row, in row order."""
