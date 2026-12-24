@@ -26,21 +26,30 @@ into this release version.
   operation, and font changes remain view/layout-only (no document edit,
   undo step, modified flag, revision bump, region-tag change, or
   `regionsChanged`).
-- Proofreading: `ProofreadDialog` (exported from `pyraya`) resolves unknown
-  words one at a time or across the whole document. "Proofread word" and
-  "Proofread document" in the context menu open the same dialog over
-  candidate spans; each item shows the original word above its
-  `segmentPhrase` outcome with every segment marked known or flagged,
-  suggestions for flagged segments (via `RomanInputEngine.suggestArabicTiers`,
-  the native arabic dictionary), and a Learn action routed through the
-  existing learn
-  funnel. A Segmentation checkbox toggles split ↔ whole word, Previous/Next
-  navigate, Accept queues the displayed result and Skip queues nothing — both
-  then advance to the next word, staying on the last — and Commit writes all
-  queued changes right-to-left in one edit block (one logical undo); Cancel
-  discards the queue. The editor's roman-input overlay stays inert while the
-  dialog cascade is open, so a learn commit's re-highlight never activates it
-  over the word the menu parked the cursor on.
+- Proofreading: `ProofreadSegmentDialog` (exported from `pyraya`) resolves
+  unknown words one phrase at a time or across the whole document. "Proofread
+  word" and "Proofread document" in the context menu open the same dialog over
+  candidate spans. The dialog is a pure text transformer: it takes the
+  candidate phrases — never document positions — and answers `results()` with
+  one output per input phrase, in the same order. An accepted phrase renders
+  its reviewed text; a skipped phrase, or one accepted without changes, comes
+  back verbatim, so only phrases you actually changed reach the document.
+  Each phrase is reviewed in two steps: segmentation (an auto-segmentation
+  toggle switch applies the engine's suggested spaces at once and clicking a
+  marker toggles a single one — segmentation only inserts, never removes) and
+  dictionary-based word correction (the Word pill, suggestion pills via
+  `RomanInputEngine.suggestArabicTiers`, and a Manual Edit box seeded with the
+  word; "+ Learn Word" teaches the word straight to the dictionary and
+  substitutes it into the phrase). "Accept Phrase" fixes the current phrase and
+  moves on, "Reset Phrase" restores it, and Prev/Next stop at the ends.
+  "Commit All" enables only while at least one accepted phrase differs from
+  its original, then maps the results back onto the candidate spans and writes
+  the differences right-to-left in one edit block (one logical undo), keeping
+  the stored region tags; Cancel leaves the document untouched. Engine access
+  runs through `EngineProofreadHost` (any `ProofreadHost` implementation
+  works). The editor's roman-input overlay stays inert while the dialog
+  cascade is open, so a learn commit's re-highlight never activates it over
+  the word the menu parked the cursor on.
 - `PyRaya.hasErrors`: a read-only declarative Qt `Property(bool)` with a
   `hasErrorsChanged(bool)` notify signal. The highlighter raises it when it
   underlines an unknown word; a proofread commit clears it before writing
@@ -88,7 +97,7 @@ into this release version.
   PyRaya's proofreading dialog consumes both. 0.3.0a3 also orders
   frequency-tied arabic suggestions by the Urdu alphabetical collation
   instead of Unicode code point, so tied candidates in the overlay list
-  and the dialog's combos read alphabetically.
+  and the dialog's suggestion pills read alphabetically.
 - `romanalfaz >= 0.3.0a4`: the engine now constructs `RomanAlfaz` with
   `includeBuiltIn=False`, so the bundled `UrduWords5k.sym` baseline never
   seeds the index — 0.3.0a4 composes explicit vocabularies additively with
@@ -112,6 +121,19 @@ into this release version.
   cycle and never shipped under the old name, so no released contract
   changes. The proofreading dialog and the test suite follow the new
   name.
+- Theming converged onto a six-role semantic-token bundle: each stop now
+  defines `primary`, `secondary`, `success`, `info`, `warning`, and `danger`
+  roles, every one a `foreground` accent ink plus a `background` surface tint
+  (the dark stop flips each foreground lighter and deepens its background;
+  `secondary`'s foreground is the zero-delta exception, `#9CA3AF` in both
+  stops). The suggestion panel's `listBackground` / `listText` tokens are
+  gone — the panel reads the palette's own `Base` / `Text` at paint time —
+  and a `rowTintAlpha` knob (30 in both stops) drives the tier tints; the
+  tier tints, the three gap markers, the spell-check underline, and the
+  dialog's paint sites read the role foregrounds directly. The exported
+  `SpellCheckUnderlineColor` keeps its import path but re-sources from the
+  historic firebrick `#B22222` to the danger role's foreground `#C43B3B`
+  (light stop).
 
 ### Fixed
 
@@ -121,6 +143,12 @@ into this release version.
 
 ### Removed
 
+- `ProofreadDialog` (and its `pyraya.proofread` module) is removed from the
+  public API, replaced by `ProofreadSegmentDialog`. This is a breaking change
+  for hosts that imported `ProofreadDialog`: use `ProofreadSegmentDialog` —
+  a str-in, parallel-str-out text transformer — with `EngineProofreadHost`
+  or a custom `ProofreadHost`; the widget maps `results()` back onto its own
+  document spans.
 - `PyRaya.setFontFamily` and `PyRaya.setFontSize` are removed in favour of
   `PyRaya.setFont(font)`. This is a breaking change for hosts that called
   either method; construct the desired `QFont` and call `setFont` (or pass
