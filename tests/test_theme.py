@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QApplication
 from pyraya.theme import (
     DarkStop,
     LightStop,
+    ProofreadTokens,
     SpellCheckUnderlineColor,
     TierCount,
     resolveTheme,
@@ -147,3 +148,51 @@ def testStopChoiceTurnsOnBaseLightness(app: QApplication) -> None:
     below = QPalette()
     below.setColor(QPalette.ColorRole.Base, QColor(0x7F, 0x7F, 0x7F))
     assert resolveTheme(below) == replace(DarkStop, listBackground=QColor(0x7F, 0x7F, 0x7F))
+
+
+# ******************************************************************************
+def testLightStopProofreadTokensMatchThePhase1Palette(app: QApplication) -> None:
+    """The light stop carries the Phase 1 palette byte-identically."""
+    assert isinstance(LightStop.proofread, ProofreadTokens)
+    proofread = LightStop.proofread
+    assert proofread.tierExact == QColor(0x4F, 0x9D, 0x4F)
+    assert proofread.tierNear == QColor(0xE8, 0x8A, 0x1A)
+    assert proofread.tierFar == QColor(0xC4, 0x3B, 0x3B)
+    assert proofread.tierTintAlpha == 40
+    assert proofread.tokenLocked == QColor(0x9C, 0xA3, 0xAF)
+    assert proofread.tokenInserted == QColor(0x4F, 0x9D, 0x4F)
+    assert proofread.tokenRejected == QColor(0xE8, 0x5D, 0x75)
+    assert proofread.originalFieldBackground == QColor(0xF0, 0xF0, 0xF0)
+    assert proofread.originalFieldBorder == QColor(0xCC, 0xCC, 0xCC)
+    assert proofread.originalFieldText == QColor(0x6F, 0x6F, 0x6F)
+    assert proofread.previewBackground == QColor(0xFF, 0xFF, 0xFF)
+    assert proofread.previewBorder == QColor(0x9E, 0x9E, 0x9E)
+
+
+# ******************************************************************************
+def testDarkStopProofreadTokensHoldTheFirstGuesses(app: QApplication) -> None:
+    """Dark values reuse the dark stop's hues; one table edit fine-tunes."""
+    proofread = DarkStop.proofread
+    assert proofread.tierExact == QColor(0x4A, 0xDE, 0x80)
+    assert proofread.tokenInserted == QColor(0x4A, 0xDE, 0x80)
+    assert proofread.tierNear == QColor(0xFB, 0x92, 0x3C)
+    assert proofread.tierFar == QColor(0xF8, 0x71, 0x71)
+    assert proofread.tokenRejected == QColor(0xF8, 0x71, 0x71)
+    assert proofread.tokenLocked == QColor(0x9C, 0xA3, 0xAF)
+    assert proofread.tierTintAlpha == 40
+    assert proofread.originalFieldBackground == QColor(0x2B, 0x2B, 0x2B)
+    assert proofread.originalFieldBorder == QColor(0x3A, 0x3F, 0x4B)
+    assert proofread.originalFieldText == QColor(0x9C, 0xA3, 0xAF)
+    assert proofread.previewBackground == QColor(0xFF, 0xFF, 0xFF)  # editable paper stays white
+    assert proofread.previewBorder == QColor(0x6B, 0x72, 0x80)  # mid grey (gutterText hue)
+
+
+# ******************************************************************************
+def testResolveThemePassesTheProofreadBundleThrough(app: QApplication) -> None:
+    """Only listBackground is re-derived; the proofread bundle rides along."""
+    light = QPalette()
+    light.setColor(QPalette.ColorRole.Base, QColor("#FFFFFF"))
+    dark = QPalette()
+    dark.setColor(QPalette.ColorRole.Base, QColor("#232323"))
+    assert resolveTheme(light).proofread is LightStop.proofread
+    assert resolveTheme(dark).proofread is DarkStop.proofread

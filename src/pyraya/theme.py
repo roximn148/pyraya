@@ -4,14 +4,14 @@
 """The palette-derived theme token set.
 
 Every colour PyRaya paints — the highlighter's ink rules, the spell-check
-underline, the region tint, and the roman-input overlay's tier tints and
-panel — lives in this module: one :class:`ThemeTokens` bundle per stop
-(:data:`LightStop` and :data:`DarkStop`), no hard-coded styling in the
-components. :func:`resolveTheme` picks the stop from the palette's ``Base``
-role's lightness and re-derives the panel background from that role, so
-the opaque suggestion panel matches the document it floats over under any
-palette. The light stop is the package's historic palette, retuned in
-place: a light theme renders as the stop defines.
+underline, the region tint, the roman-input overlay's tier tints and
+panel, and the proofread dialog's tokens — lives in this module: one
+:class:`ThemeTokens` bundle per stop (:data:`LightStop` and :data:`DarkStop`),
+no hard-coded styling in the components. :func:`resolveTheme` picks the stop
+from the palette's ``Base`` role's lightness and re-derives the panel
+background from that role, so the opaque suggestion panel matches the
+document it floats over under any palette. The light stop is the package's
+historic palette, retuned in place: a light theme renders as the stop defines.
 """
 
 from dataclasses import dataclass, replace
@@ -22,6 +22,44 @@ from PySide6.QtGui import QColor, QPalette
 #: The number of edit-distance tiers the suggestion tiers distinguish:
 #: exact (0), edit distance 1, and edit distance 2.
 TierCount: int = 3
+
+
+# ******************************************************************************
+@dataclass(frozen=True, slots=True)
+class ProofreadTokens:
+    """The proofread dialog's colours, one bundle per theme stop.
+
+    The unknown-word underline is deliberately not part of this bundle: it
+    reuses :attr:`ThemeTokens.spellUnderline`, whose light value is
+    byte-identical to the dialog's historic underline colour.
+
+    Args:
+        tierExact: The exact-match (distance-0) suggestion tier tint.
+        tierNear: The edit-distance-1 suggestion tier tint.
+        tierFar: The edit-distance-2 suggestion tier tint.
+        tierTintAlpha: The alpha the tier tints are painted at.
+        tokenLocked: The locked token's marker colour (grey dot).
+        tokenInserted: The inserted token's marker colour (green solid).
+        tokenRejected: The rejected token's marker colour (red dashed).
+        originalFieldBackground: The read-only Original field's background.
+        originalFieldBorder: The read-only Original field's border.
+        originalFieldText: The read-only Original field's text ink.
+        previewBackground: The preview's editable-paper background.
+        previewBorder: The preview surface's border.
+    """
+
+    tierExact: QColor
+    tierNear: QColor
+    tierFar: QColor
+    tierTintAlpha: int
+    tokenLocked: QColor
+    tokenInserted: QColor
+    tokenRejected: QColor
+    originalFieldBackground: QColor
+    originalFieldBorder: QColor
+    originalFieldText: QColor
+    previewBackground: QColor
+    previewBorder: QColor
 
 
 # ******************************************************************************
@@ -50,6 +88,7 @@ class ThemeTokens:
         gutterBackground: The gutter strip's background colour.
         gutterText: The gutter line numbers' ink colour.
         gutterBorder: The gutter strip's border colour.
+        proofread: The proofread dialog's colour bundle.
     """
 
     ink: QColor
@@ -71,6 +110,7 @@ class ThemeTokens:
     gutterBackground: QColor
     gutterText: QColor
     gutterBorder: QColor
+    proofread: ProofreadTokens
 
 
 # ******************************************************************************
@@ -103,6 +143,20 @@ LightStop: ThemeTokens = ThemeTokens(
     gutterBackground=QColor(0xF5, 0xF5, 0xF5),
     gutterText=QColor(0x6B, 0x72, 0x80),
     gutterBorder=QColor(0xD0, 0xD5, 0xDD),
+    proofread=ProofreadTokens(
+        tierExact=QColor(0x4F, 0x9D, 0x4F),
+        tierNear=QColor(0xE8, 0x8A, 0x1A),
+        tierFar=QColor(0xC4, 0x3B, 0x3B),
+        tierTintAlpha=40,
+        tokenLocked=QColor(0x9C, 0xA3, 0xAF),
+        tokenInserted=QColor(0x4F, 0x9D, 0x4F),
+        tokenRejected=QColor(0xE8, 0x5D, 0x75),
+        originalFieldBackground=QColor(0xF0, 0xF0, 0xF0),
+        originalFieldBorder=QColor(0xCC, 0xCC, 0xCC),
+        originalFieldText=QColor(0x6F, 0x6F, 0x6F),
+        previewBackground=QColor(0xFF, 0xFF, 0xFF),
+        previewBorder=QColor(0x9E, 0x9E, 0x9E),
+    ),
 )
 
 
@@ -135,6 +189,20 @@ DarkStop: ThemeTokens = ThemeTokens(
     gutterBackground=QColor(0x2B, 0x2B, 0x2B),
     gutterText=QColor(0x9C, 0xA3, 0xAF),
     gutterBorder=QColor(0x3A, 0x3F, 0x4B),
+    proofread=ProofreadTokens(
+        tierExact=QColor(0x4A, 0xDE, 0x80),
+        tierNear=QColor(0xFB, 0x92, 0x3C),
+        tierFar=QColor(0xF8, 0x71, 0x71),
+        tierTintAlpha=40,
+        tokenLocked=QColor(0x9C, 0xA3, 0xAF),
+        tokenInserted=QColor(0x4A, 0xDE, 0x80),
+        tokenRejected=QColor(0xF8, 0x71, 0x71),
+        originalFieldBackground=QColor(0x2B, 0x2B, 0x2B),
+        originalFieldBorder=QColor(0x3A, 0x3F, 0x4B),
+        originalFieldText=QColor(0x9C, 0xA3, 0xAF),
+        previewBackground=QColor(0xFF, 0xFF, 0xFF),  # editable paper stays white
+        previewBorder=QColor(0x6B, 0x72, 0x80),  # mid grey (gutterText hue)
+    ),
 )
 
 
