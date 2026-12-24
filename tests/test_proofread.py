@@ -1,7 +1,8 @@
 # ******************************************************************************
 # Copyright (c) 2026, RoXimn. All rights reserved.
 # ******************************************************************************
-"""Tests for the proofreading feature: segmentation wrapper, hasErrors, dialog.
+"""Tests for the proofreading feature: segmentation wrapper, host adapter,
+hasErrors, and widget mechanics.
 
 Runs headless via the offscreen Qt platform so no window is opened.
 """
@@ -14,16 +15,13 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtGui import QAction, QFont, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QDialog,
-    QLabel,
     QLineEdit,
     QPushButton,
     QWidget,
 )
 
 from pyraya import PyRaya, RegionType
-from pyraya.proofread import ProofreadDialog
 from pyraya.regions import RegionKindProperty
 from pyraya.roman_input import RomanInputEngine, _sharedEngine
 from pyraya.segment_dialog import ProofreadSegmentDialog, SegmentPreviewWidget, SuggestionOption
@@ -150,195 +148,6 @@ def testHasErrorsChangeOnlySignal(app: QApplication) -> None:
     widget._setHasErrors(False)
     widget._setHasErrors(False)
     assert changes == [True, False]
-
-
-# ******************************************************************************
-def _dialog(
-    items: list[tuple[int, int, str]],
-    learn=None,  # noqa: ANN001
-) -> ProofreadDialog:
-    """Build a proofread dialog over ``_sharedEngine.engine()``."""
-    engine = _sharedEngine.engine()
-    return ProofreadDialog(engine, items, learn or (lambda _word: None))
-
-
-# ******************************************************************************
-def testProofreadDialogShowsOriginalAndSegmentationOutcome(app: QApplication) -> None:
-    """Original word stays on top; outcome below shows segments and flags."""
-    dialog = _dialog([(0, 5, "کےمیں")])
-    assert dialog.itemCount() == 1
-    assert dialog.currentIndex() == 0
-    assert dialog.currentWord() == "کےمیں"
-    assert dialog.currentSegments() == [("کے", True), ("میں", True)]
-    assert dialog.currentResult() == "کے میں"
-    labels = [label.text() for label in dialog.findChildren(QLabel)]
-    assert "کےمیں" in labels
-    assert dialog._segmentationCheckBox.isChecked() is True
-    # No flagged segments: no Learn button, no suggestion combo.
-    assert dialog.findChildren(QPushButton, "learnButton") == []
-    assert dialog.findChildren(QComboBox) == []
-
-    # Toggling segmentation re-renders the current item immediately.
-    dialog._segmentationCheckBox.setChecked(False)
-    assert dialog.currentSegments() == [("کےمیں", False)]
-    assert dialog.currentResult() == "کےمیں"
-    dialog._segmentationCheckBox.setChecked(True)
-    assert dialog.currentSegments() == [("کے", True), ("میں", True)]
-
-
-# ******************************************************************************
-def testProofreadDialogFlaggedSegmentOffersSuggestionsAndLearn(app: QApplication) -> None:
-    """A flagged segment gets its suggestions and a Learn button."""
-    dialog = _dialog([(0, 6, "خلمقکے")])
-    assert dialog.currentSegments() == [("خلمق", False), ("کے", True)]
-    combos = dialog.findChildren(QComboBox)
-    assert len(combos) == 1
-    suggestions = [combos[0].itemText(i) for i in range(combos[0].count())]
-    assert "خلق" in suggestions
-    assert len(dialog.findChildren(QPushButton, "learnButton")) == 1
-
-    # Picking a suggestion replaces that segment and re-renders.
-    target = suggestions.index("خلق")
-    combos[0].setCurrentIndex(target)
-    assert dialog.currentSegments() == [("خلق", True), ("کے", True)]
-    assert dialog.currentResult() == "خلق کے"
-
-
-# ******************************************************************************
-def testProofreadDialogSuggestionsDoNotRouteThroughRomanization(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Flagged segments suggest from the native arabic dictionary directly."""
-
-    def failRomanize(_self: RomanInputEngine, _word: str) -> str:
-        raise AssertionError("the dialog must not romanize for suggestions")
-
-    monkeypatch.setattr(RomanInputEngine, "romanizeArabic", failRomanize)
-    dialog = _dialog([(0, 6, "خلمقکے")])
-    combos = dialog.findChildren(QComboBox)
-    assert len(combos) == 1
-    assert "خلق" in [combos[0].itemText(i) for i in range(combos[0].count())]
-
-
-# ******************************************************************************
-def testProofreadDialogLearnReevaluatesFlags(app: QApplication) -> None:
-    """Learn calls the funnel; learning the segment clears its flag."""
-    engine = _sharedEngine.engine()
-    calls: list[str] = []
-
-    def learn(word: str) -> str:
-        calls.append(word)
-        engine.learnRomanWord(word)
-        return word
-
-    dialog = _dialog([(0, 4, "خلمق")], learn)
-    learnButton = dialog.findChildren(QPushButton, "learnButton")[0]
-    learnButton.click()
-    assert calls == ["خلمق"]
-    assert dialog.currentSegments() == [("خلمق", True)]
-    assert dialog.findChildren(QPushButton, "learnButton") == []
-    assert dialog.currentResult() == "خلمق"
-
-
-# ******************************************************************************
-def testProofreadDialogLearnDifferentWordDoesNotChangeSegment(app: QApplication) -> None:
-    """A handler returning a different word learns it, not the segment text."""
-    engine = _sharedEngine.engine()
-
-    def learn(_word: str) -> str:
-        engine.learnRomanWord("کلمہ")
-        return "کلمہ"
-
-    dialog = _dialog([(0, 4, "خلمق")], learn)
-    dialog.findChildren(QPushButton, "learnButton")[0].click()
-    # The segment is still the unknown خلمق: the returned word is not written.
-    assert dialog.currentSegments() == [("خلمق", False)]
-    assert dialog.currentResult() == "خلمق"
-    assert engine.hasWord("کلمہ") is True
-
-
-# ******************************************************************************
-def testProofreadDialogNavigationAcceptSkipAndCommitState(app: QApplication) -> None:
-    """Accept/Skip queue then advance; Previous/Next stop at ends; Commit gates."""
-    dialog = _dialog([(0, 5, "کےمیں"), (6, 11, "کےمیں"), (12, 17, "کےمیں")])
-    assert dialog._previousButton.isEnabled() is False
-    assert dialog._nextButton.isEnabled() is True
-    assert dialog._commitButton.isEnabled() is False
-
-    # Accept queues the displayed split result and advances to the next item.
-    dialog._acceptButton.click()
-    assert dialog.queuedChanges() == [(0, 5, "کے میں")]
-    assert dialog.currentIndex() == 1
-    assert dialog._commitButton.isEnabled() is True
-
-    # Toggling re-renders the current item and applies to remaining items.
-    dialog._segmentationCheckBox.setChecked(False)
-    assert dialog.currentSegments() == [("کےمیں", False)]
-
-    # Skipping queues nothing; the earlier queued change stays; it advances.
-    dialog._skipButton.click()
-    assert dialog.queuedChanges() == [(0, 5, "کے میں")]
-    assert dialog.currentIndex() == 2
-    assert dialog._nextButton.isEnabled() is False
-
-    # Accepting an unchanged result queues nothing and stays at the last item.
-    dialog._acceptButton.click()
-    assert dialog.queuedChanges() == [(0, 5, "کے میں")]
-    assert dialog.currentIndex() == 2
-
-    # Walk back: previous item kept its undecided state; accept a split.
-    dialog._previousButton.click()
-    assert dialog.currentIndex() == 1
-    dialog._segmentationCheckBox.setChecked(True)
-    dialog._acceptButton.click()
-    assert dialog.queuedChanges() == [(0, 5, "کے میں"), (6, 11, "کے میں")]
-    assert dialog.currentIndex() == 2
-
-
-# ******************************************************************************
-def testProofreadDialogAcceptAndSkipStayAtTheLastItem(app: QApplication) -> None:
-    """Accept and Skip on the last item do not advance past the end."""
-    dialog = _dialog([(0, 5, "کےمیں"), (6, 11, "کےمیں")])
-    dialog._skipButton.click()
-    assert dialog.currentIndex() == 1
-    dialog._skipButton.click()
-    assert dialog.currentIndex() == 1
-    dialog._acceptButton.click()
-    assert dialog.currentIndex() == 1
-
-
-# ******************************************************************************
-def testProofreadDialogUnchangedAcceptQueuesNothing(app: QApplication) -> None:
-    """Accepting a word with no textual change leaves Commit disabled."""
-    dialog = _dialog([(0, 4, "خلمق")])
-    dialog._acceptButton.click()
-    assert dialog.queuedChanges() == []
-    assert dialog._commitButton.isEnabled() is False
-
-
-# ******************************************************************************
-def testProofreadDialogCommitAndCancelButtons(app: QApplication) -> None:
-    """Commit accepts only with a queued change; Cancel always rejects."""
-    dialog = _dialog([(0, 5, "کےمیں")])
-    dialog._commitButton.click()
-    assert dialog.result() == 0
-    dialog._acceptButton.click()
-    dialog._commitButton.click()
-    assert dialog.result() == QDialog.DialogCode.Accepted
-
-    second = _dialog([(0, 5, "کےمیں")])
-    second._cancelButton.click()
-    assert second.result() == QDialog.DialogCode.Rejected
-
-
-# ******************************************************************************
-def testProofreadDialogCheckboxResetsCheckedAtOpen(app: QApplication) -> None:
-    """Each new dialog starts with segmentation checked."""
-    dialog = _dialog([(0, 5, "کےمیں")])
-    dialog._segmentationCheckBox.setChecked(False)
-    fresh = _dialog([(0, 5, "کےمیں")])
-    assert fresh._segmentationCheckBox.isChecked() is True
-    assert fresh.currentSegments() == [("کے", True), ("میں", True)]
 
 
 # ******************************************************************************
