@@ -40,6 +40,7 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPaintEvent,
+    QPalette,
     QPen,
     QResizeEvent,
     QWheelEvent,
@@ -840,13 +841,20 @@ class SuggestionList(QWidget):
         The rows sit on an opaque panel with a border and rounded corners:
         the list floats over the document, so a transparent base would let
         the document text show through the rows and make them unreadable.
-        Every colour resolves per paint from the theme stop for the widget's
-        own palette, so a theme change repoints the tints and the panel
-        without a paint-event hook.
+        The panel's base and the rows' text read the host palette's ``Base``
+        and ``Text`` roles per paint; the tints and accents resolve per
+        paint from the theme stop for the widget's own palette, so a theme
+        or palette change repoints the panel without a paint-event hook.
         """
         if not self._rows:
             return
         tokens = resolveTheme(self.palette())
+        semantic = tokens.semantic
+        tierForegrounds = (
+            semantic.success.foreground,
+            semantic.warning.foreground,
+            semantic.danger.foreground,
+        )
         last = min(len(self._rows), self._firstRow + self.visibleRowCount())
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -859,7 +867,7 @@ class SuggestionList(QWidget):
         # The opaque base is painted first, so the translucent tier tints
         # composite over it rather than over the document behind.
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(tokens.listBackground)
+        painter.setBrush(self.palette().color(QPalette.ColorRole.Base))
         painter.drawPath(path)
         # The rows are clipped to the panel so no tint pokes past the
         # rounded corners.
@@ -876,7 +884,11 @@ class SuggestionList(QWidget):
             y = (i - self._firstRow) * rowHeight
             row = self._rows[i]
             undefined = row.suggestion.isUndefined()
-            color = tokens.undefinedWord if undefined else tokens.tiers[row.tier]
+            if undefined:
+                color = tokens.undefinedWord
+            else:
+                fg = tierForegrounds[row.tier]
+                color = QColor(fg.red(), fg.green(), fg.blue(), tokens.rowTintAlpha)
             if i == self._selectedIndex:
                 color = QColor(color.red(), color.green(), color.blue(), tokens.selectedAlpha)
             painter.fillRect(QRect(0, y, self.width(), rowHeight), QBrush(color))
@@ -888,7 +900,7 @@ class SuggestionList(QWidget):
                 painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRect(0, y, self.width() - 1, rowHeight - 1)
 
-            painter.setPen(QPen(tokens.listText))
+            painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Text)))
             arabicWidth = metrics.horizontalAdvance(row.arabic)
             x = self.width() - self._margin - arabicWidth
             painter.drawText(x, y + baseline, row.arabic)

@@ -848,12 +848,56 @@ def testSuggestionListFollowsADarkPalette(app: QApplication) -> None:
     assert abs(left.blue() - border.blue()) <= 3
 
     # A text-free point inside row 1 (tier 1, unselected): the tier-1
-    # tint (alpha 30) composites over the opaque dark panel background.
+    # role tint composites over the palette's Base.
     color = image.pixelColor(3, rowHeight + rowHeight // 2)
-    expected = _composite(DarkStop.tiers[1], DarkStop.listBackground)
+    fg = DarkStop.semantic.warning.foreground
+    tint = QColor(fg.red(), fg.green(), fg.blue(), DarkStop.rowTintAlpha)
+    expected = _composite(tint, QColor(0x23, 0x23, 0x23))
     assert abs(color.red() - expected.red()) <= 12
     assert abs(color.green() - expected.green()) <= 12
     assert abs(color.blue() - expected.blue()) <= 12
+
+
+# ******************************************************************************
+def testSuggestionListRowTextFollowsThePaletteTextRole(app: QApplication) -> None:
+    """The rows' text reads the palette's Text role, not a stop literal.
+
+    A custom Text role repaints every row's text in that colour. The
+    drawn glyph keeps pure-core pixels (probed: the offscreen font's
+    Latin ink reaches (255, 0, 0) exactly), so a pixel near the custom
+    colour proves the read; pre-wiring, the rows paint the stop's text
+    token and the closest pixel to red is the orange tier tint.
+    """
+    font = QFont()
+    listWidget = SuggestionList(font)
+    listWidget.setRows(_stubRows())
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Text, QColor(0xFF, 0x00, 0x00))
+    listWidget.setPalette(palette)
+    hint = listWidget.sizeHint()
+    listWidget.resize(hint.width(), hint.height())
+    pixmap = QPixmap(hint.width(), hint.height())
+    pixmap.fill(QColor(0x30, 0x60, 0xA0))
+    listWidget.render(pixmap)
+    image = pixmap.toImage()
+
+    # Tolerance 12 is the marker-scan value: the pure-core glyph pixels
+    # sit at difference 0, the tier tints and borders stay far outside.
+    tolerance = 12
+    found = False
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            if (
+                abs(color.red() - 0xFF) <= tolerance
+                and abs(color.green()) <= tolerance
+                and abs(color.blue()) <= tolerance
+            ):
+                found = True
+                break
+        if found:
+            break
+    assert found, "no pixel near the custom Text role's colour"
 
 
 # ******************************************************************************
