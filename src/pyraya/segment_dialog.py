@@ -1338,13 +1338,14 @@ class ProofreadSegmentDialog(QDialog):
     spell layer). The dialog talks only to its :class:`ProofreadHost` seam —
     never to the engine or a document.
 
-    The layout is all box layouts (spec §7) with targeted RTL directives
-    (spec §6 — no wholesale flip): the Spell Check group goes RTL and every
-    row inside mirrors with it, the Manual Edit box pins the RTL flag
-    explicitly, and the Original Text field centers its text; everything
-    outside the group keeps its orientation. The dialog takes the editor
-    font at creation (a parent's font when given) so Phase 2's font
-    propagation hook keeps working; nothing hard-codes a font.
+    The layout is all box layouts (spec §7), left-to-right throughout: the
+    dialog resolves LTR even under an RTL parent (a QDialog does not
+    inherit a parent's direction), the Spell Check form group flows
+    left-to-right with every row inside, the Manual Edit box pins
+    absolute-left alignment so script text lands physically left, and the
+    Original Text field centers its text. The dialog takes the editor font
+    at creation (a parent's font when given) so Phase 2's font propagation
+    hook keeps working; nothing hard-codes a font.
     """
 
     def __init__(
