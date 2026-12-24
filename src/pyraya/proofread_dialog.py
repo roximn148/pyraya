@@ -983,20 +983,20 @@ def _drawSpaceGlyph(
 
 # ******************************************************************************
 class PhrasePreviewWidget(QWidget):
-    """The phrase's segmentation preview: one shaped text run.
+    """The phrase's proofreading preview: one shaped text run.
 
     The preview is a single-block :class:`QTextDocument` whose block's
     ``layout()`` *is* the one ``QTextLayout`` run (spec §7): the whole
     phrase shapes as one centred run, wrapping at word boundaries when the
     widget is too narrow. A word wider than the widget stays on one
-    overflowing line — Task 4's horizontal-scroll fallback covers it.
+    overflowing line — the horizontal-scroll fallback covers it.
 
     The widget follows the editor font: :meth:`setFont` and the Qt font
     cascade (``QEvent.Type.FontChange``) both re-lay out the run, because
     font metrics drive wrapping, centring, and marker positions. The
     document margin is zeroed so the wrap width equals the widget width
     and layout-local coordinates map straight onto widget coordinates
-    (Task 4's hit-testing).
+    (hit-testing).
     """
 
     tokenToggled = Signal(int)
