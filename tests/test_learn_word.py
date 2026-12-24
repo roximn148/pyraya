@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
+    QLineEdit,
     QMenu,
     QPushButton,
     QWidget,
@@ -26,8 +27,8 @@ from romanalfaz.algorithm import tafseerUrduAr2Rm
 from romanalfaz.engine import Vocabulary
 
 from pyraya import AddWordDialog, PyRaya, RegionType
-from pyraya.proofread import ProofreadDialog
 from pyraya.roman_input import RomanInputEngine, _sharedEngine
+from pyraya.segment_dialog import ProofreadSegmentDialog
 
 
 # ******************************************************************************
@@ -610,11 +611,12 @@ def testAddToDictionaryLearnsAndClearsUnderline(
     widget.wordAdded.connect(lambda word: emitted.append(word))
     widget.setAddWordHandler(lambda _trigger: "خلمق")
 
-    def fakeExec(dialog: ProofreadDialog) -> int:
+    def fakeExec(dialog: ProofreadSegmentDialog) -> int:
+        dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadWord((5, 9, "خلمق"))
     assert emitted == ["خلمق"]
     assert widget.localDictionary().counter["خلمق"] == 1
@@ -632,11 +634,12 @@ def testAddToDictionaryCancelLearnsNothing(
     widget.wordAdded.connect(lambda word: emitted.append(word))
     widget.setAddWordHandler(lambda _trigger: None)
 
-    def fakeExec(dialog: ProofreadDialog) -> int:
+    def fakeExec(dialog: ProofreadSegmentDialog) -> int:
+        dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadWord((5, 9, "خلمق"))
     assert emitted == []
     assert dict(widget.localDictionary().counter) == {}
@@ -760,12 +763,13 @@ def testRightClickLearnDialogIsSeededWithTheCandidateWord(
         seen.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
-    def fakeExec(dialog: ProofreadDialog) -> int:
+    def fakeExec(dialog: ProofreadSegmentDialog) -> int:
+        dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(AddWordDialog, "exec", rejectSeeded)
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     menu = widget.createPopupMenu()
     action = next(a for a in menu.actions() if a.text() == "Proofread word")
     action.trigger()

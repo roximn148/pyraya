@@ -66,7 +66,6 @@ from PySide6.QtWidgets import (
 from romanalfaz.engine import Suggestion, Vocabulary
 
 from .gutter import DigitSet, GutterArea
-from .proofread import ProofreadDialog
 from .regions import (
     RegionColors,
     RegionKindProperty,
@@ -86,6 +85,8 @@ from .roman_input import (
     RomanOverlay,
     _sharedEngine,
 )
+from .segment_dialog import ProofreadSegmentDialog
+from .segment_host import EngineProofreadHost
 from .theme import SpellCheckUnderlineColor, ThemeTokens, resolveTheme
 from .wrapping import DefaultWrapPairs, WrapPair, WrapPairs
 
@@ -898,7 +899,7 @@ class PyRaya(QPlainTextEdit):
         # The PyRaya-owned proofreading dialog currently open, tracked so a
         # live font change (:meth:`_applyEditorFont`) reaches it too. Unlike
         # the host's learn handler dialog, this dialog is owned by PyRaya.
-        self._activeProofreadDialog: ProofreadDialog | None = None
+        self._activeProofreadDialog: ProofreadSegmentDialog | None = None
         self._activeWord: tuple[int, int] | None = None
         self._anchorPosition: int | None = None
         # A view-caused suspension of the overlay: the word-rect hit test
@@ -1963,17 +1964,21 @@ class PyRaya(QPlainTextEdit):
     # ==========================================================================
     def _runProofreadDialog(self, items: Sequence[tuple[int, int, str]]) -> None:
         """Construct, show, and commit the PyRaya-owned proofreading dialog."""
-        dialog = ProofreadDialog(
+        host = EngineProofreadHost(
             self._ensureEngine(),
-            items,
             lambda word: self._learnDialog(word, prefill=word),
-            parent=self,
         )
+        dialog = ProofreadSegmentDialog([word for _, _, word in items], host, parent=self)
         dialog.setFont(QFont(self.font()))
         self._activeProofreadDialog = dialog
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
-                self._applyProofreadChanges(dialog.queuedChanges())
+                changes = [
+                    (start, end, output)
+                    for (start, end, original), output in zip(items, dialog.results(), strict=True)
+                    if output != original
+                ]
+                self._applyProofreadChanges(changes)
         finally:
             self._activeProofreadDialog = None
 
