@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QWidget,
 )
 
@@ -1458,6 +1459,43 @@ def testWordRowReservesItsHeightAgainstReflow(app: QApplication) -> None:
     wordPill = _child(dialog, QPushButton, "wordRevertButton")
     wordPill.click()  # select: the 2px outline makes the pill taller
     assert row.minimumHeight() >= wordPill.sizeHint().height()
+
+
+# ******************************************************************************
+def testSpellCheckFormLabelsFillTheirRows(app: QApplication) -> None:
+    """The Spell Check form's three row labels carry an Expanding vertical
+    size policy, so each fills its row's height and — at QLabel's default
+    AlignLeft|AlignVCenter — reads vertically centred beside its field.
+    Preferred (the baseline) parks the label at the row's top at its text
+    height, which drifts above the field's centre whenever the row is taller
+    than the label — a real editor font makes the pill / line-edit rows taller.
+    """
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    labels = {label.text(): label for label in dialog._unknownGroup.findChildren(QLabel)}
+    for text in ("Word:", "Suggestion(s):", "Manual Edit:"):
+        label = labels[text]
+        assert label.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Expanding
+
+
+# ******************************************************************************
+def testSpellCheckButtonsMatchTheRowHeight(app: QApplication) -> None:
+    """The Word row's Prev/Next and the Manual Edit row's Learn Word button
+    carry an Expanding vertical size policy, so each fills its row's height —
+    the height the pill / line-edit (content surfaces on the editor font)
+    drives — and matches it. The baseline Fixed policy leaves them at the
+    app-font chrome height, short of the row (the gap widens with a larger
+    editor font)."""
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    pill = _child(dialog, QPushButton, "wordRevertButton")
+    line_edit = _child(dialog, QLineEdit, "manualEdit")
+    prev = _child(dialog, QPushButton, "wordPrev")
+    nxt = _child(dialog, QPushButton, "wordNext")
+    learn = _child(dialog, QPushButton, "learnButton")
+    assert prev.height() == pill.height()
+    assert nxt.height() == pill.height()
+    assert learn.height() == line_edit.height()
 
 
 # ******************************************************************************

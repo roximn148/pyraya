@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -1984,13 +1985,24 @@ class ProofreadSegmentDialog(QDialog):
         wordFieldLayout.addWidget(self._wordCounterLabel)
         self._wordPrev = QPushButton("Prev", self._unknownGroup)
         self._wordPrev.setObjectName("wordPrev")
+        # The Word row's height is driven by the revert pill (content, editor
+        # font); an Expanding button fills the row instead of sitting at the
+        # app-font chrome height, so Prev/Next match the pill.
+        self._wordPrev.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
         self._wordPrev.clicked.connect(self._prevWord)
         wordFieldLayout.addWidget(self._wordPrev)
         self._wordNext = QPushButton("Next", self._unknownGroup)
         self._wordNext.setObjectName("wordNext")
+        self._wordNext.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
         self._wordNext.clicked.connect(self._nextWord)
         wordFieldLayout.addWidget(self._wordNext)
-        groupLayout.addRow(QLabel("Word:", self._unknownGroup), wordField)
+        # The form label fills its row's height (Expanding vertically) so
+        # QLabel's default AlignVCenter centres it beside the field; Preferred
+        # (the baseline) parks it at the row's top, drifting above the field's
+        # centre in any row taller than the label's text.
+        wordLabel = QLabel("Word:", self._unknownGroup)
+        wordLabel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        groupLayout.addRow(wordLabel, wordField)
 
         # Row 2 — Suggestion(s): the compact pill row; under the group's LTR
         # the stretch trails on the right and the pills pack left — first pill
@@ -2010,7 +2022,9 @@ class ProofreadSegmentDialog(QDialog):
         probe.setFont(self._editorFont)
         self._pillRow.setMinimumHeight(probe.sizeHint().height())
         probe.deleteLater()
-        groupLayout.addRow(QLabel("Suggestion(s):", self._unknownGroup), self._pillRow)
+        suggestionLabel = QLabel("Suggestion(s):", self._unknownGroup)
+        suggestionLabel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        groupLayout.addRow(suggestionLabel, self._pillRow)
 
         # Row 3 — Manual Edit: the box, with the Learn Word button on the
         # right. The box is fully LTR: it inherits the group's direction and
@@ -2039,10 +2053,16 @@ class ProofreadSegmentDialog(QDialog):
         manualFieldLayout.addWidget(self._manualEdit)
         self._learnButton = QPushButton("+ Learn Word", self._unknownGroup)
         self._learnButton.setObjectName("learnButton")
+        # Expanding vertically: the Learn button fills the Manual Edit row's
+        # height (driven by the line-edit) instead of the app-font chrome
+        # height, so it matches the box.
+        self._learnButton.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
         self._learnButton.setEnabled(False)  # gated on a non-blank box
         self._learnButton.clicked.connect(self._learnCurrentWord)
         manualFieldLayout.addWidget(self._learnButton)
-        groupLayout.addRow(QLabel("Manual Edit:", self._unknownGroup), manualField)
+        manualLabel = QLabel("Manual Edit:", self._unknownGroup)
+        manualLabel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        groupLayout.addRow(manualLabel, manualField)
 
         # Row 4 — learn feedback: the inline failure surface (Task 8 fills it).
         self._learnFeedback = QLabel("", self._unknownGroup)
