@@ -264,6 +264,17 @@ def testSuggestionPillSelectedShowsTick(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testSuggestionPillCheckDoesNotReflowWidth(app: QApplication) -> None:
+    """Checking a pill reserves the tick's advance in every state, so the
+    selection never reflows the row (the base hint measures the text)."""
+    pill = SuggestionPill(SuggestionOption("test", 0))
+    width = pill.sizeHint().width()
+    pill.setChecked(True)
+    assert pill.sizeHint().width() == width
+    assert pill.text().startswith("✓")
+
+
+# ******************************************************************************
 def testSuggestionPillTierColoursDiffer(app: QApplication) -> None:
     """The three tiers paint their own colour (green / orange / red)."""
     colours = (

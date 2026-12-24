@@ -431,6 +431,11 @@ class _PillButton(QPushButton):
         """The centred text's colour."""
         return self.palette().color(QPalette.ColorRole.ButtonText)
 
+    def _hintText(self) -> str:
+        """The text the size hint measures; subclasses widen it to reserve
+        any state-dependent prefix (e.g. the suggestion tick)."""
+        return self.text()
+
     def paintEvent(self, _event: QPaintEvent) -> None:
         """Paint the pill shape and the centred text."""
         painter = QPainter(self)
@@ -460,7 +465,7 @@ class _PillButton(QPushButton):
         """
         metrics = QFontMetrics(self.font())
         width = (
-            metrics.horizontalAdvance(self.text())
+            metrics.horizontalAdvance(self._hintText())
             + 2 * int(_PILL_PADDING_H)
             + 2 * _PILL_MAX_BORDER_WIDTH
         )
@@ -718,6 +723,11 @@ class SuggestionPill(_PillButton):
         """The tick prefix tracks the checked state; the shape repaints."""
         self.setText(("✓ " if self.isChecked() else "") + self.option.text)
         self.update()
+
+    def _hintText(self) -> str:
+        """Reserve the tick prefix's advance in every state, so checking the
+        pill never reflows the row (the base hint would measure the plain text)."""
+        return "✓ " + self.option.text
 
     def _tierColour(self) -> QColor:
         """The tier's colour at the resolved stop."""
