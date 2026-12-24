@@ -44,10 +44,9 @@ class ProofreadTokens:
         tokenRejected: The rejected token's marker colour (red dashed).
         originalFieldBackground: The read-only Original field's background.
         originalFieldBorder: The read-only Original field's border.
-        originalFieldText: The read-only Original field's text ink.
         originalFieldContextText: The greyed context ink around the Original
             field's phrase — the surrounding words recede toward the field
-            background (lighter than :attr:`originalFieldText` on the light
+            background (lighter than :attr:`ThemeTokens.ink` on the light
             stop, darker on the dark one) so the phrase reads as the focus.
         previewBorder: The preview surface's border.
         toggleKnob: The toggle switch's sliding knob — white in both stops,
@@ -63,7 +62,6 @@ class ProofreadTokens:
     tokenRejected: QColor
     originalFieldBackground: QColor
     originalFieldBorder: QColor
-    originalFieldText: QColor
     originalFieldContextText: QColor
     previewBorder: QColor
     toggleKnob: QColor
@@ -200,7 +198,6 @@ LightStop: ThemeTokens = ThemeTokens(
         tokenRejected=QColor(0xE8, 0x5D, 0x75),
         originalFieldBackground=QColor(0xF0, 0xF0, 0xF0),
         originalFieldBorder=QColor(0xCC, 0xCC, 0xCC),
-        originalFieldText=QColor(0x55, 0x55, 0x55),
         originalFieldContextText=QColor(0xA3, 0xA3, 0xA3),
         previewBorder=QColor(0x9E, 0x9E, 0x9E),
         toggleKnob=QColor(0xFF, 0xFF, 0xFF),
@@ -255,7 +252,6 @@ DarkStop: ThemeTokens = ThemeTokens(
         tokenRejected=QColor(0xF8, 0x71, 0x71),
         originalFieldBackground=QColor(0x2B, 0x2B, 0x2B),
         originalFieldBorder=QColor(0x3A, 0x3F, 0x4B),
-        originalFieldText=QColor(0x9C, 0xA3, 0xAF),
         originalFieldContextText=QColor(0x6B, 0x72, 0x80),
         previewBorder=QColor(0x6B, 0x72, 0x80),  # mid grey (gutterText hue)
         toggleKnob=QColor(0xFF, 0xFF, 0xFF),

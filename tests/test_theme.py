@@ -165,13 +165,10 @@ def testLightStopProofreadTokensHoldTheRetunedPalette(app: QApplication) -> None
     assert proofread.tokenRejected == QColor(0xE8, 0x5D, 0x75)
     assert proofread.originalFieldBackground == QColor(0xF0, 0xF0, 0xF0)
     assert proofread.originalFieldBorder == QColor(0xCC, 0xCC, 0xCC)
-    assert proofread.originalFieldText == QColor(0x55, 0x55, 0x55)
     # The context ink recedes toward the light background — lighter than the
     # phrase ink, so the phrase reads as the focus.
     assert proofread.originalFieldContextText == QColor(0xA3, 0xA3, 0xA3)
-    assert proofread.originalFieldContextText.lightnessF() > (
-        proofread.originalFieldText.lightnessF()
-    )
+    assert proofread.originalFieldContextText.lightnessF() > LightStop.ink.lightnessF()
     assert proofread.previewBorder == QColor(0x9E, 0x9E, 0x9E)
     assert proofread.toggleKnob == QColor(0xFF, 0xFF, 0xFF)  # the knob stays white in both stops
 
@@ -189,13 +186,10 @@ def testDarkStopProofreadTokensHoldTheFirstGuesses(app: QApplication) -> None:
     assert proofread.tierTintAlpha == 40
     assert proofread.originalFieldBackground == QColor(0x2B, 0x2B, 0x2B)
     assert proofread.originalFieldBorder == QColor(0x3A, 0x3F, 0x4B)
-    assert proofread.originalFieldText == QColor(0x9C, 0xA3, 0xAF)
     # The context ink recedes toward the dark background — darker than the
     # phrase ink, so the phrase reads as the focus.
     assert proofread.originalFieldContextText == QColor(0x6B, 0x72, 0x80)
-    assert proofread.originalFieldContextText.lightnessF() < (
-        proofread.originalFieldText.lightnessF()
-    )
+    assert proofread.originalFieldContextText.lightnessF() < DarkStop.ink.lightnessF()
     assert proofread.previewBorder == QColor(0x6B, 0x72, 0x80)  # mid grey (gutterText hue)
     assert proofread.toggleKnob == QColor(0xFF, 0xFF, 0xFF)  # the knob stays white in both stops
 

@@ -686,7 +686,7 @@ def testOriginalFieldCarriesTheReadOnlyScheme(app: QApplication) -> None:
     proofread = LightStop.proofread
     # the background and the ink ride the palette, resolved from the stop
     assert field.palette().color(QPalette.ColorRole.Base) == proofread.originalFieldBackground
-    assert field.palette().color(QPalette.ColorRole.Text) == proofread.originalFieldText
+    assert field.palette().color(QPalette.ColorRole.Text) == LightStop.ink
     # the thin border is painted in the stop's border colour
     assert _hasColorNear(field.grab().toImage(), proofread.originalFieldBorder)
     # Accepted: the scheme persists and the field stays green-free.
@@ -902,7 +902,7 @@ def testOriginalFieldContextRunsCarryTheThemeInks(app: QApplication) -> None:
     # The logical line separates the phrase from its context with spaces.
     assert doc.toPlainText() == f"{prefix} {phrase} {postfix}"
     contextRgb = _rgbTriplet(proofread.originalFieldContextText)
-    phraseRgb = _rgbTriplet(proofread.originalFieldText)
+    phraseRgb = _rgbTriplet(LightStop.ink)
     # The neighbours are greyed ... ('t' of the prefix, 'b' of the postfix).
     assert _rgbTriplet(_foregroundAt(doc, 0)) == contextRgb
     assert _rgbTriplet(_foregroundAt(doc, len(prefix) + len(phrase) + 2)) == contextRgb
@@ -921,7 +921,7 @@ def testOriginalFieldPaintsTheContextLine(app: QApplication) -> None:
     image = field.grab().toImage()
     proofread = LightStop.proofread
     # The phrase ink and the context ink both leave pixels ...
-    assert _hasColorNear(image, proofread.originalFieldText)
+    assert _hasColorNear(image, LightStop.ink)
     assert _hasColorNear(image, proofread.originalFieldContextText, tolerance=40)
     # ... on the recessed background, with the thin border.
     assert _hasColorNear(image, proofread.originalFieldBackground, tolerance=24)
@@ -938,7 +938,7 @@ def testOriginalFieldStaysPhraseOnlyWithoutContext(app: QApplication) -> None:
     assert field.text() == "dogsbark loudly"
     assert field._doc.toPlainText() == "dogsbark loudly"
     # The phrase still paints.
-    assert _hasColorNear(field.grab().toImage(), LightStop.proofread.originalFieldText)
+    assert _hasColorNear(field.grab().toImage(), LightStop.ink)
 
 
 # ******************************************************************************
@@ -2010,7 +2010,7 @@ def testOriginalFieldSchemeFollowsThePalette(app: QApplication) -> None:
     assert (
         field.palette().color(QPalette.ColorRole.Base) == DarkStop.proofread.originalFieldBackground
     )
-    assert field.palette().color(QPalette.ColorRole.Text) == DarkStop.proofread.originalFieldText
+    assert field.palette().color(QPalette.ColorRole.Text) == DarkStop.ink
 
 
 # ******************************************************************************

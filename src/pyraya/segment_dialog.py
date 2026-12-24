@@ -464,7 +464,7 @@ class _OriginalField(QLineEdit):
 
     The field shows the phrase inside a short snippet of its original
     surroundings (:meth:`setRuns`): the neighbouring words render greyed in
-    the stop's context ink and the phrase in the darker field ink, so the
+    the stop's context ink and the phrase in the stop's main ink, so the
     phrase reads as the focus while the modal dialog hides the document. The
     line is one shaped :class:`QTextDocument` run (the preview's pattern), so
     the greyed neighbours and the phrase bidi-order correctly; the QLineEdit
@@ -513,7 +513,7 @@ class _OriginalField(QLineEdit):
         The line reads the three runs in logical order, separated by single
         spaces (an empty side collapses), so the document's bidi layout places
         the sides around the phrase correctly; the prefix and postfix render in
-        the stop's context ink and the phrase in the field ink. The QLineEdit's
+        the stop's context ink and the phrase in the stop's main ink. The QLineEdit's
         own text stays the *phrase* (the ``.text()`` contract), while this
         three-run line is what paints.
 
@@ -537,10 +537,11 @@ class _OriginalField(QLineEdit):
         The display line separates the phrase from its context with single
         spaces (an empty side collapses, so no stray edge space appears); the
         prefix and postfix runs take the stop's context ink and the phrase run
-        the field ink. The run bounds are computed over the spaced composition,
+        the stop's main ink. The run bounds are computed over the spaced composition,
         so the colour ranges track the logical offsets exactly.
         """
-        proofread = resolveTheme(self._stopPalette()).proofread
+        theme = resolveTheme(self._stopPalette())
+        proofread = theme.proofread
         pre, phrase, post = self._prefix, self._phrase, self._postfix
         full = (pre + " ") if pre else ""
         full += phrase
@@ -554,7 +555,7 @@ class _OriginalField(QLineEdit):
         self._doc.setPlainText(full)
         if pre:
             self._mergeRange(0, preEnd, proofread.originalFieldContextText)
-        self._mergeRange(phrStart, phrEnd, proofread.originalFieldText)
+        self._mergeRange(phrStart, phrEnd, theme.ink)
         if post:
             self._mergeRange(postStart, postStart + len(post), proofread.originalFieldContextText)
         self._doc.size()  # force the layout so block.layout() is ready
@@ -581,11 +582,12 @@ class _OriginalField(QLineEdit):
 
     def _applyThemePalette(self) -> None:
         """Re-resolve the background/ink from the parent's stop; equal is a no-op."""
-        proofread = resolveTheme(self._stopPalette()).proofread
+        theme = resolveTheme(self._stopPalette())
+        proofread = theme.proofread
         palette = self.palette()
         if (
             palette.color(QPalette.ColorRole.Base) == proofread.originalFieldBackground
-            and palette.color(QPalette.ColorRole.Text) == proofread.originalFieldText
+            and palette.color(QPalette.ColorRole.Text) == theme.ink
         ):
             return
         # The setPalette below re-fires this widget's PaletteChange
@@ -594,7 +596,7 @@ class _OriginalField(QLineEdit):
         self._applyingPalette = True
         try:
             palette.setColor(QPalette.ColorRole.Base, proofread.originalFieldBackground)
-            palette.setColor(QPalette.ColorRole.Text, proofread.originalFieldText)
+            palette.setColor(QPalette.ColorRole.Text, theme.ink)
             self.setPalette(palette)
         finally:
             self._applyingPalette = False
@@ -642,7 +644,8 @@ class _OriginalField(QLineEdit):
         Args:
             event: The paint event.
         """
-        proofread = resolveTheme(self._stopPalette()).proofread
+        theme = resolveTheme(self._stopPalette())
+        proofread = theme.proofread
         painter = QPainter(self)
         painter.fillRect(self.rect(), proofread.originalFieldBackground)
         block = self._doc.firstBlock()
@@ -652,7 +655,7 @@ class _OriginalField(QLineEdit):
             # is centred vertically in the field by hand. The pen is a fallback
             # for any glyph whose run carries no foreground (the separator
             # spaces), so it rests on the phrase ink rather than a stale colour.
-            painter.setPen(QPen(proofread.originalFieldText))
+            painter.setPen(QPen(theme.ink))
             height = layout.boundingRect().height()
             layout.draw(painter, QPointF(0.0, (self.height() - height) / 2.0))
         painter.setPen(QPen(proofread.originalFieldBorder))
