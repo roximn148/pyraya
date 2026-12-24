@@ -64,8 +64,10 @@ editor.setFont(QFont("Noto Nastaliq Urdu", 20))  # returns True when accepted
 operation — not an incidental raw widget-font assignment. An accepted font
 reflows the document, updates the roman-input overlay (line edit and
 suggestion list, with fresh metrics and re-placement), pushes the font into
-the built-in learn-word dialog and the proofreading dialog (at creation and
-while either is open), and repoints the gutter when it has no override. A
+the built-in dialogs' content surfaces (at creation and while either is
+open — the learn dialog's word field and roman preview, the proofreading
+dialog's preview, Original field, pills, and Manual Edit box; their chrome
+keeps the app/UI font), and repoints the gutter when it has no override. A
 host-installed learn dialog (`setAddWordHandler`) is host-owned and never
 receives this propagation. The
 whole `QFont` is preserved (family stack,
@@ -118,8 +120,8 @@ it follows the editor font again. `gutterFont()` returns the effective font
   See [Word runs](#word-runs).
 - A line-number gutter on the right edge, in Eastern or Western digits,
   off by default. See [Line-number gutter](#line-number-gutter).
-- One editor font propagated to the document, roman-input overlay, built-in
-  dialogs, and gutter. See [Fonts](#fonts).
+- One editor font propagated to the document, roman-input overlay, the
+  built-in dialogs' content surfaces, and gutter. See [Fonts](#fonts).
 
 ## Regions
 
@@ -282,8 +284,10 @@ keeping the stored region tags. Engine access runs through
 and Arabic-script suggestions to the shared engine; any `ProofreadHost`
 implementation works. The dialog's visuals come entirely from the theme's
 proofread tokens — no stylesheet is set on any of its widgets — its colours
-follow the widget's palette (light or dark), and its widgets follow the
-editor font (its labels inherit it). The editor's roman-input overlay stays
+follow the widget's palette (light or dark), and its fonts are split: the
+content surfaces (the preview, the Original field, the pills, the Manual
+Edit box) carry the editor font, while the chrome keeps the app/UI font.
+The editor's roman-input overlay stays
 inert while the dialog is open, so a learn commit's re-highlight never pops
 it over the word the menu parked the cursor on.
 
