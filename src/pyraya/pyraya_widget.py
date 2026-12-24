@@ -1982,6 +1982,19 @@ class PyRaya(QPlainTextEdit):
         return word
 
     # ==========================================================================
+    def _addToDictionary(self, word: str) -> None:
+        """The "Add to dictionary" context-menu trigger: the dialog learns.
+
+        Routes through :meth:`_learnDialog` — the same funnel as the overlay's
+        ``+ Learn`` row: a host-installed handler takes precedence, otherwise
+        the built-in :class:`AddWordDialog` opens prefilled with *word*. The
+        dialog learns the accepted word internally on both paths, so nothing
+        further follows its result; ``None`` (cancel) simply means the word
+        was not learned and the Vocabulary is left untouched.
+        """
+        self._learnDialog(word, prefill=word)
+
+    # ==========================================================================
     def _wordTextAtCursor(self) -> str | None:
         """The document text of the RomanUrdu word run under the cursor.
 
@@ -3346,10 +3359,11 @@ class PyRaya(QPlainTextEdit):
         Builds on Qt's standard text-editing context menu (Undo, Redo, Cut,
         Copy, Paste, Delete and Select All, with their usual enable states)
         and appends the region actions and, while spell check is on, the
-        proofreading section — the "Proofread word" action when the cursor
-        rests on an unknown RomanUrdu word, then the "Proofread document"
-        action when :attr:`hasErrors` is True. A separator precedes the
-        section whenever at least one of the two is offered.
+        proofreading section — the "Add to dictionary" action (opens the
+        learn dialog) and the "Proofread word" action when the cursor rests
+        on an unknown RomanUrdu word, then the "Proofread document" action
+        when :attr:`hasErrors` is True. A separator precedes the section
+        whenever at least one of the entries is offered.
 
         Returns:
             The context menu with editing, region, and proofreading actions.
@@ -3385,12 +3399,18 @@ class PyRaya(QPlainTextEdit):
 
         if self.isSpellCheckEnabled():
             candidate = self._learnCandidateSpan()
-            # The two proofread entries form one section, preceded by a
-            # separator — but only when the section is non-empty, so a clean
-            # document leaves no dangling separator trailing the menu.
+            # The word-level and document-level entries form one section,
+            # preceded by a separator — but only when the section is
+            # non-empty, so a clean document leaves no dangling separator
+            # trailing the menu. "Add to dictionary" and "Proofread word"
+            # share the cursor-candidate gate; "Proofread document" needs the
+            # latched document flag.
             if candidate is not None or self.hasErrors:
                 menu.addSeparator()
             if candidate is not None:
+                addWord = QAction("Add to dictionary", self)
+                addWord.triggered.connect(lambda _checked, w=candidate[2]: self._addToDictionary(w))
+                menu.addAction(addWord)
                 action = QAction("Proofread word", self)
                 action.triggered.connect(lambda _checked, item=candidate: self._proofreadWord(item))
                 menu.addAction(action)

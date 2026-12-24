@@ -183,7 +183,9 @@ def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
 
 # ******************************************************************************
 def testProofreadMenuEntriesAndGating(app: QApplication) -> None:
-    """Proofread word / document appear per gate; spell check off hides both."""
+    """Proofread word / document and the restored "Add to dictionary" appear per
+    gate; "Add to dictionary" shares the "Proofread word" gate (spell check on +
+    an unknown word under the cursor), so spell check off hides all of them."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     assert widget.hasErrors is True
@@ -191,28 +193,31 @@ def testProofreadMenuEntriesAndGating(app: QApplication) -> None:
     labels = _menuLabels(widget)
     assert "Proofread word" in labels
     assert "Proofread document" in labels
-    assert "Add to dictionary" not in labels
+    assert "Add to dictionary" in labels
 
-    # Known word: word entry hidden, document entry still offered.
+    # Known word: word entries hidden, document entry still offered.
     _moveCursor(widget, 1)
     labels = _menuLabels(widget)
     assert "Proofread word" not in labels
     assert "Proofread document" in labels
+    assert "Add to dictionary" not in labels
 
-    # Selection hides the word entry.
+    # Selection hides the word entries.
     cursor = widget.textCursor()
     cursor.setPosition(0)
     cursor.setPosition(5, QTextCursor.MoveMode.KeepAnchor)
     widget.setTextCursor(cursor)
     labels = _menuLabels(widget)
     assert "Proofread word" not in labels
+    assert "Add to dictionary" not in labels
 
-    # Spell check off hides both, even while hasErrors is still latched true.
+    # Spell check off hides the section, even while hasErrors is still latched.
     widget.setSpellCheckEnabled(False)
     _moveCursor(widget, 6)
     labels = _menuLabels(widget)
     assert "Proofread word" not in labels
     assert "Proofread document" not in labels
+    assert "Add to dictionary" not in labels
 
 
 # ******************************************************************************
@@ -234,30 +239,34 @@ def testProofreadMenuRespectsNativeAndSelectionGates(app: QApplication) -> None:
 
 # ******************************************************************************
 def testProofreadSectionSeparatorAndOrder(app: QApplication) -> None:
-    """The proofread entries form one section: a separator precedes it and
-    "Proofread word" precedes "Proofread document"."""
+    """The proofread section forms one block: a separator precedes it, and
+    "Add to dictionary" precedes "Proofread word", which precedes "Proofread
+    document"."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     assert widget.hasErrors is True
 
-    # Both entries offered: the separator sits immediately before the
-    # section, and the word entry precedes the document entry.
+    # Every entry offered: the separator sits immediately before the section
+    # (whose first entry is "Add to dictionary"), the word-level entries keep
+    # their order, and both precede the document entry.
     _moveCursor(widget, 6)  # inside the unknown word
     actions = widget.createPopupMenu().actions()
     # ``texts`` is annotated because ``widget.hasErrors`` is a Qt ``Property``
     # descriptor pyrefly cannot resolve to ``bool``; the preceding assert
     # degrades the comprehension's inference to ``list[Never]`` without it.
     texts: list[str] = [a.text() for a in actions]
+    addIdx = texts.index("Add to dictionary")
     wordIdx = texts.index("Proofread word")
     docIdx = texts.index("Proofread document")
-    assert wordIdx < docIdx
-    assert actions[wordIdx - 1].isSeparator()
+    assert addIdx < wordIdx < docIdx
+    assert actions[addIdx - 1].isSeparator()
 
-    # Document entry only (cursor on a known word): the separator still
-    # precedes the section's first entry.
+    # Word entries hidden (cursor on a known word): the separator still
+    # precedes the section's first entry, now "Proofread document".
     _moveCursor(widget, 1)
     actions = widget.createPopupMenu().actions()
     texts = [a.text() for a in actions]
+    assert "Add to dictionary" not in texts
     assert "Proofread word" not in texts
     assert actions[texts.index("Proofread document") - 1].isSeparator()
 
@@ -268,6 +277,7 @@ def testProofreadSectionSeparatorAndOrder(app: QApplication) -> None:
     _moveCursor(clean, 1)
     actions = clean.createPopupMenu().actions()
     texts = [a.text() for a in actions]
+    assert "Add to dictionary" not in texts
     assert "Proofread word" not in texts
     assert "Proofread document" not in texts
     assert not actions[-1].isSeparator()

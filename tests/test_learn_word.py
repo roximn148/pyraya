@@ -668,6 +668,77 @@ def testAddToDictionaryRefusalLearnsNothing(
 
 
 # ******************************************************************************
+def testAddToDictionaryMenuEntryLearnsAcceptedWord(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The context-menu "Add to dictionary" entry opens the learn dialog and,
+    on accept, learns the clicked word straight into the shared Vocabulary.
+
+    The restored menu wiring routes through ``_addToDictionary`` ->
+    ``_learnDialog``, so the accepted word lands in the dictionary and
+    ``wordAdded`` fires once.
+    """
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    _moveCursor(widget, 6)  # inside the unknown word خلمق
+    emitted: list[str] = []
+    widget.wordAdded.connect(lambda word: emitted.append(word))
+    monkeypatch.setattr(AddWordDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    menu = widget.createPopupMenu()
+    action = next((a for a in menu.actions() if a.text() == "Add to dictionary"), None)
+    assert action is not None
+    action.trigger()
+    assert emitted == ["خلمق"]
+    assert widget.localDictionary().counter["خلمق"] == 1
+
+
+# ******************************************************************************
+def testAddToDictionaryMenuEntryCancelLearnsNothing(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling the learn dialog leaves the Vocabulary untouched and emits
+    nothing — the menu entry's cancel path is a no-op."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    _moveCursor(widget, 6)
+    emitted: list[str] = []
+    widget.wordAdded.connect(lambda word: emitted.append(word))
+    monkeypatch.setattr(AddWordDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
+    menu = widget.createPopupMenu()
+    action = next((a for a in menu.actions() if a.text() == "Add to dictionary"), None)
+    assert action is not None
+    action.trigger()
+    assert emitted == []
+    assert dict(widget.localDictionary().counter) == {}
+
+
+# ******************************************************************************
+def testAddToDictionaryMenuEntryUsesInstalledHandler(app: QApplication) -> None:
+    """With a host handler installed, the menu entry routes through it (the
+    handler receives the clicked word and its result is learned); the
+    built-in dialog never opens."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    _moveCursor(widget, 6)
+    triggers: list[str] = []
+
+    def handler(trigger: str) -> str | None:
+        triggers.append(trigger)
+        return "خلمق"
+
+    widget.setAddWordHandler(handler)
+    emitted: list[str] = []
+    widget.wordAdded.connect(lambda word: emitted.append(word))
+    menu = widget.createPopupMenu()
+    action = next((a for a in menu.actions() if a.text() == "Add to dictionary"), None)
+    assert action is not None
+    action.trigger()
+    assert triggers == ["خلمق"]  # the handler received the clicked word
+    assert emitted == ["خلمق"]
+    assert widget.localDictionary().counter["خلمق"] == 1
+
+
+# ******************************************************************************
 def testLearnRowEdgeCommitSkipsDialog(app: QApplication) -> None:
     """A Left edge commit over the + [..] row moves without a dialog.
 
