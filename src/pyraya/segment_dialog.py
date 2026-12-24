@@ -1589,7 +1589,10 @@ class ProofreadSegmentDialog(QDialog):
         ``changeEvent`` handler covers the propagated changes (equal-value
         checks keep the overlap silent). No other widget needs a push: the
         pills, the preview, and the legend glyphs mask nothing and resolve
-        per paint, so the propagated repaint carries them.
+        per paint, so the propagated repaint carries them (probed on Qt
+        6.12: an app-level ``setPalette`` swap leaves no widget in the
+        dialog's tree stale — every one receives its ``PaletteChange``
+        followed by a repaint).
 
         The legend's text labels carry an explicit scaled font, and an
         explicit font on a child survives the parent's font propagation
