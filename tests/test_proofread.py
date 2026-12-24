@@ -667,10 +667,17 @@ def testProofreadLearnWritesTheBoxTextNotTheFunnelReturn(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The box text substitutes into the slot and lands in the document; the
-    funnel's return never reaches it."""
+    funnel is called with the box's word, and its return never reaches the
+    document."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
-    widget.setAddWordHandler(lambda _trigger: "کلمہ")
+    triggers: list[str] = []
+
+    def handler(trigger: str) -> str | None:
+        triggers.append(trigger)
+        return "کلمہ"
+
+    widget.setAddWordHandler(handler)
 
     def fakeExec(self: ProofreadSegmentDialog) -> int:
         _child(self, QLineEdit, "manualEdit").setText("قلم")
@@ -683,6 +690,10 @@ def testProofreadLearnWritesTheBoxTextNotTheFunnelReturn(
 
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadDocument()
+    # The funnel's trigger was the BOX's word ("قلم") — not the document's
+    # segment candidate ("خلمق"), which differs from the box text: the
+    # trigger's source is pinned, exactly one call.
+    assert triggers == ["قلم"]
     # The funnel's return was learned into the dictionary...
     assert widget.localDictionary().counter["کلمہ"] == 1
     # ...and the box text — never the funnel's return — landed in the document.
