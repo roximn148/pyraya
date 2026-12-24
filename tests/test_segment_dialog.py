@@ -33,7 +33,6 @@ from PySide6.QtWidgets import (
 )
 
 from pyraya.segment_dialog import (
-    _PALETTE,
     _PREVIEW_FONT_SCALE,
     GapSpan,
     MockProofreadHost,
@@ -51,6 +50,7 @@ from pyraya.segment_dialog import (
     gapRenders,
     previewText,
 )
+from pyraya.theme import LightStop
 
 
 # ******************************************************************************
@@ -388,9 +388,9 @@ def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
     ]
     preview.setRender("aaa bbbccc ddd", spans, [])
     image = preview.grab().toImage()
-    assert _imageHasColor(image, _PALETTE.tokenInserted), "inserted (green) missing"
-    assert _imageHasColor(image, _PALETTE.tokenRejected), "rejected (red) missing"
-    assert _imageHasColor(image, _PALETTE.tokenLocked), "locked (grey) missing"
+    assert _imageHasColor(image, LightStop.proofread.tokenInserted), "inserted (green) missing"
+    assert _imageHasColor(image, LightStop.proofread.tokenRejected), "rejected (red) missing"
+    assert _imageHasColor(image, LightStop.proofread.tokenLocked), "locked (grey) missing"
 
 
 # ******************************************************************************
@@ -447,14 +447,16 @@ def testSpaceGlyphBarsShareHeightWithRoundedCaps(app: QApplication) -> None:
         image = QImage(40, 60, QImage.Format.Format_ARGB32_Premultiplied)
         image.fill(Qt.GlobalColor.transparent)
         painter = QPainter(image)
-        _drawSpaceGlyph(painter, SpaceTokenKind.INSERTED, on, QPointF(20.0, 30.0), nominal, 8.0)
+        _drawSpaceGlyph(
+            painter, SpaceTokenKind.INSERTED, on, QPointF(20.0, 30.0), nominal, 8.0, LightStop
+        )
         painter.end()
         return image
 
     green = render(True)
     red = render(False)
-    greenRows = _glyphRows(green, _PALETTE.tokenInserted)
-    redRows = _glyphRows(red, _PALETTE.tokenRejected)
+    greenRows = _glyphRows(green, LightStop.proofread.tokenInserted)
+    redRows = _glyphRows(red, LightStop.proofread.tokenRejected)
     assert greenRows, "green bar missing"
     assert redRows, "red bar missing"
     greenExtent = greenRows[-1] - greenRows[0] + 1
@@ -464,10 +466,10 @@ def testSpaceGlyphBarsShareHeightWithRoundedCaps(app: QApplication) -> None:
     assert abs(greenExtent - redExtent) <= 2
     assert abs(greenExtent - nominal) <= 2
     # Rounded caps: each bar's extreme row tapers below its widest row.
-    greenMid = max(_glyphRowInk(green, _PALETTE.tokenInserted, r) for r in greenRows)
-    assert _glyphRowInk(green, _PALETTE.tokenInserted, greenRows[0]) < greenMid
-    redMid = max(_glyphRowInk(red, _PALETTE.tokenRejected, r) for r in redRows)
-    assert _glyphRowInk(red, _PALETTE.tokenRejected, redRows[0]) < redMid
+    greenMid = max(_glyphRowInk(green, LightStop.proofread.tokenInserted, r) for r in greenRows)
+    assert _glyphRowInk(green, LightStop.proofread.tokenInserted, greenRows[0]) < greenMid
+    redMid = max(_glyphRowInk(red, LightStop.proofread.tokenRejected, r) for r in redRows)
+    assert _glyphRowInk(red, LightStop.proofread.tokenRejected, redRows[0]) < redMid
 
 
 # ******************************************************************************
@@ -490,16 +492,16 @@ def testOriginalFieldCarriesTheReadOnlyScheme(app: QApplication) -> None:
     dialog = _dialog(SAMPLE)
     field = _child(dialog, QLineEdit, "originalEdit")
     sheet = field.styleSheet()
-    assert sheet == _originalFieldStyleSheet()
-    assert _PALETTE.originalFieldBackground.name() in sheet
-    assert _PALETTE.originalFieldText.name() in sheet
-    assert _PALETTE.originalFieldBorder.name() in sheet
+    assert sheet == _originalFieldStyleSheet(LightStop)
+    assert LightStop.proofread.originalFieldBackground.name() in sheet
+    assert LightStop.proofread.originalFieldText.name() in sheet
+    assert LightStop.proofread.originalFieldBorder.name() in sheet
     # Accepted: the scheme persists and the field stays green-free.
     _child(dialog, QPushButton, "acceptButton").click()
     _child(dialog, QPushButton, "navPrev").click()
     sheet = field.styleSheet()
-    assert sheet == _originalFieldStyleSheet()
-    assert _PALETTE.tokenInserted.name() not in sheet
+    assert sheet == _originalFieldStyleSheet(LightStop)
+    assert LightStop.proofread.tokenInserted.name() not in sheet
 
 
 # ******************************************************************************
@@ -511,10 +513,12 @@ def testPreviewPaintsTheEditableSurface(app: QApplication) -> None:
     preview.setRender("aaa", [], [])
     image = preview.grab().toImage()
     # Inside the border, away from the centred text: the white panel.
-    assert _pixelClose(image, 6, 6, _PALETTE.previewBackground)
-    assert _pixelClose(image, image.width() - 7, image.height() - 7, _PALETTE.previewBackground)
+    assert _pixelClose(image, 6, 6, LightStop.proofread.previewBackground)
+    assert _pixelClose(
+        image, image.width() - 7, image.height() - 7, LightStop.proofread.previewBackground
+    )
     # The edge: the visible border.
-    assert _pixelClose(image, 0, image.height() // 2, _PALETTE.previewBorder)
+    assert _pixelClose(image, 0, image.height() // 2, LightStop.proofread.previewBorder)
 
 
 # ******************************************************************************
@@ -527,16 +531,16 @@ def testPreviewOutlineSwapsWithTheAcceptedMarker(app: QApplication) -> None:
     preview.setRender("aaa", [], [])
     edgeY = 30
     image = preview.grab().toImage()
-    assert _pixelClose(image, 0, edgeY, _PALETTE.previewBorder)
+    assert _pixelClose(image, 0, edgeY, LightStop.proofread.previewBorder)
     preview.setAcceptedMarker(True)
     image = preview.grab().toImage()
-    assert _pixelClose(image, 0, edgeY, _PALETTE.tokenInserted)
+    assert _pixelClose(image, 0, edgeY, LightStop.proofread.tokenInserted)
     # The 2px frame: the second pixel is green, the third is the panel.
-    assert _pixelClose(image, 1, edgeY, _PALETTE.tokenInserted)
-    assert _pixelClose(image, 2, edgeY, _PALETTE.previewBackground)
+    assert _pixelClose(image, 1, edgeY, LightStop.proofread.tokenInserted)
+    assert _pixelClose(image, 2, edgeY, LightStop.proofread.previewBackground)
     preview.setAcceptedMarker(False)
     image = preview.grab().toImage()
-    assert _pixelClose(image, 0, edgeY, _PALETTE.previewBorder)
+    assert _pixelClose(image, 0, edgeY, LightStop.proofread.previewBorder)
 
 
 # ******************************************************************************
@@ -858,10 +862,10 @@ def testSwitchOffHidesAndInertsSuggestedBoundaries(app: QApplication) -> None:
     assert preview.renderedText() == "dogsbark loudly"  # the inserted space is gone
     image = preview.grab().toImage()
     assert not _imageHasColor(
-        image, _PALETTE.tokenInserted, tolerance=_MARKER_SCAN_TOLERANCE
+        image, LightStop.proofread.tokenInserted, tolerance=_MARKER_SCAN_TOLERANCE
     )  # no green accepted marker
     assert not _imageHasColor(
-        image, _PALETTE.tokenRejected, tolerance=_MARKER_SCAN_TOLERANCE
+        image, LightStop.proofread.tokenRejected, tolerance=_MARKER_SCAN_TOLERANCE
     )  # no red rejected marker
     _click(preview, preview.gapPos(0).toPoint())  # click the suggested boundary
     assert preview.renderedText() == "dogsbark loudly"  # inert: nothing changed
@@ -874,13 +878,13 @@ def testSwitchOnShowsAcceptedAndRejectedMarkers(app: QApplication) -> None:
     preview = _preview(dialog)
     assert _imageHasColor(
         preview.grab().toImage(),
-        _PALETTE.tokenInserted,
+        LightStop.proofread.tokenInserted,
         tolerance=_MARKER_SCAN_TOLERANCE,
     )  # gap on
     preview.tokenToggled.emit(0)  # gap 0 off -> rejected
     assert _imageHasColor(
         _preview(dialog).grab().toImage(),
-        _PALETTE.tokenRejected,
+        LightStop.proofread.tokenRejected,
         tolerance=_MARKER_SCAN_TOLERANCE,
     )
     preview.tokenToggled.emit(0)  # still clickable under switch ON
@@ -898,7 +902,7 @@ def testAcceptedPhraseShowsMarkersUnderEitherSwitch(app: QApplication) -> None:
     assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is False
     assert _imageHasColor(
         _preview(dialog).grab().toImage(),
-        _PALETTE.tokenRejected,
+        LightStop.proofread.tokenRejected,
         tolerance=_MARKER_SCAN_TOLERANCE,
     )  # gap off
     _preview(dialog).tokenToggled.emit(0)  # clickable despite switch OFF
@@ -959,7 +963,7 @@ def testWordRowPillHighlightFollowsTheClickSelection(app: QApplication) -> None:
     the Word pill and the suggestion pills."""
     dialog = _dialog(SAMPLE)  # 'bark' unknown; suggestions bark/barked/barge
     wordPill = _child(dialog, QPushButton, "wordRevertButton")
-    red = _PALETTE.unknownUnderline.name()
+    red = LightStop.spellUnderline.name()
     # fresh word: nothing selected — the plain grey outline
     assert "1px solid" in wordPill.styleSheet() and red not in wordPill.styleSheet()
     # clicking the Word pill selects it (uncorrected: the revert no-ops, the
@@ -1066,16 +1070,16 @@ def testAcceptedMarkerOutlinesThePreviewPanel(app: QApplication) -> None:
 
     def edgeIsGreen() -> bool:
         image = preview.grab().toImage()
-        return _pixelClose(image, 0, image.height() // 2, _PALETTE.tokenInserted)
+        return _pixelClose(image, 0, image.height() // 2, LightStop.proofread.tokenInserted)
 
     # Fresh phrase: the plain edge; the field never carries the green.
     assert not edgeIsGreen()
-    assert _PALETTE.tokenInserted.name() not in field.styleSheet()
+    assert LightStop.proofread.tokenInserted.name() not in field.styleSheet()
     # Accept phrase 0 -> advances; back to phrase 0: the panel's edge is green.
     _child(dialog, QPushButton, "acceptButton").click()
     _child(dialog, QPushButton, "navPrev").click()
     assert edgeIsGreen()
-    assert _PALETTE.tokenInserted.name() not in field.styleSheet()
+    assert LightStop.proofread.tokenInserted.name() not in field.styleSheet()
     # Reset Phrase clears the flag: the edge returns to the plain border.
     _child(dialog, QPushButton, "resetButton").click()
     assert not edgeIsGreen()
@@ -1467,3 +1471,99 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     # discarding means no further state changes: the output is still derivable,
     # and the dialog never touched a document (Phase 1 has none)
     assert other.results() == ["dogs bark loudly", "e mail", "run fox"]
+
+
+# ******************************************************************************
+def _darkPalette() -> QPalette:
+    """The standard Fusion dark palette (test_theming.py's construction)."""
+    dark = QPalette()
+    dark.setColor(QPalette.ColorRole.Window, QColor(0x31, 0x31, 0x31))
+    dark.setColor(QPalette.ColorRole.WindowText, QColor(0xDF, 0xDF, 0xDF))
+    dark.setColor(QPalette.ColorRole.Base, QColor(0x23, 0x23, 0x23))
+    dark.setColor(QPalette.ColorRole.AlternateBase, QColor(0x2C, 0x2C, 0x2C))
+    dark.setColor(QPalette.ColorRole.Text, QColor(0xDF, 0xDF, 0xDF))
+    dark.setColor(QPalette.ColorRole.Button, QColor(0x31, 0x31, 0x31))
+    dark.setColor(QPalette.ColorRole.ButtonText, QColor(0xDF, 0xDF, 0xDF))
+    dark.setColor(QPalette.ColorRole.Highlight, QColor(0x29, 0x7D, 0xC6))
+    dark.setColor(QPalette.ColorRole.HighlightedText, QColor(0xFF, 0xFF, 0xFF))
+    return dark
+
+
+# ******************************************************************************
+def _hasGreenNear(image: QImage, target: tuple[int, int, int]) -> bool:
+    """Whether *image* holds a pixel within the marker-scan tolerance of *target*.
+
+    The marker-scan pattern (``_MARKER_SCAN_TOLERANCE``): a genuinely drawn
+    marker keeps pure-core pixels, while anti-aliased fringe stays further
+    away.
+    """
+    red, green, blue = target
+    for y in range(image.height()):
+        for x in range(image.width()):
+            px = image.pixelColor(x, y)
+            if (
+                abs(px.red() - red) <= _MARKER_SCAN_TOLERANCE
+                and abs(px.green() - green) <= _MARKER_SCAN_TOLERANCE
+                and abs(px.blue() - blue) <= _MARKER_SCAN_TOLERANCE
+            ):
+                return True
+    return False
+
+
+# ******************************************************************************
+def testOriginalFieldStyleSheetFollowsThePalette(app: QApplication) -> None:
+    dialog = _dialog(SAMPLE)
+    field = _child(dialog, QLineEdit, "originalEdit")
+    assert "f0f0f0" in field.styleSheet()
+    dialog.setPalette(_darkPalette())  # test_theming.py's construction
+    assert "2b2b2b" in field.styleSheet()
+
+
+# ******************************************************************************
+def testWordRevertPillSelectionFollowsTheSpellUnderline(app: QApplication) -> None:
+    """The selected Word pill's outline is the stop's spellUnderline."""
+    dialog = _dialog(SAMPLE)  # phrase 0's unknown word is 'bark'
+    pill = _child(dialog, QPushButton, "wordRevertButton")
+    pill.click()  # takes the selection
+    assert "b22222" in pill.styleSheet()
+    dialog.setPalette(_darkPalette())
+    assert "f87171" in pill.styleSheet()
+
+
+# ******************************************************************************
+def testSuggestionPillTintFollowsThePalette(app: QApplication) -> None:
+    dialog = _dialog(SAMPLE)  # phrase 0: three suggestion pills
+    before = [_pill.styleSheet() for _pill in dialog._pills()]
+    dialog.setPalette(_darkPalette())
+    after = [_pill.styleSheet() for _pill in dialog._pills()]
+    assert before != after
+    # the dark exact tier is (0x4A, 0xDE, 0x80) — its components ride the tint
+    assert any("222" in sheet and "128" in sheet for sheet in after)
+
+
+# ******************************************************************************
+def testNoOpPaletteChangeLeavesTheDialogUnchanged(app: QApplication) -> None:
+    dialog = _dialog(SAMPLE)
+    dialog._acceptButton.click()
+    dialog._goToPhrase(0)
+    size = dialog.size()
+    results = dialog.results()
+    gate = _child(dialog, QPushButton, "commitButton").isEnabled()
+    dialog.setPalette(QPalette(dialog.palette()))  # an equal copy — a no-op swap
+    assert dialog.size() == size
+    assert dialog.results() == results
+    assert _child(dialog, QPushButton, "commitButton").isEnabled() == gate
+    assert dialog.currentIndex() == 0
+
+
+# ******************************************************************************
+def testAcceptedMarkerGreenFollowsThePalette(app: QApplication) -> None:
+    """The preview resolves per paint: the accepted border tracks the stop."""
+    dialog = _dialog(SAMPLE)
+    dialog._acceptButton.click()  # phrase 0 accepted, advances to 1
+    dialog._goToPhrase(0)  # back to the accepted phrase — marker on
+    light = dialog._preview.grab().toImage()
+    assert _hasGreenNear(light, (0x4F, 0x9D, 0x4F))  # the marker-scan helper pattern
+    dialog.setPalette(_darkPalette())
+    dark = dialog._preview.grab().toImage()
+    assert _hasGreenNear(dark, (0x4A, 0xDE, 0x80))

@@ -55,6 +55,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .theme import ProofreadTokens, ThemeTokens, resolveTheme
+
 # ******************************************************************************
 
 
@@ -384,87 +386,25 @@ def unknownWordRuns(text: str, host: ProofreadHost) -> list[tuple[int, int, str]
 
 
 # ******************************************************************************
-# Phase 1 palette — migrates to `theme.py` tokens in Phase 2.
-@dataclass(frozen=True)
-class _Phase1Palette:
-    """The Phase 1 colour set — first-guess values, tuned to the mock during
-    the build (spec §12). The tier hues are the light stop's (theme.py).
-
-    The values live at the `_PALETTE` construction site: dataclasses reject
-    unhashable (mutable-by-contract) `QColor` defaults.
-    """
-
-    tierExact: QColor
-    tierNear: QColor
-    tierFar: QColor
-    tierTintAlpha: int
-    tokenLocked: QColor
-    tokenInserted: QColor
-    tokenRejected: QColor
-    unknownUnderline: QColor
-    originalFieldBackground: QColor
-    originalFieldBorder: QColor
-    originalFieldText: QColor
-    previewBackground: QColor
-    previewBorder: QColor
-
-
-_PALETTE = _Phase1Palette(
-    tierExact=QColor(0x4F, 0x9D, 0x4F),
-    tierNear=QColor(0xE8, 0x8A, 0x1A),
-    tierFar=QColor(0xC4, 0x3B, 0x3B),
-    tierTintAlpha=40,
-    tokenLocked=QColor(0x9C, 0xA3, 0xAF),
-    tokenInserted=QColor(0x4F, 0x9D, 0x4F),
-    tokenRejected=QColor(0xE8, 0x5D, 0x75),
-    unknownUnderline=QColor("#B22222"),
-    # The reference's surface schemes: the Original Text field reads as a
-    # recessed read-only surface, the preview as an editable white panel.
-    originalFieldBackground=QColor(0xF0, 0xF0, 0xF0),
-    originalFieldBorder=QColor(0xCC, 0xCC, 0xCC),
-    originalFieldText=QColor(0x6F, 0x6F, 0x6F),
-    previewBackground=QColor(0xFF, 0xFF, 0xFF),
-    previewBorder=QColor(0x9E, 0x9E, 0x9E),
-)
-
-
-# ******************************************************************************
-def tierColor(tier: int) -> QColor:
-    """The palette colour for a suggestion tier.
-
-    Args:
-        tier: the edit-distance tier (0 = exact, 1 = distance 1).
-
-    Returns:
-        The exact green for tier 0, the near orange for tier 1, the far red
-        for anything else.
-    """
-    if tier == 0:
-        return _PALETTE.tierExact
-    if tier == 1:
-        return _PALETTE.tierNear
-    return _PALETTE.tierFar
-
-
-# ******************************************************************************
-def _wordRevertStyleSheet(selected: bool) -> str:
+def _wordRevertStyleSheet(selected: bool, theme: ThemeTokens) -> str:
     """The Word pill's stylesheet for its selection state.
 
     Args:
         selected: whether the pill carries the click selection.
+        theme: the resolved theme stop the colours come from.
 
     Returns:
         The stylesheet string: the highlighted 2px outline in the unknown
         word's underline colour when selected, the plain grey border
         otherwise.
     """
-    colour = _PALETTE.unknownUnderline if selected else _PALETTE.tokenLocked
+    colour = theme.spellUnderline if selected else theme.proofread.tokenLocked
     width = 2 if selected else 1
     return f"border: {width}px solid {colour.name()}; border-radius: 9px; padding: 3px 10px;"
 
 
 # ******************************************************************************
-def _originalFieldStyleSheet() -> str:
+def _originalFieldStyleSheet(theme: ThemeTokens) -> str:
     """The Original Text field's stylesheet.
 
     The field reads as a recessed, read-only surface per the reference — a
@@ -472,13 +412,17 @@ def _originalFieldStyleSheet() -> str:
     is fixed: the accepted phrase's marker lives on the preview panel
     (:meth:`SegmentPreviewWidget.setAcceptedMarker`), not here.
 
+    Args:
+        theme: the resolved theme stop the colours come from.
+
     Returns:
         The stylesheet string for the field.
     """
+    proofread = theme.proofread
     return (
-        f"background-color: {_PALETTE.originalFieldBackground.name()};"
-        f" color: {_PALETTE.originalFieldText.name()};"
-        f" border: 1px solid {_PALETTE.originalFieldBorder.name()};"
+        f"background-color: {proofread.originalFieldBackground.name()};"
+        f" color: {proofread.originalFieldText.name()};"
+        f" border: 1px solid {proofread.originalFieldBorder.name()};"
     )
 
 
@@ -516,14 +460,25 @@ class SuggestionPill(QPushButton):
         self.chosen.emit(self.option.text)
 
     def _refreshStyle(self) -> None:
-        """Keep the tick prefix and the tier stylesheet in sync with the state."""
-        colour = tierColor(self.option.tier)
+        """Keep the tick prefix and the tier stylesheet in sync with the state.
+
+        The tier colour and tint resolve from the pill's own palette per
+        call, so a palette change that re-refreshes the style repoints the
+        tint at the new stop.
+        """
+        proofread: ProofreadTokens = resolveTheme(self.palette()).proofread
+        if self.option.tier == 0:
+            colour = proofread.tierExact
+        elif self.option.tier == 1:
+            colour = proofread.tierNear
+        else:
+            colour = proofread.tierFar
         width = 2 if self.isChecked() else 1
         self.setText(("✓ " if self.isChecked() else "") + self.option.text)
         self.setStyleSheet(
             "background-color: rgba("
             f"{colour.red()}, {colour.green()}, {colour.blue()},"
-            f" {_PALETTE.tierTintAlpha / 255.0:.2f});"
+            f" {proofread.tierTintAlpha / 255.0:.2f});"
             f" border: {width}px solid {colour.name()};"
             " border-radius: 9px; padding: 3px 10px;"
         )
@@ -610,6 +565,7 @@ def _drawSpaceGlyph(
     center: QPointF,
     height: float,
     width: float,
+    theme: ThemeTokens,
 ) -> None:
     """Draw one space kind's marker glyph centred on *center*.
 
@@ -631,18 +587,20 @@ def _drawSpaceGlyph(
         center: the glyph's centre point.
         height: the glyph's vertical extent in pixels.
         width: the glyph's horizontal extent in pixels (unused by the shapes).
+        theme: the resolved theme stop the marker colours come from.
     """
+    proofread = theme.proofread
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     if kind is SpaceTokenKind.LOCKED:
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(_PALETTE.tokenLocked)
+        painter.setBrush(proofread.tokenLocked)
         painter.drawEllipse(center, _GLYPH_DOT_RADIUS, _GLYPH_DOT_RADIUS)
     elif on:  # INSERTED, accepted: a green solid line, rounded caps
         # The drawn ends are inset by half the pen width so the round cap's
         # reach lands the bar's visual extent exactly on *height* — the same
         # extent the red bar paints at.
         barWidth = 4.0
-        pen = QPen(_PALETTE.tokenInserted, barWidth)
+        pen = QPen(proofread.tokenInserted, barWidth)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         half = max(0.5, (height - barWidth) / 2)
@@ -652,7 +610,7 @@ def _drawSpaceGlyph(
         )
     else:  # INSERTED, rejected: a red dashed line, rounded caps
         barWidth = 2.0
-        pen = QPen(_PALETTE.tokenRejected, barWidth)
+        pen = QPen(proofread.tokenRejected, barWidth)
         pen.setStyle(Qt.PenStyle.DashLine)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -735,7 +693,7 @@ class SegmentPreviewWidget(QWidget):
         if self._unknownSpans:
             fmt = QTextCharFormat()
             fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
-            fmt.setUnderlineColor(_PALETTE.unknownUnderline)
+            fmt.setUnderlineColor(resolveTheme(self.palette()).spellUnderline)
             for start, end in self._unknownSpans:
                 if start == end or start < 0 or end > len(text):
                     continue
@@ -823,10 +781,18 @@ class SegmentPreviewWidget(QWidget):
         self._applyFont()
 
     def changeEvent(self, event: QEvent) -> None:
-        """Follow the Qt font cascade: a parent font change re-lays out."""
+        """Follow the Qt font cascade and palette changes.
+
+        A font change re-lays out the run; a palette change re-applies the
+        render so the unknown-word underline re-resolves from the new
+        palette (the per-paint colours — surface, border, markers — track it
+        on their own), and repaints.
+        """
         super().changeEvent(event)
         if event.type() == QEvent.Type.FontChange:
             self._applyFont()
+        elif event.type() == QEvent.Type.PaletteChange:
+            self.setRender(self._text, self._gapSpans, self._unknownSpans, self._showSuggested)
 
     def _renderFont(self) -> QFont:
         """The document's render font: the widget font scaled up for the preview.
@@ -970,20 +936,24 @@ class SegmentPreviewWidget(QWidget):
 
         The zero-margin, single-block document places the run at the origin,
         so the layout draws at ``(0, 0)`` shifted left by the horizontal
-        scroll offset; the markers follow the same shift.
+        scroll offset; the markers follow the same shift. The colours
+        resolve from the widget's palette per paint (the overlay's
+        precedent — no paint hook), so a palette change repoints the
+        surface on the next repaint.
         """
+        theme = resolveTheme(self.palette())
         painter = QPainter(self)
         rect = self.rect()
-        painter.fillRect(rect, _PALETTE.previewBackground)
+        painter.fillRect(rect, theme.proofread.previewBackground)
         # The accepted marker: the shown phrase's accepted flag swaps the
         # panel's border for the 2px accepted green; the plain thin border
         # otherwise. Paint-only — the frame draws inside the widget's rect,
         # so the swap never reflows the form.
         if self._acceptedMarker:
-            border = _PALETTE.tokenInserted
+            border = theme.proofread.tokenInserted
             thickness = 2
         else:
-            border = _PALETTE.previewBorder
+            border = theme.proofread.previewBorder
             thickness = 1
         width, height = rect.width(), rect.height()
         painter.fillRect(0, 0, width, thickness, border)
@@ -1029,6 +999,7 @@ class SegmentPreviewWidget(QWidget):
             y: the layout's top in widget coordinates.
             offset: the horizontal-scroll shift applied to the run.
         """
+        theme = resolveTheme(self.palette())
         for span in self._gapSpans:
             if span.kind is SpaceTokenKind.INSERTED and not self._showSuggested:
                 continue
@@ -1054,6 +1025,7 @@ class SegmentPreviewWidget(QWidget):
                 QPointF(centerX + offset.x(), centerY),
                 glyphHeight,
                 glyphWidth,
+                theme,
             )
 
 
@@ -1089,6 +1061,7 @@ class _LegendGlyph(QWidget):
             QPointF(self.width() / 2, self.height() / 2),
             float(self.height()) - 6.0,
             8.0,
+            resolveTheme(self.palette()),
         )
 
 
@@ -1183,6 +1156,36 @@ class ProofreadSegmentDialog(QDialog):
         self._buildUi()
         self._showPhrase()
 
+    # ----------------------------------------------------------------- events
+
+    def changeEvent(self, event: QEvent) -> None:
+        """Re-apply the stylesheet-driven colours on a palette change.
+
+        The Original field, the Word revert pill, and the suggestion pills
+        carry their colours as stylesheets; a ``PaletteChange`` rebuilds
+        them from the dialog's (now new) palette. Qt excludes stylesheet
+        widgets from palette propagation (``WA_StyleSheet``), so the
+        dialog's palette is pushed into the three before they re-style —
+        their palettes (and the palette-driven parts of their rendering)
+        resolve at the new stop. The per-paint widgets (the preview, the
+        legend glyphs) need no hook — the palette-change repaint carries
+        them. A no-op swap re-applies identical stylesheets: harmless and
+        view-only, and the dialog's state (size, results, gates, phrase
+        index) is never touched.
+
+        Args:
+            event: The event to handle.
+        """
+        if event.type() == QEvent.Type.PaletteChange:
+            self._originalEdit.setPalette(self.palette())
+            self._originalEdit.setStyleSheet(_originalFieldStyleSheet(resolveTheme(self.palette())))
+            self._wordRevertButton.setPalette(self.palette())
+            self._refreshWordRevertStyle()
+            for pill in self._pills():
+                pill.setPalette(self.palette())
+                pill._refreshStyle()
+        super().changeEvent(event)
+
     # ------------------------------------------------------------------ state
 
     def _buildState(self, original: str) -> ProofreadPhrase:
@@ -1245,7 +1248,7 @@ class ProofreadSegmentDialog(QDialog):
         # recessed field (background, thin border, grey text). The outline is
         # fixed — the accepted marker lives on the preview panel now, so no
         # height reservation is needed here.
-        self._originalEdit.setStyleSheet(_originalFieldStyleSheet())
+        self._originalEdit.setStyleSheet(_originalFieldStyleSheet(resolveTheme(self.palette())))
         originalSection.addWidget(self._originalEdit)
         root.addLayout(originalSection)
 
@@ -1506,7 +1509,7 @@ class ProofreadSegmentDialog(QDialog):
         # reflow the form: the probe measures the highlighted state, and the
         # font is fixed at creation (Phase 1).
         probe = QPushButton("")
-        probe.setStyleSheet(_wordRevertStyleSheet(True))
+        probe.setStyleSheet(_wordRevertStyleSheet(True, resolveTheme(self.palette())))
         wordField.setMinimumHeight(probe.sizeHint().height())
         probe.deleteLater()
         self._wordRevertButton.clicked.connect(self._onWordRevert)
@@ -1776,9 +1779,13 @@ class ProofreadSegmentDialog(QDialog):
         The Word pill is the selection's first option: selected, it carries
         the highlighted 2px outline in the unknown word's underline colour;
         unselected, the plain grey border. The selection is exclusive across
-        the Word pill and the suggestion pills.
+        the Word pill and the suggestion pills. The colours resolve from the
+        dialog's palette per call, so a palette change that re-refreshes the
+        style repoints the outline at the new stop.
         """
-        self._wordRevertButton.setStyleSheet(_wordRevertStyleSheet(self._wordPillSelected))
+        self._wordRevertButton.setStyleSheet(
+            _wordRevertStyleSheet(self._wordPillSelected, resolveTheme(self.palette()))
+        )
 
     def _pills(self) -> list[SuggestionPill]:
         """The suggestion pills currently in the row, in row order."""
