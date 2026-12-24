@@ -258,9 +258,9 @@ reach the document. Inside, each phrase is reviewed in two steps:
    one. Segmentation only inserts — it never removes a space.
 2. **Spell check** — the unknown words of the segmented text, one at a
    time: pick a suggestion pill (it applies immediately), put the current
-   word back with the Word pill, or type your own into Manual Edit and
-   press **+ Learn Word**, which teaches the word to the dictionary and
-   substitutes it into the phrase.
+   word back with the Word pill (which also copies it into Manual Edit), or
+   type your own into Manual Edit and press **+ Learn Word**, which
+   teaches the word to the dictionary and substitutes it into the phrase.
 
 "Accept Phrase" fixes the current phrase and moves on; "Reset Phrase"
 restores it; Prev/Next stop at the ends of the list. "Commit All" enables
