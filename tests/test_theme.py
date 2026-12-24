@@ -23,6 +23,7 @@ from pyraya.theme import (
     DarkStop,
     LightStop,
     ProofreadTokens,
+    SemanticTokens,
     SpellCheckUnderlineColor,
     TierCount,
     resolveTheme,
@@ -173,6 +174,7 @@ def testLightStopProofreadTokensHoldTheRetunedPalette(app: QApplication) -> None
     )
     assert proofread.previewBackground == QColor(0xFF, 0xFF, 0xFF)
     assert proofread.previewBorder == QColor(0x9E, 0x9E, 0x9E)
+    assert proofread.toggleKnob == QColor(0xFF, 0xFF, 0xFF)  # the knob stays white in both stops
 
 
 # ******************************************************************************
@@ -197,6 +199,64 @@ def testDarkStopProofreadTokensHoldTheFirstGuesses(app: QApplication) -> None:
     )
     assert proofread.previewBackground == QColor(0xFF, 0xFF, 0xFF)  # editable paper stays white
     assert proofread.previewBorder == QColor(0x6B, 0x72, 0x80)  # mid grey (gutterText hue)
+    assert proofread.toggleKnob == QColor(0xFF, 0xFF, 0xFF)  # the knob stays white in both stops
+
+
+# ******************************************************************************
+def testSemanticRolesHoldTheFirstGuesses(app: QApplication) -> None:
+    """Both stops carry the semantic palette's exact values; the light stop's
+    foreground reads darker than its background, the dark stop's lighter —
+    the Bootstrap flip."""
+    assert isinstance(LightStop.semantic, SemanticTokens)
+    light = LightStop.semantic
+    assert light.primary.foreground == QColor("#3B82F6")
+    assert light.primary.background == QColor("#DBEAFE")
+    assert light.secondary.foreground == QColor("#9CA3AF")
+    assert light.secondary.background == QColor("#F3F4F6")
+    assert light.success.foreground == QColor("#4F9D4F")
+    assert light.success.background == QColor("#DCFCE7")
+    assert light.info.foreground == QColor("#0891B2")
+    assert light.info.background == QColor("#CFFAFE")
+    assert light.warning.foreground == QColor("#E88A1A")
+    assert light.warning.background == QColor("#FEF3C7")
+    assert light.danger.foreground == QColor("#C43B3B")
+    assert light.danger.background == QColor("#FEE2E2")
+
+    assert isinstance(DarkStop.semantic, SemanticTokens)
+    dark = DarkStop.semantic
+    assert dark.primary.foreground == QColor("#60A5FA")
+    assert dark.primary.background == QColor("#172554")
+    assert dark.secondary.foreground == QColor("#9CA3AF")
+    assert dark.secondary.background == QColor("#1F2937")
+    assert dark.success.foreground == QColor("#4ADE80")
+    assert dark.success.background == QColor("#052E16")
+    assert dark.info.foreground == QColor("#22D3EE")
+    assert dark.info.background == QColor("#164E63")
+    assert dark.warning.foreground == QColor("#FB923C")
+    assert dark.warning.background == QColor("#451A03")
+    assert dark.danger.foreground == QColor("#F87171")
+    assert dark.danger.background == QColor("#450A0A")
+
+    lightRoles = (
+        light.primary,
+        light.secondary,
+        light.success,
+        light.info,
+        light.warning,
+        light.danger,
+    )
+    for role in lightRoles:
+        assert role.foreground.lightnessF() < role.background.lightnessF()
+    darkRoles = (
+        dark.primary,
+        dark.secondary,
+        dark.success,
+        dark.info,
+        dark.warning,
+        dark.danger,
+    )
+    for role in darkRoles:
+        assert role.foreground.lightnessF() > role.background.lightnessF()
 
 
 # ******************************************************************************

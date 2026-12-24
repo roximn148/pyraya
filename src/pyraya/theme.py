@@ -5,7 +5,8 @@
 
 Every colour PyRaya paints — the highlighter's ink rules, the spell-check
 underline, the region tint, the roman-input overlay's tier tints and
-panel, and the proofread dialog's tokens — lives in this module: one
+panel, the proofread dialog's tokens, and the semantic role palette —
+lives in this module: one
 :class:`ThemeTokens` bundle per stop (:data:`LightStop` and :data:`DarkStop`),
 no hard-coded styling in the components. :func:`resolveTheme` picks the stop
 from the palette's ``Base`` role's lightness and re-derives the panel
@@ -50,6 +51,8 @@ class ProofreadTokens:
             stop, darker on the dark one) so the phrase reads as the focus.
         previewBackground: The preview's editable-paper background.
         previewBorder: The preview surface's border.
+        toggleKnob: The toggle switch's sliding knob — white in both stops,
+            a component surface like the editable-paper preview.
     """
 
     tierExact: QColor
@@ -65,6 +68,44 @@ class ProofreadTokens:
     originalFieldContextText: QColor
     previewBackground: QColor
     previewBorder: QColor
+    toggleKnob: QColor
+
+
+# ******************************************************************************
+@dataclass(frozen=True, slots=True)
+class SemanticRole:
+    """One semantic role's ink pair.
+
+    Args:
+        foreground: The role's accent ink — usable as a solid fill and as
+            text on a plain surface.
+        background: The role's subtle surface tint — never a text carrier.
+    """
+
+    foreground: QColor
+    background: QColor
+
+
+# ******************************************************************************
+@dataclass(frozen=True, slots=True)
+class SemanticTokens:
+    """The semantic role palette one stop paints.
+
+    Args:
+        primary: The primary action role (the toggle's ON track).
+        secondary: The neutral/inactive role (the toggle's OFF track).
+        success: The success/accepted role.
+        info: The informational role.
+        warning: The warning role.
+        danger: The danger/rejected role.
+    """
+
+    primary: SemanticRole
+    secondary: SemanticRole
+    success: SemanticRole
+    info: SemanticRole
+    warning: SemanticRole
+    danger: SemanticRole
 
 
 # ******************************************************************************
@@ -94,6 +135,8 @@ class ThemeTokens:
         gutterText: The gutter line numbers' ink colour.
         gutterBorder: The gutter strip's border colour.
         proofread: The proofread dialog's colour bundle.
+        semantic: The semantic role palette — six roles, each a
+            foreground/background pair.
     """
 
     ink: QColor
@@ -116,6 +159,7 @@ class ThemeTokens:
     gutterText: QColor
     gutterBorder: QColor
     proofread: ProofreadTokens
+    semantic: SemanticTokens
 
 
 # ******************************************************************************
@@ -162,6 +206,15 @@ LightStop: ThemeTokens = ThemeTokens(
         originalFieldContextText=QColor(0xA3, 0xA3, 0xA3),
         previewBackground=QColor(0xFF, 0xFF, 0xFF),
         previewBorder=QColor(0x9E, 0x9E, 0x9E),
+        toggleKnob=QColor(0xFF, 0xFF, 0xFF),
+    ),
+    semantic=SemanticTokens(
+        primary=SemanticRole(foreground=QColor("#3B82F6"), background=QColor("#DBEAFE")),
+        secondary=SemanticRole(foreground=QColor("#9CA3AF"), background=QColor("#F3F4F6")),
+        success=SemanticRole(foreground=QColor("#4F9D4F"), background=QColor("#DCFCE7")),
+        info=SemanticRole(foreground=QColor("#0891B2"), background=QColor("#CFFAFE")),
+        warning=SemanticRole(foreground=QColor("#E88A1A"), background=QColor("#FEF3C7")),
+        danger=SemanticRole(foreground=QColor("#C43B3B"), background=QColor("#FEE2E2")),
     ),
 )
 
@@ -209,6 +262,15 @@ DarkStop: ThemeTokens = ThemeTokens(
         originalFieldContextText=QColor(0x6B, 0x72, 0x80),
         previewBackground=QColor(0xFF, 0xFF, 0xFF),  # editable paper stays white
         previewBorder=QColor(0x6B, 0x72, 0x80),  # mid grey (gutterText hue)
+        toggleKnob=QColor(0xFF, 0xFF, 0xFF),
+    ),
+    semantic=SemanticTokens(
+        primary=SemanticRole(foreground=QColor("#60A5FA"), background=QColor("#172554")),
+        secondary=SemanticRole(foreground=QColor("#9CA3AF"), background=QColor("#1F2937")),
+        success=SemanticRole(foreground=QColor("#4ADE80"), background=QColor("#052E16")),
+        info=SemanticRole(foreground=QColor("#22D3EE"), background=QColor("#164E63")),
+        warning=SemanticRole(foreground=QColor("#FB923C"), background=QColor("#451A03")),
+        danger=SemanticRole(foreground=QColor("#F87171"), background=QColor("#450A0A")),
     ),
 )
 
