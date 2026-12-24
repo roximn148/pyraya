@@ -317,6 +317,104 @@ def testPreviewHitTestFindsZeroLengthGap(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testRtlRenderedGapWiderThanToleranceHits(app: QApplication) -> None:
+    """A rendered RTL gap hits at its centre at any width — the zone is
+    direction-independent.
+
+    RTL text runs right-to-left, so the rendered span's end x is smaller
+    than its start x: the hit zone spans min..max of the two ends' x, never
+    an inverted interval. Pinned with a wide run-together span (wider than
+    any font's space advance): under an LTR-assuming check the zone was
+    empty and the marker unclickable — the font-dependent toggle bug, where
+    only fonts whose space advance happened to fit under the tolerance
+    responded to clicks.
+    """
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    text = "آجکا دن اچھاگزارابہتدیرازہے"
+    run = "اچھاگزارابہتدیراز"
+    start = text.index(run)
+    preview.setRender(
+        text,
+        [GapSpan(start, start + len(run), SpaceTokenKind.INSERTED)],
+        [],
+    )
+    pos = preview.gapPos(0)
+    assert preview.tokenAt(pos.toPoint()) == 0
+    fired: list[int] = []
+    preview.tokenToggled.connect(fired.append)
+    _click(preview, pos.toPoint())
+    assert fired == [0]
+
+
+# ******************************************************************************
+def testRtlAdjacentGapsNearestWins(app: QApplication) -> None:
+    """Two markers closer than their zones: the click picks the nearest one.
+
+    Dense scripts pack word boundaries closer than the generous hit zones;
+    the hit-test reports the zone nearest the click (tie: the glyph centre
+    nearest), never the first index whose zone happens to cover it — the
+    marker the user clicked must be the one that toggles.
+    """
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    # Two zero-length boundaries one character apart — a few pixels in any font.
+    preview.setRender(
+        "آجکا",
+        [
+            GapSpan(1, 1, SpaceTokenKind.INSERTED),
+            GapSpan(2, 2, SpaceTokenKind.INSERTED),
+        ],
+        [],
+    )
+    for index in (0, 1):
+        pos = preview.gapPos(index)
+        assert preview.tokenAt(pos.toPoint()) == index
+
+
+# ******************************************************************************
+def testGenerousXZoneAroundTheMarker(app: QApplication) -> None:
+    """The hit zone is generous: clicks a few pixels off the marker still
+    toggle it; clicks well outside miss.
+
+    The marker glyph is a thin bar and clicks arrive as integer pixels — a
+    click landing a few pixels away from the boundary must still hit. The
+    zone is the gap's position ± the generous tolerance; beyond it, no hit.
+    """
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("آجکا", [GapSpan(2, 2, SpaceTokenKind.INSERTED)], [])
+    pos = preview.gapPos(0)
+    x = round(pos.x())
+    y = round(pos.y())
+    for dx in (-10, -5, 0, 5, 10):
+        assert preview.tokenAt(QPoint(x + dx, y)) == 0, dx
+    for dx in (-25, 25):
+        assert preview.tokenAt(QPoint(x + dx, y)) is None, dx
+
+
+# ******************************************************************************
+def testYBandToleranceAroundTheLine(app: QApplication) -> None:
+    """The hit band reaches a few pixels above and below the gap's line.
+
+    A click that misses the line band by a few pixels — the user aims at
+    the marker, not at the exact band — still toggles it; clicks far from
+    the line miss.
+    """
+    preview = SegmentPreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("آجکا", [GapSpan(2, 2, SpaceTokenKind.INSERTED)], [])
+    layout = preview.document().firstBlock().layout()
+    line = layout.lineAt(0)
+    x = round(preview.gapPos(0).x())
+    bottom = round(line.position().y() + line.height())
+    assert preview.tokenAt(QPoint(x, bottom + 4)) == 0
+    assert preview.tokenAt(QPoint(x, bottom + 20)) is None
+    assert preview.tokenAt(QPoint(x, -4)) == 0  # above the first line
+    assert preview.tokenAt(QPoint(x, -20)) is None
+
+
+# ******************************************************************************
 def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     """A word wider than the widget scrolls horizontally instead of wrapping."""
     preview = SegmentPreviewWidget()

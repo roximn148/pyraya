@@ -752,9 +752,13 @@ class ToggleSwitch(QAbstractButton):
 # ******************************************************************************
 # Preview tuning for the segment preview (spec §7: build-time tunable — the
 # committed pins are structural): hit-test tolerances, the scroll step, the
-# render-font scale, and the space-glyph geometry.
-_TOKEN_HIT_X_TOLERANCE = 4  # px: a rendered gap hits within its span ± this
-_ZERO_GAP_HIT_X_TOLERANCE = 6  # px: a zero-length (off) gap hits within ± this
+# render-font scale, and the space-glyph geometry. The x tolerance is
+# generous on purpose — the marker glyphs are thin bars and clicks arrive as
+# integer pixels, so the hit zone around a gap's visual extent (or around a
+# zero-length boundary) is widened well past the glyph itself; when dense
+# scripts pack zones on top of each other, the nearest glyph wins
+# (:meth:`SegmentPreviewWidget.tokenAt`).
+_TOKEN_HIT_X_TOLERANCE = 12  # px: a gap hits within its zone ± this
 _TOKEN_Y_TOLERANCE = 6  # px: a click's y must be within this of a line's band
 _WHEEL_SCROLL_DIVISOR = 3  # angleDelta units per px of horizontal scroll
 _PREVIEW_FONT_SCALE = 1.7  # the preview run renders at this multiple of the editor font
@@ -1073,48 +1077,58 @@ class SegmentPreviewWidget(QWidget):
             pos: the point in widget coordinates.
 
         Returns:
-            the gap index, or ``None`` when no marker covers *pos*. A
-            rendered span hits within its span ± the x tolerance; a
-            zero-length (off) gap hits within the boundary x ± the zero-gap
-            tolerance. Every gap is reported — inertness has two owners, both
-            the dialog's: locked gaps (an original space is never removable)
-            and hidden INSERTED boundaries (the ``showSuggested`` gate — an
+            the gap index, or ``None`` when no marker covers *pos*. The hit
+            zone is direction-independent — RTL text runs right-to-left, so a
+            rendered span's end x is smaller than its start x — and spans the
+            gap's visual extent (``min..max`` of the two ends' x) ± the x
+            tolerance; a zero-length (off) gap hits around its boundary x ±
+            the same tolerance. The y band is the gap's line ± the y
+            tolerance, so a click a few pixels off the line still lands. When
+            several zones cover the point — dense scripts pack boundaries
+            closer than their zones — the zone whose glyph centre is nearest
+            the click wins, never the first index that happens to cover it.
+            Every gap is reported — inertness has two owners, both the
+            dialog's: locked gaps (an original space is never removable) and
+            hidden INSERTED boundaries (the ``showSuggested`` gate — an
             unaccepted phrase under the switch OFF shows a clean original, its
             boundaries inert).
         """
         layout = self._doc.firstBlock().layout()
         if layout is None:
             return None
+        clickX = float(pos.x()) + self._scrollOffset
+        clickY = float(pos.y())
+        best: int | None = None
+        bestCentreDist = float("inf")
         for gapIndex in range(len(self._gapSpans)):
             span = self._gapSpans[gapIndex]
             start, end = span.start, span.end
             cursor = layout.lineForTextPosition(start)
             if cursor is None or not cursor.isValid():
                 continue
-            band = QRectF(
-                0.0,
-                cursor.position().y(),
-                float(self.width()),
-                cursor.height(),
-            )
-            if not band.contains(QPointF(pos)):
-                continue
-            if start == end:
-                # Off gap: the boundary x between the two merged words.
-                x, _y = cast("tuple[float, float]", cursor.cursorToX(start))
-                if abs(pos.x() + self._scrollOffset - x) <= _ZERO_GAP_HIT_X_TOLERANCE:
-                    return gapIndex
-                continue
-            # Rendered gap: hit within the rendered span, shifted by scroll.
-            first, _y1 = cast("tuple[float, float]", cursor.cursorToX(start))
-            last, _y2 = cast("tuple[float, float]", cursor.cursorToX(end))
-            if (
-                first - _TOKEN_HIT_X_TOLERANCE
-                <= pos.x() + self._scrollOffset
-                <= last + _TOKEN_HIT_X_TOLERANCE
+            lineY = cursor.position().y()
+            if not (
+                lineY - _TOKEN_Y_TOLERANCE <= clickY <= lineY + cursor.height() + _TOKEN_Y_TOLERANCE
             ):
-                return gapIndex
-        return None
+                continue
+            x1, _y1 = cast("tuple[float, float]", cursor.cursorToX(start))
+            if start < end:
+                x2, _y2 = cast("tuple[float, float]", cursor.cursorToX(end))
+            else:
+                x2 = x1
+            # The visual extent is direction-independent: in RTL text the
+            # span's end x is smaller than its start x, so an interval built
+            # as [start..end] would be inverted — empty for any span wider
+            # than twice the tolerance — while min..max always brackets it.
+            lo = min(x1, x2)
+            hi = max(x1, x2)
+            if not lo - _TOKEN_HIT_X_TOLERANCE <= clickX <= hi + _TOKEN_HIT_X_TOLERANCE:
+                continue
+            centreDist = abs(clickX - (lo + hi) / 2.0)
+            if centreDist < bestCentreDist:
+                bestCentreDist = centreDist
+                best = gapIndex
+        return best
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         """Scroll the run horizontally when a line overflows the width."""
