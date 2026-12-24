@@ -253,11 +253,11 @@ def testSuggestionPillSelectedShowsTick(app: QApplication) -> None:
 def testSuggestionPillTierColoursDiffer(app: QApplication) -> None:
     """The three tiers paint their own colour (green / orange / red)."""
     colours = (
-        LightStop.proofread.tierExact,
-        LightStop.proofread.tierNear,
-        LightStop.proofread.tierFar,
+        LightStop.semantic.success.foreground,
+        LightStop.semantic.warning.foreground,
+        LightStop.semantic.danger.foreground,
     )
-    # the three tier tokens are distinct ...
+    # the three tier colours are distinct ...
     assert len({(c.red(), c.green(), c.blue()) for c in colours}) == 3
     # ... and each tier's pill paints its own colour (border or tint).
     for tier, colour in enumerate(colours):
@@ -528,11 +528,14 @@ def testPreviewMinimumHeightIsGoldenRatioOfRenderFont(app: QApplication) -> None
 
 
 # ******************************************************************************
-# Marker-colour scan tolerance for the dialog-level pixel tests. The wavy
-# unknown-word underline (#B22222) anti-aliases toward white to within ~29
-# (max channel difference) of the rejected marker's red, while a genuinely
-# drawn marker keeps pure-core pixels (difference 0). 12 separates the two
-# populations: the underline fringe never matches, a drawn marker always does.
+# Marker-colour scan tolerance for the dialog-level pixel tests. After the
+# Phase 2 convergence the wavy unknown-word underline shares the rejected
+# marker's colour (the danger role's foreground), so the scans must still
+# separate the underline's anti-aliased fringe from a drawn marker: the
+# thin wavy stroke's closest pixel sits ~78 away (max channel difference)
+# from the full colour (probed 2026-12-24), while a genuinely drawn marker
+# keeps pure-core pixels (difference 0). 12 separates the two populations:
+# the underline never matches, a drawn marker always does.
 _MARKER_SCAN_TOLERANCE = 12
 
 
@@ -552,12 +555,12 @@ def _imageHasColor(image: QImage, color: QColor, tolerance: int = 48) -> bool:
 
 # ******************************************************************************
 def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
-    """Each marker paints its own colour: green line / red dashed line / grey dot."""
+    """Each marker paints its own colour: green line / red dashed line / orange dot."""
     preview = SegmentPreviewWidget()
     preview.resize(400, 100)
     # 'aaa bbbccc ddd': gap 0 INSERTED on (green line across 3..4), gap 1
     # INSERTED off (red dashed line at the 7 merge boundary), gap 2 LOCKED
-    # (grey dot across 10..11).
+    # (orange dot across 10..11).
     spans = [
         GapSpan(3, 4, SpaceTokenKind.INSERTED),
         GapSpan(7, 7, SpaceTokenKind.INSERTED),
@@ -565,9 +568,9 @@ def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
     ]
     preview.setRender("aaa bbbccc ddd", spans, [])
     image = preview.grab().toImage()
-    assert _imageHasColor(image, LightStop.proofread.tokenInserted), "inserted (green) missing"
-    assert _imageHasColor(image, LightStop.proofread.tokenRejected), "rejected (red) missing"
-    assert _imageHasColor(image, LightStop.proofread.tokenLocked), "locked (grey) missing"
+    assert _imageHasColor(image, LightStop.semantic.success.foreground), "inserted (green) missing"
+    assert _imageHasColor(image, LightStop.semantic.danger.foreground), "rejected (red) missing"
+    assert _imageHasColor(image, LightStop.semantic.warning.foreground), "locked (orange) missing"
 
 
 # ******************************************************************************
@@ -632,8 +635,8 @@ def testSpaceGlyphBarsShareHeightWithRoundedCaps(app: QApplication) -> None:
 
     green = render(True)
     red = render(False)
-    greenRows = _glyphRows(green, LightStop.proofread.tokenInserted)
-    redRows = _glyphRows(red, LightStop.proofread.tokenRejected)
+    greenRows = _glyphRows(green, LightStop.semantic.success.foreground)
+    redRows = _glyphRows(red, LightStop.semantic.danger.foreground)
     assert greenRows, "green bar missing"
     assert redRows, "red bar missing"
     greenExtent = greenRows[-1] - greenRows[0] + 1
@@ -643,10 +646,10 @@ def testSpaceGlyphBarsShareHeightWithRoundedCaps(app: QApplication) -> None:
     assert abs(greenExtent - redExtent) <= 2
     assert abs(greenExtent - nominal) <= 2
     # Rounded caps: each bar's extreme row tapers below its widest row.
-    greenMid = max(_glyphRowInk(green, LightStop.proofread.tokenInserted, r) for r in greenRows)
-    assert _glyphRowInk(green, LightStop.proofread.tokenInserted, greenRows[0]) < greenMid
-    redMid = max(_glyphRowInk(red, LightStop.proofread.tokenRejected, r) for r in redRows)
-    assert _glyphRowInk(red, LightStop.proofread.tokenRejected, redRows[0]) < redMid
+    greenMid = max(_glyphRowInk(green, LightStop.semantic.success.foreground, r) for r in greenRows)
+    assert _glyphRowInk(green, LightStop.semantic.success.foreground, greenRows[0]) < greenMid
+    redMid = max(_glyphRowInk(red, LightStop.semantic.danger.foreground, r) for r in redRows)
+    assert _glyphRowInk(red, LightStop.semantic.danger.foreground, redRows[0]) < redMid
 
 
 # ******************************************************************************
@@ -696,7 +699,7 @@ def testOriginalFieldCarriesTheReadOnlyScheme(app: QApplication) -> None:
     _child(dialog, QPushButton, "acceptButton").click()
     _child(dialog, QPushButton, "navPrev").click()
     assert field.palette().color(QPalette.ColorRole.Base) == proofread.originalFieldBackground
-    assert not _hasColorNear(field.grab().toImage(), proofread.tokenInserted)
+    assert not _hasColorNear(field.grab().toImage(), LightStop.semantic.success.foreground)
 
 
 # ******************************************************************************
@@ -732,9 +735,9 @@ def testPreviewOutlineSwapsWithTheAcceptedMarker(app: QApplication) -> None:
     assert _pixelClose(image, 0, edgeY, LightStop.proofread.previewBorder)
     preview.setAcceptedMarker(True)
     image = preview.grab().toImage()
-    assert _pixelClose(image, 0, edgeY, LightStop.proofread.tokenInserted)
+    assert _pixelClose(image, 0, edgeY, LightStop.semantic.success.foreground)
     # The 2px frame: the second pixel is green, the third is the panel.
-    assert _pixelClose(image, 1, edgeY, LightStop.proofread.tokenInserted)
+    assert _pixelClose(image, 1, edgeY, LightStop.semantic.success.foreground)
     assert _pixelClose(image, 2, edgeY, preview.palette().color(QPalette.ColorRole.Base))
     preview.setAcceptedMarker(False)
     image = preview.grab().toImage()
@@ -1250,10 +1253,10 @@ def testSwitchOffHidesAndInertsSuggestedBoundaries(app: QApplication) -> None:
     assert preview.renderedText() == "dogsbark loudly"  # the inserted space is gone
     image = preview.grab().toImage()
     assert not _imageHasColor(
-        image, LightStop.proofread.tokenInserted, tolerance=_MARKER_SCAN_TOLERANCE
+        image, LightStop.semantic.success.foreground, tolerance=_MARKER_SCAN_TOLERANCE
     )  # no green accepted marker
     assert not _imageHasColor(
-        image, LightStop.proofread.tokenRejected, tolerance=_MARKER_SCAN_TOLERANCE
+        image, LightStop.semantic.danger.foreground, tolerance=_MARKER_SCAN_TOLERANCE
     )  # no red rejected marker
     _click(preview, preview.gapPos(0).toPoint())  # click the suggested boundary
     assert preview.renderedText() == "dogsbark loudly"  # inert: nothing changed
@@ -1266,13 +1269,13 @@ def testSwitchOnShowsAcceptedAndRejectedMarkers(app: QApplication) -> None:
     preview = _preview(dialog)
     assert _imageHasColor(
         preview.grab().toImage(),
-        LightStop.proofread.tokenInserted,
+        LightStop.semantic.success.foreground,
         tolerance=_MARKER_SCAN_TOLERANCE,
     )  # gap on
     preview.tokenToggled.emit(0)  # gap 0 off -> rejected
     assert _imageHasColor(
         _preview(dialog).grab().toImage(),
-        LightStop.proofread.tokenRejected,
+        LightStop.semantic.danger.foreground,
         tolerance=_MARKER_SCAN_TOLERANCE,
     )
     preview.tokenToggled.emit(0)  # still clickable under switch ON
@@ -1290,7 +1293,7 @@ def testAcceptedPhraseShowsMarkersUnderEitherSwitch(app: QApplication) -> None:
     assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is False
     assert _imageHasColor(
         _preview(dialog).grab().toImage(),
-        LightStop.proofread.tokenRejected,
+        LightStop.semantic.danger.foreground,
         tolerance=_MARKER_SCAN_TOLERANCE,
     )  # gap off
     _preview(dialog).tokenToggled.emit(0)  # clickable despite switch OFF
@@ -1354,15 +1357,15 @@ def testWordRowPillHighlightFollowsTheClickSelection(app: QApplication) -> None:
     dialog.show()
     app.processEvents()
     wordPill = _child(dialog, QPushButton, "wordRevertButton")
-    red = LightStop.spellUnderline
-    grey = LightStop.proofread.tokenLocked
+    red = LightStop.semantic.danger.foreground
+    orange = LightStop.semantic.warning.foreground
 
     def paintsSelectedOutline() -> bool:
         return _hasColorNear(wordPill.grab().toImage(), red)
 
-    # fresh word: nothing selected — the plain grey outline, no red
+    # fresh word: nothing selected — the plain warning-orange outline, no red
     assert not paintsSelectedOutline()
-    assert _hasColorNear(wordPill.grab().toImage(), grey)
+    assert _hasColorNear(wordPill.grab().toImage(), orange)
     # clicking the Word pill selects it (the revert seeds the box, the
     # selection still takes) — the highlighted red outline
     wordPill.click()
@@ -1385,7 +1388,7 @@ def testPreviewUnderlinesEveryUnknownWord(app: QApplication) -> None:
     cursor.setPosition(6)  # inside 'bark'
     fmt = cursor.charFormat()
     assert fmt.underlineStyle() == QTextCharFormat.UnderlineStyle.SpellCheckUnderline
-    assert fmt.underlineColor() == QColor("#B22222")
+    assert fmt.underlineColor() == QColor("#C43B3B")
 
 
 # ******************************************************************************
@@ -1467,16 +1470,16 @@ def testAcceptedMarkerOutlinesThePreviewPanel(app: QApplication) -> None:
 
     def edgeIsGreen() -> bool:
         image = preview.grab().toImage()
-        return _pixelClose(image, 0, image.height() // 2, LightStop.proofread.tokenInserted)
+        return _pixelClose(image, 0, image.height() // 2, LightStop.semantic.success.foreground)
 
     # Fresh phrase: the plain edge; the field never carries the green.
     assert not edgeIsGreen()
-    assert not _hasColorNear(field.grab().toImage(), LightStop.proofread.tokenInserted)
+    assert not _hasColorNear(field.grab().toImage(), LightStop.semantic.success.foreground)
     # Accept phrase 0 -> advances; back to phrase 0: the panel's edge is green.
     _child(dialog, QPushButton, "acceptButton").click()
     _child(dialog, QPushButton, "navPrev").click()
     assert edgeIsGreen()
-    assert not _hasColorNear(field.grab().toImage(), LightStop.proofread.tokenInserted)
+    assert not _hasColorNear(field.grab().toImage(), LightStop.semantic.success.foreground)
     # Reset Phrase clears the flag: the edge returns to the plain border.
     _child(dialog, QPushButton, "resetButton").click()
     assert not edgeIsGreen()
@@ -2129,16 +2132,16 @@ def testToggleSwitchFollowsThePalette(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testWordRevertPillSelectionFollowsTheSpellUnderline(app: QApplication) -> None:
-    """The selected Word pill's outline is the stop's spellUnderline."""
+def testWordRevertPillSelectionFollowsTheDangerRole(app: QApplication) -> None:
+    """The selected Word pill's outline is the danger role's foreground."""
     dialog = _dialog(SAMPLE)  # phrase 0's unknown word is 'bark'
     dialog.show()
     app.processEvents()
     pill = _child(dialog, QPushButton, "wordRevertButton")
     pill.click()  # takes the selection
-    assert _hasColorNear(pill.grab().toImage(), LightStop.spellUnderline)
+    assert _hasColorNear(pill.grab().toImage(), LightStop.semantic.danger.foreground)
     dialog.setPalette(_darkPalette())
-    assert _hasColorNear(pill.grab().toImage(), DarkStop.spellUnderline)
+    assert _hasColorNear(pill.grab().toImage(), DarkStop.semantic.danger.foreground)
 
 
 # ******************************************************************************
@@ -2147,8 +2150,8 @@ def testSuggestionPillTintFollowsThePalette(app: QApplication) -> None:
     dialog.show()
     app.processEvents()
     first = dialog._pills()[0]
-    lightExact = LightStop.proofread.tierExact
-    darkExact = DarkStop.proofread.tierExact
+    lightExact = LightStop.semantic.success.foreground
+    darkExact = DarkStop.semantic.success.foreground
     # the light stop's exact tier rides the first pill ...
     assert _hasColorNear(first.grab().toImage(), lightExact)
     dialog.setPalette(_darkPalette())

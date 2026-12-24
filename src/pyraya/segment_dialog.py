@@ -409,7 +409,7 @@ class _PillButton(QPushButton):
 
     def _borderColour(self) -> QColor:
         """The shape's border colour."""
-        return resolveTheme(self.palette()).proofread.tokenLocked
+        return resolveTheme(self.palette()).semantic.warning.foreground
 
     def _borderWidth(self) -> float:
         """The shape's border width in px."""
@@ -709,12 +709,12 @@ class SuggestionPill(_PillButton):
 
     def _tierColour(self) -> QColor:
         """The tier's colour at the resolved stop."""
-        proofread = resolveTheme(self.palette()).proofread
+        semantic = resolveTheme(self.palette()).semantic
         if self.option.tier == 0:
-            return proofread.tierExact
+            return semantic.success.foreground
         if self.option.tier == 1:
-            return proofread.tierNear
-        return proofread.tierFar
+            return semantic.warning.foreground
+        return semantic.danger.foreground
 
     def _fillColour(self) -> QColor | None:
         """The tier colour at the tint alpha."""
@@ -735,12 +735,13 @@ class SuggestionPill(_PillButton):
 class _WordPillButton(_PillButton):
     """The Word row's revert pill: the click selection's first option.
 
-    Selected, it carries the highlighted outline in the unknown word's
-    underline colour; unselected, the plain grey border (the shape is
-    otherwise unfilled). The selection is exclusive across the Word pill and
-    the suggestion pills; the dialog drives it through
-    :meth:`setSelectedState`, and the colours resolve per paint from the
-    resolved stop, so a palette change repaints at the new stop with no hook.
+    Selected, it carries the highlighted outline in the danger role's
+    foreground (the unknown word's underline colour); unselected, the plain
+    warning-orange border (the shape is otherwise unfilled). The selection
+    is exclusive across the Word pill and the suggestion pills; the dialog
+    drives it through :meth:`setSelectedState`, and the colours resolve per
+    paint from the resolved stop, so a palette change repaints at the new
+    stop with no hook.
     """
 
     def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
@@ -764,9 +765,13 @@ class _WordPillButton(_PillButton):
         self.update()
 
     def _borderColour(self) -> QColor:
-        """The selection's highlight colour, or the plain grey."""
+        """The selection's highlight colour, or the plain warning-orange."""
         theme = resolveTheme(self.palette())
-        return theme.spellUnderline if self._selected else theme.proofread.tokenLocked
+        return (
+            theme.semantic.danger.foreground
+            if self._selected
+            else theme.semantic.warning.foreground
+        )
 
     def _borderWidth(self) -> float:
         """The thickened outline while selected."""
@@ -897,7 +902,7 @@ def _drawSpaceGlyph(
 ) -> None:
     """Draw one space kind's marker glyph centred on *center*.
 
-    The glyphs read at a glance: LOCKED a small grey dot, INSERTED on
+    The glyphs read at a glance: LOCKED a small orange dot, INSERTED on
     (accepted) a green solid vertical line, INSERTED off (rejected) a red
     dashed vertical line. Both inserted bars carry **rounded caps**, and the
     cap's outward reach (``width / 2`` past each endpoint) is compensated by
@@ -917,18 +922,17 @@ def _drawSpaceGlyph(
         width: the glyph's horizontal extent in pixels (unused by the shapes).
         theme: the resolved theme stop the marker colours come from.
     """
-    proofread = theme.proofread
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     if kind is SpaceTokenKind.LOCKED:
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(proofread.tokenLocked)
+        painter.setBrush(theme.semantic.warning.foreground)
         painter.drawEllipse(center, _GLYPH_DOT_RADIUS, _GLYPH_DOT_RADIUS)
     elif on:  # INSERTED, accepted: a green solid line, rounded caps
         # The drawn ends are inset by half the pen width so the round cap's
         # reach lands the bar's visual extent exactly on *height* — the same
         # extent the red bar paints at.
         barWidth = 4.0
-        pen = QPen(proofread.tokenInserted, barWidth)
+        pen = QPen(theme.semantic.success.foreground, barWidth)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         half = max(0.5, (height - barWidth) / 2)
@@ -938,7 +942,7 @@ def _drawSpaceGlyph(
         )
     else:  # INSERTED, rejected: a red dashed line, rounded caps
         barWidth = 2.0
-        pen = QPen(proofread.tokenRejected, barWidth)
+        pen = QPen(theme.semantic.danger.foreground, barWidth)
         pen.setStyle(Qt.PenStyle.DashLine)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -1008,8 +1012,7 @@ class SegmentPreviewWidget(QWidget):
                 is zero-length at its boundary (``start == end``). Each span's
                 ``kind`` drives the marker shape drawn for the gap.
             unknownSpans: the character spans of the unknown words; each gets a
-                wavy spell-check underline in the stop's ``spellUnderline``
-                colour.
+                wavy spell-check underline in the danger role's foreground.
             showSuggested: whether the suggested-space markers draw at all
                 (spec §6.2). ``False`` hides every INSERTED marker for a clean
                 original view — the LOCKED dots still draw.
@@ -1022,7 +1025,7 @@ class SegmentPreviewWidget(QWidget):
         if self._unknownSpans:
             fmt = QTextCharFormat()
             fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.SpellCheckUnderline)
-            fmt.setUnderlineColor(resolveTheme(self.palette()).spellUnderline)
+            fmt.setUnderlineColor(resolveTheme(self.palette()).semantic.danger.foreground)
             for start, end in self._unknownSpans:
                 if start == end or start < 0 or end > len(text):
                     continue
@@ -1291,7 +1294,7 @@ class SegmentPreviewWidget(QWidget):
         # otherwise. Paint-only — the frame draws inside the widget's rect,
         # so the swap never reflows the form.
         if self._acceptedMarker:
-            border = theme.proofread.tokenInserted
+            border = theme.semantic.success.foreground
             thickness = 2
         else:
             border = theme.proofread.previewBorder
@@ -1327,7 +1330,7 @@ class SegmentPreviewWidget(QWidget):
     ) -> None:
         """Draw each gap's space-kind glyph on this layout.
 
-        The glyph reads by the gap's kind and state: LOCKED a grey dot,
+        The glyph reads by the gap's kind and state: LOCKED an orange dot,
         INSERTED on (accepted) a green solid line, INSERTED off (rejected) a
         red dashed line. The inserted marker's state is whether the gap's
         whitespace renders (``start < end``); LOCKED ignores it. While the
@@ -2187,8 +2190,9 @@ class ProofreadSegmentDialog(QDialog):
         """Repaint the Word pill's outline for its selection state.
 
         The Word pill is the selection's first option: selected, it carries
-        the highlighted 2px outline in the unknown word's underline colour;
-        unselected, the plain grey border. The selection is exclusive across
+        the highlighted 2px outline in the danger role's foreground (the
+        unknown word's underline colour); unselected, the plain
+        warning-orange border. The selection is exclusive across
         the Word pill and the suggestion pills. The pill resolves its
         colours per paint from the resolved stop, so a palette change
         repaints at the new stop with no hook.
