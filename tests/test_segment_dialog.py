@@ -1549,7 +1549,14 @@ def testNoOpPaletteChangeLeavesTheDialogUnchanged(app: QApplication) -> None:
     size = dialog.size()
     results = dialog.results()
     gate = _child(dialog, QPushButton, "commitButton").isEnabled()
-    dialog.setPalette(QPalette(dialog.palette()))  # an equal copy — a no-op swap
+    # A Window-role tweak the stop never reads: the palettes differ, so
+    # PaletteChange fires and the retheme path runs — while resolveTheme
+    # (Base lightness only) keeps the stop, so every stylesheet re-applies
+    # identical. A no-op retheme with teeth: an equal copy would early-return
+    # in setPalette and emit nothing, leaving the assertions vacuous.
+    swapped = QPalette(dialog.palette())
+    swapped.setColor(QPalette.ColorRole.Window, QColor(0x12, 0x34, 0x56))
+    dialog.setPalette(swapped)
     assert dialog.size() == size
     assert dialog.results() == results
     assert _child(dialog, QPushButton, "commitButton").isEnabled() == gate

@@ -55,7 +55,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .theme import ProofreadTokens, ThemeTokens, resolveTheme
+from .theme import ThemeTokens, resolveTheme
 
 # ******************************************************************************
 
@@ -466,7 +466,7 @@ class SuggestionPill(QPushButton):
         call, so a palette change that re-refreshes the style repoints the
         tint at the new stop.
         """
-        proofread: ProofreadTokens = resolveTheme(self.palette()).proofread
+        proofread = resolveTheme(self.palette()).proofread
         if self.option.tier == 0:
             colour = proofread.tierExact
         elif self.option.tier == 1:
@@ -485,8 +485,8 @@ class SuggestionPill(QPushButton):
 
 
 # ******************************************************************************
-# Toggle switch (the auto-segmentation control) — Phase 1 first-guess colours,
-# migrating to theme.py tokens in Phase 2.
+# Toggle switch (the auto-segmentation control) — first-guess colours kept as
+# module-level constants: outside the Phase 2 token bundle (a follow-up decision).
 _TOGGLE_WIDTH = 44  # px
 _TOGGLE_HEIGHT = 24  # px
 _TOGGLE_KNOB_MARGIN = 3  # px: the knob's gap from the track's ends
