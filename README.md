@@ -109,8 +109,8 @@ it follows the editor font again. `gutterFont()` returns the effective font
   run-together words, pick suggestions, or learn words into the shared
   dictionary. See [Proofread](#proofread).
 - Unknown words can be learned into the shared dictionary, from the
-  proofreading dialog or the `+ [..]` suggestion row. See
-  [Learn a word](#learn-a-word).
+  proofreading dialog, the `+ [..]` suggestion row, or the context
+  menu's "Add to dictionary" entry. See [Learn a word](#learn-a-word).
 - Select text and press a bracket or quote — it is enveloped with its
   matching pair. See [Auto-wrap](#auto-wrap).
 - Light and dark themes: the document and the suggestion list follow your
@@ -320,7 +320,8 @@ Words the dictionary does not know can be added to it. Inside the
 proofread dialog, "+ Learn Word" teaches the word straight to the
 dictionary — no dialog opens — and substitutes it into the phrase; a
 word that cannot be mapped is refused with inline feedback. Or commit
-the `+ [..]` row in the roman-input suggestion list: that opens the
+the `+ [..]` row in the roman-input suggestion list, or pick "Add to
+dictionary" over an unknown word in the context menu: both open the
 learn dialog, its field holding the word being learned, so OK is live
 at once. A live roman preview sits under it, and OK is enabled only
 while the field holds a mappable word. Accepting
@@ -335,8 +336,9 @@ learned in one editor is known to all of them. Saving it to disk is the
 host application's job: it polls `localDictionary().isModified()` and
 calls `Vocabulary.save` on the shared Vocabulary — PyRaya never writes
 the file. A host can replace the learn dialog with its own through
-`setAddWordHandler` (the `+ [..]` row; the proofread dialog's Learn
-Word always adds directly), and each successful learn emits `wordAdded`:
+`setAddWordHandler` (the `+ [..]` row and the context menu's "Add to
+dictionary" entry; the proofread dialog's Learn Word always adds
+directly), and each successful learn emits `wordAdded`:
 
 ```python
 if editor.localDictionary().isModified():

@@ -99,11 +99,14 @@ into this release version.
   a rebuild), memoized `suggest()` hot paths, per-vocabulary mutation
   deltas instead of full recompiles, and a positive-integer frequency fence
   at `Vocabulary` construction (`qamoos.sym` is fence-clean).
-- The context menu's "Add to dictionary" entry is replaced by "Proofread
-  word" and "Proofread document"; both require spell check enabled, and the
-  document entry appears only while `hasErrors` is true. Learning now goes
-  through the proofreading dialog's Learn action (the built-in
-  `AddWordDialog` still opens from the overlay's `+ [..]` row).
+- The context menu's "Add to dictionary" entry is kept beside the new
+  "Proofread word" / "Proofread document" entries and now shares their
+  gate: it appears only while spell check is enabled and the cursor rests
+  on an unknown word (previously it appeared whenever the word was
+  unknown, regardless of the spell-check flag). It opens the learn
+  dialog (the built-in `AddWordDialog` or a host-installed handler), as
+  does the overlay's `+ [..]` row; the proofreading dialog's Learn
+  action adds straight to the dictionary.
 - `RomanInputEngine.wordSegmentation` is renamed `segmentPhrase` (the
   wrapper over romanalfaz's `segmentWords`); the wrapper is new in this
   cycle and never shipped under the old name, so no released contract
