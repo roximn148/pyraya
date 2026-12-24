@@ -133,6 +133,14 @@ _PairByTrigger: dict[str, WrapPair] = {
 #: Maximum interval between two Esc presses that count as a double tap.
 EscDoubleTapInterval: float = 0.3
 
+#: The character budget of one side of the proofread dialog's Original-field
+#: context snippet: whole neighbouring words are accumulated (with their
+#: separating spaces) until the next would pass this many characters, so a
+#: side reads as roughly two dozen characters of the phrase's surroundings.
+#: A side whose nearest word alone exceeds the budget comes back empty —
+#: the snippet never splits a word.
+_ContextCharBudget: int = 24
+
 
 #: Format characters that may sit inside an Arabic-script word: ZWNJ, ZWJ,
 #: LRM, RLM, and the Arabic letter mark. They are transparent — they
@@ -303,6 +311,92 @@ def wordRuns(text: str) -> Iterator[tuple[int, int]]:
         start, end = _trimJoiners(text, start, index)
         if start < end:
             yield (start, end)
+
+
+def _whitespaceWords(text: str) -> list[tuple[int, int]]:
+    """Every whitespace-delimited run in *text*, as ``(start, end)`` spans.
+
+    The word notion behind the proofread context snippet: a *word* is a
+    maximal run of non-whitespace characters, so the boundary is script
+    agnostic (Urdu, Latin, digits, and punctuation-attached forms all read
+    as one token). Spans are ascending and never overlap.
+
+    Args:
+        text: the text to scan.
+
+    Returns:
+        The runs' spans in ascending order; empty when *text* is blank.
+    """
+    words: list[tuple[int, int]] = []
+    start = -1
+    for index, char in enumerate(text):
+        if char.isspace():
+            if start >= 0:
+                words.append((start, index))
+                start = -1
+        elif start < 0:
+            start = index
+    if start >= 0:
+        words.append((start, len(text)))
+    return words
+
+
+def _contextSide(
+    text: str,
+    spanStart: int,
+    spanEnd: int,
+    *,
+    before: bool,
+    budget: int = _ContextCharBudget,
+) -> str:
+    """One side of a phrase's whole-word context snippet.
+
+    Walks the whitespace-delimited words lying entirely outside
+    ``[spanStart, spanEnd)`` — the ones before it when *before*, the ones
+    after it otherwise — and accumulates them nearest-first until the next
+    whole word (plus its separating space) would pass *budget* characters.
+    The first word alone over budget yields ``""``: the snippet never
+    splits a word, and a neighbour too wide to show is left out entirely.
+
+    The returned string is in **logical** order, ready to concatenate as
+    ``prefix + phrase + postfix`` so the document's bidi layout places the
+    sides correctly: the prefix side is ordered farthest-first (its nearest
+    word sits adjacent to the phrase), the postfix side nearest-first.
+
+    Args:
+        text: the block-local text the span indexes into.
+        spanStart: the phrase span's start offset.
+        spanEnd: the phrase span's end offset (exclusive).
+        before: ``True`` for the side preceding the span, ``False`` for the
+            side following it.
+        budget: the side's character budget (words plus their separators).
+
+    Returns:
+        The logical-order snippet, or ``""`` when no word fits.
+    """
+    words = _whitespaceWords(text)
+    if before:
+        # Entirely before the span; nearest to the span first (largest end).
+        candidates = [(start, end) for start, end in words if end <= spanStart]
+        candidates.sort(key=lambda span: span[1], reverse=True)
+    else:
+        # Entirely after the span; nearest to the span first (smallest start).
+        candidates = [(start, end) for start, end in words if start >= spanEnd]
+        candidates.sort(key=lambda span: span[0])
+    selected: list[str] = []
+    total = 0
+    for start, end in candidates:
+        word = text[start:end]
+        added = len(word) + (1 if selected else 0)  # the word + a separating space
+        if total + added > budget:
+            break
+        selected.append(word)
+        total += added
+    if not selected:
+        return ""
+    # ``selected`` is nearest-first; the prefix side reads farthest-first so
+    # its nearest word stays adjacent to the phrase in logical order.
+    return " ".join(reversed(selected)) if before else " ".join(selected)
 
 
 def _charFormatAt(document: QTextDocument, position: int) -> QTextCharFormat:
@@ -1940,6 +2034,36 @@ class PyRaya(QPlainTextEdit):
         return (start, end, text)
 
     # ==========================================================================
+    def _contextAround(self, start: int, end: int) -> tuple[str, str]:
+        """The ``(prefix, postfix)`` whole-word context snippet around a span.
+
+        Each side accumulates whole neighbouring words from the span's own
+        block up to :data:`_ContextCharBudget` characters, snapped to word
+        boundaries. A word run cannot cross a block, so the snippet stops at
+        the paragraph edge: the words come from this block only, and a span
+        at the block's edge yields ``""`` on that side. The result is plain
+        text — the dialog never sees a document position.
+
+        Args:
+            start: the phrase span's document offset.
+            end: the phrase span's end offset (exclusive).
+
+        Returns:
+            ``(prefix, postfix)`` snippets, either possibly ``""``.
+        """
+        block = self.document().findBlock(start)
+        if not block.isValid():
+            return ("", "")
+        text = block.text()
+        base = block.position()
+        localStart = start - base
+        localEnd = end - base
+        return (
+            _contextSide(text, localStart, localEnd, before=True),
+            _contextSide(text, localStart, localEnd, before=False),
+        )
+
+    # ==========================================================================
     def _proofreadCandidates(self) -> list[tuple[int, int, str]]:
         """Every unknown RomanUrdu word run in the document, in order.
 
@@ -1993,7 +2117,12 @@ class PyRaya(QPlainTextEdit):
         # The dialog's Learn Word adds straight to the dictionary — the
         # learn dialog (and the host handler) never open over the cascade.
         host = EngineProofreadHost(self._ensureEngine(), self._learnWordDirect)
-        dialog = ProofreadSegmentDialog([word for _, _, word in items], host, parent=self)
+        # The dialog never sees document positions, so each phrase's context
+        # snippet is computed here (the widget holds the spans) and passed as
+        # plain text, positionally parallel to the phrases.
+        phrases = [word for _, _, word in items]
+        contexts = [self._contextAround(start, end) for start, end, _ in items]
+        dialog = ProofreadSegmentDialog(phrases, host, parent=self, contexts=contexts)
         dialog.setFont(QFont(self.font()))
         self._activeProofreadDialog = dialog
         try:

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from pyraya import PyRaya, RegionType
+from pyraya.pyraya_widget import _ContextCharBudget, _contextSide, _whitespaceWords
 from pyraya.regions import RegionKindProperty
 from pyraya.roman_input import RomanInputEngine, _sharedEngine
 from pyraya.segment_dialog import ProofreadSegmentDialog, SegmentPreviewWidget, SuggestionOption
@@ -686,3 +687,101 @@ def testEngineHostDegradesGracefullyWhenUnavailable(app: QApplication) -> None:
     assert host.isKnown("کتاب") is False
     assert list(host.suggestions("خلمق")) == []
     assert host.learn("قلم") is False
+
+
+# ******************************************************************************
+def testWhitespaceWordsSplitsOnWhitespaceRuns() -> None:
+    """A word is a maximal run of non-whitespace characters, spans ascending."""
+    assert _whitespaceWords("one two three") == [(0, 3), (4, 7), (8, 13)]
+    # Punctuation-attached forms read as one token; a whitespace run collapses.
+    assert _whitespaceWords("hello,  world!") == [(0, 6), (8, 14)]
+    assert _whitespaceWords("") == []
+    assert _whitespaceWords("   ") == []
+
+
+# ******************************************************************************
+def testContextSideTakesWholeNeighbouringWords() -> None:
+    """The sides accumulate whole words, nearest-first, in logical order."""
+    text = "one two three four five"  # "three" occupies [8, 13)
+    # The prefix side reads farthest-first (its nearest word stays adjacent to
+    # the phrase); the postfix side reads nearest-first.
+    assert _contextSide(text, 8, 13, before=True) == "one two"
+    assert _contextSide(text, 8, 13, before=False) == "four five"
+
+
+# ******************************************************************************
+def testContextSideEmptyAtTheEdges() -> None:
+    """A span at the text's edge has no word on that side."""
+    text = "abc def"
+    assert _contextSide(text, 0, 3, before=True) == ""  # nothing before "abc"
+    assert _contextSide(text, 0, 3, before=False) == "def"
+    assert _contextSide(text, 4, 7, before=True) == "abc"
+    assert _contextSide(text, 4, 7, before=False) == ""  # nothing after "def"
+
+
+# ******************************************************************************
+def testContextSideBudgetStopsAtWholeWords() -> None:
+    """Accumulation stops at the budget; a word is never split or truncated."""
+    text = "aaa bbb ccc ddd"  # "ccc" occupies [8, 11); prefix: "bbb" then "aaa"
+    assert _contextSide(text, 8, 11, before=True, budget=3) == "bbb"  # nearest only
+    assert _contextSide(text, 8, 11, before=True, budget=7) == "aaa bbb"  # both fit
+    # A nearest word that alone exceeds the budget leaves the side empty.
+    assert _contextSide(text, 8, 11, before=True, budget=2) == ""
+
+
+# ******************************************************************************
+def testContextSideDefaultBudgetIsTheModuleConstant() -> None:
+    """The default budget is the module constant; a side never passes it."""
+    assert _ContextCharBudget == 24
+    text = "aa bb cc dd ee ff gg hh"  # "hh" occupies [21, 23)
+    side = _contextSide(text, 21, 23, before=True)
+    assert len(side) <= _ContextCharBudget
+    # Whole words only: every token in the side is an intact source token.
+    source = text.split(" ")
+    assert all(token in source for token in side.split(" "))
+
+
+# ******************************************************************************
+def testContextAroundReadsThePhraseBlockLocally(app: QApplication) -> None:
+    """``_contextAround`` snaps to word boundaries inside the span's block."""
+    widget = PyRaya()
+    widget.setPlainText("one two three four five")
+    assert widget._contextAround(8, 13) == ("one two", "four five")
+
+
+# ******************************************************************************
+def testContextAroundStopsAtParagraphEdges(app: QApplication) -> None:
+    """A word run cannot cross a block: the paragraph-edge side comes back empty."""
+    widget = PyRaya()
+    widget.setPlainText("first line\nsecond line")
+    # "first" starts block 0: the prefix side is empty, the postfix is block-local.
+    assert widget._contextAround(0, 5) == ("", "line")
+    # "line" ends block 0: the postfix side is empty (block 1 is out of reach).
+    assert widget._contextAround(6, 10) == ("first", "")
+
+
+# ******************************************************************************
+def testProofreadDialogReceivesContextsPositionally(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_runProofreadDialog`` passes one context snippet per candidate, in order."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق قلم")  # "خلمق" unknown; "کتاب"/"قلم" its neighbours
+    candidates = widget._proofreadCandidates()
+    captured: list[ProofreadSegmentDialog] = []
+
+    def fakeExec(self: ProofreadSegmentDialog) -> int:
+        captured.append(self)
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
+    widget._proofreadDocument()
+    assert len(captured) == 1
+    dialog = captured[0]
+    # One context per phrase, positionally parallel to the candidates.
+    assert len(dialog._contexts) == len(candidates)
+    contextsByWord = {
+        word: ctx for (_, _, word), ctx in zip(candidates, dialog._contexts, strict=True)
+    }
+    # The unknown word's snippet is its neighbouring words, in logical order.
+    assert contextsByWord["خلمق"] == ("کتاب", "قلم")

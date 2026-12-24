@@ -44,6 +44,10 @@ class ProofreadTokens:
         originalFieldBackground: The read-only Original field's background.
         originalFieldBorder: The read-only Original field's border.
         originalFieldText: The read-only Original field's text ink.
+        originalFieldContextText: The greyed context ink around the Original
+            field's phrase — the surrounding words recede toward the field
+            background (lighter than :attr:`originalFieldText` on the light
+            stop, darker on the dark one) so the phrase reads as the focus.
         previewBackground: The preview's editable-paper background.
         previewBorder: The preview surface's border.
     """
@@ -58,6 +62,7 @@ class ProofreadTokens:
     originalFieldBackground: QColor
     originalFieldBorder: QColor
     originalFieldText: QColor
+    originalFieldContextText: QColor
     previewBackground: QColor
     previewBorder: QColor
 
@@ -154,6 +159,7 @@ LightStop: ThemeTokens = ThemeTokens(
         originalFieldBackground=QColor(0xF0, 0xF0, 0xF0),
         originalFieldBorder=QColor(0xCC, 0xCC, 0xCC),
         originalFieldText=QColor(0x6F, 0x6F, 0x6F),
+        originalFieldContextText=QColor(0xA3, 0xA3, 0xA3),
         previewBackground=QColor(0xFF, 0xFF, 0xFF),
         previewBorder=QColor(0x9E, 0x9E, 0x9E),
     ),
@@ -200,6 +206,7 @@ DarkStop: ThemeTokens = ThemeTokens(
         originalFieldBackground=QColor(0x2B, 0x2B, 0x2B),
         originalFieldBorder=QColor(0x3A, 0x3F, 0x4B),
         originalFieldText=QColor(0x9C, 0xA3, 0xAF),
+        originalFieldContextText=QColor(0x6B, 0x72, 0x80),
         previewBackground=QColor(0xFF, 0xFF, 0xFF),  # editable paper stays white
         previewBorder=QColor(0x6B, 0x72, 0x80),  # mid grey (gutterText hue)
     ),

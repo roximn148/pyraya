@@ -509,6 +509,14 @@ class _OriginalField(QLineEdit):
     phrase's marker lives on the preview panel
     (:meth:`SegmentPreviewWidget.setAcceptedMarker`), not here.
 
+    The field shows the phrase inside a short snippet of its original
+    surroundings (:meth:`setRuns`): the neighbouring words render greyed in
+    the stop's context ink and the phrase in the darker field ink, so the
+    phrase reads as the focus while the modal dialog hides the document. The
+    line is one shaped :class:`QTextDocument` run (the preview's pattern), so
+    the greyed neighbours and the phrase bidi-order correctly; the QLineEdit
+    itself keeps the phrase as its ``.text()``.
+
     The stop resolves from the *parent dialog's* palette: this field masks
     ``Base``, so self-resolution would mispick the stop (its own ``Base`` is
     the token, not the palette role :func:`~pyraya.theme.resolveTheme`
@@ -531,7 +539,83 @@ class _OriginalField(QLineEdit):
         self.setObjectName("originalEdit")
         self.setFrame(False)
         self._applyingPalette = False
+        self._prefix = ""
+        self._phrase = ""
+        self._postfix = ""
+        # The context line is one shaped run — the same QTextDocument pattern
+        # the preview rests on — so the greyed neighbours and the darker
+        # phrase bidi-order as a single RTL line. The QLineEdit's own text
+        # stays the phrase (``.text()`` is the phrase contract); this document
+        # is what paints.
+        self._doc = QTextDocument(self)
+        options = QTextOption(Qt.AlignmentFlag.AlignHCenter)
+        options.setWrapMode(QTextOption.WrapMode.NoWrap)
+        self._doc.setDefaultTextOption(options)
+        self._doc.setDocumentMargin(0.0)
         self._applyThemePalette()
+
+    def setRuns(self, prefix: str, phrase: str, postfix: str) -> None:
+        """Set the three-run Original line: greyed prefix, phrase, greyed postfix.
+
+        The line reads the three runs in logical order, separated by single
+        spaces (an empty side collapses), so the document's bidi layout places
+        the sides around the phrase correctly; the prefix and postfix render in
+        the stop's context ink and the phrase in the field ink. The QLineEdit's
+        own text stays the *phrase* (the ``.text()`` contract), while this
+        three-run line is what paints.
+
+        Args:
+            prefix: the words before the phrase (logical order), ``""`` at a
+                paragraph edge or when no neighbour fits the budget.
+            phrase: the phrase's own text — the field's ``.text()``.
+            postfix: the words after the phrase (logical order), ``""`` at a
+                paragraph edge or when no neighbour fits the budget.
+        """
+        self._prefix = prefix
+        self._phrase = phrase
+        self._postfix = postfix
+        self.setText(phrase)
+        self._rebuildDoc()
+        self.update()
+
+    def _rebuildDoc(self) -> None:
+        """Re-shape the context line and colour its runs from the stop.
+
+        The display line separates the phrase from its context with single
+        spaces (an empty side collapses, so no stray edge space appears); the
+        prefix and postfix runs take the stop's context ink and the phrase run
+        the field ink. The run bounds are computed over the spaced composition,
+        so the colour ranges track the logical offsets exactly.
+        """
+        proofread = resolveTheme(self._stopPalette()).proofread
+        pre, phrase, post = self._prefix, self._phrase, self._postfix
+        full = (pre + " ") if pre else ""
+        full += phrase
+        full += (" " + post) if post else ""
+        preEnd = len(pre)
+        phrStart = preEnd + (1 if pre else 0)
+        phrEnd = phrStart + len(phrase)
+        postStart = phrEnd + (1 if post else 0)
+        self._doc.setDefaultFont(self.font())
+        self._doc.setTextWidth(float(max(1, self.width())))
+        self._doc.setPlainText(full)
+        if pre:
+            self._mergeRange(0, preEnd, proofread.originalFieldContextText)
+        self._mergeRange(phrStart, phrEnd, proofread.originalFieldText)
+        if post:
+            self._mergeRange(postStart, postStart + len(post), proofread.originalFieldContextText)
+        self._doc.size()  # force the layout so block.layout() is ready
+
+    def _mergeRange(self, start: int, end: int, color: QColor) -> None:
+        """Paint *color* over the document's ``[start, end)`` logical range."""
+        if start < 0 or end <= start or end > len(self._doc.toPlainText()):
+            return
+        cursor = QTextCursor(self._doc)
+        cursor.setPosition(start)
+        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        fmt = QTextCharFormat()
+        fmt.setForeground(color)
+        cursor.mergeCharFormat(fmt)
 
     def _stopPalette(self) -> QPalette:
         """The palette the stop resolves from: the parent dialog's.
@@ -561,9 +645,12 @@ class _OriginalField(QLineEdit):
             self.setPalette(palette)
         finally:
             self._applyingPalette = False
+        # The stop changed, so the phrase and context inks ride it too.
+        self._rebuildDoc()
+        self.update()
 
     def changeEvent(self, event: QEvent) -> None:
-        """Re-resolve the scheme when a palette change reaches the field.
+        """Re-resolve the scheme on a palette change; re-shape on a font change.
 
         Args:
             event: The event to handle.
@@ -571,16 +658,50 @@ class _OriginalField(QLineEdit):
         super().changeEvent(event)
         if event.type() == QEvent.Type.PaletteChange and not self._applyingPalette:
             self._applyThemePalette()
+        elif event.type() == QEvent.Type.FontChange:
+            # The run's metrics (and its centring) ride the editor font.
+            self._rebuildDoc()
+            self.update()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        """Refresh the run's centring width when the field resizes.
+
+        Args:
+            event: The resize event.
+        """
+        super().resizeEvent(event)
+        self._doc.setTextWidth(float(max(1, self.width())))
+        self._doc.size()
+        self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        """Draw the field (background + text), then the thin border over its edges.
+        """Draw the recessed surface, the context run, then the thin border.
+
+        The base ``QLineEdit`` paints neither the surface nor the text here:
+        the field is a read-only display surface, so the paint is fully owned
+        — the background is a flat fill of the stop's recessed colour, the
+        three-run line (greyed neighbours, darker phrase) draws centred from
+        the backing document, and the thin border traces the edges. The
+        colours resolve from the parent dialog's stop per paint (the overlay's
+        precedent — no paint hook), so a palette change repoints the surface
+        on the next repaint.
 
         Args:
             event: The paint event.
         """
-        super().paintEvent(event)
         proofread = resolveTheme(self._stopPalette()).proofread
         painter = QPainter(self)
+        painter.fillRect(self.rect(), proofread.originalFieldBackground)
+        block = self._doc.firstBlock()
+        layout = block.layout() if block.isValid() else None
+        if layout is not None:
+            # Horizontal centring rides the document's AlignHCenter; the line
+            # is centred vertically in the field by hand. The pen is a fallback
+            # for any glyph whose run carries no foreground (the separator
+            # spaces), so it rests on the phrase ink rather than a stale colour.
+            painter.setPen(QPen(proofread.originalFieldText))
+            height = layout.boundingRect().height()
+            layout.draw(painter, QPointF(0.0, (self.height() - height) / 2.0))
         painter.setPen(QPen(proofread.originalFieldBorder))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0))
@@ -1353,6 +1474,7 @@ class ProofreadSegmentDialog(QDialog):
         items: Sequence[str],
         host: ProofreadHost | None = None,
         parent: QWidget | None = None,
+        contexts: Sequence[tuple[str, str]] | None = None,
     ) -> None:
         """Build the dialog over *items*.
 
@@ -1365,6 +1487,13 @@ class ProofreadSegmentDialog(QDialog):
                 :class:`MockProofreadHost` (Phase 1's fake parent).
             parent: the optional parent widget. When given, the dialog takes
                 the parent's font at creation (Phase 2's propagation hook).
+            contexts: optional per-phrase ``(prefix, postfix)`` context
+                snippets, positionally parallel to *items* — the words
+                surrounding each phrase in its document, computed by the
+                widget (which holds the spans) and passed as plain text. The
+                Original field greys the snippets around the phrase. A missing
+                or short sequence leaves every side empty (phrase-only, the
+                historic render); each side is independently optional.
         """
         super().__init__(parent)
         self.setWindowTitle("Proofread Text")
@@ -1373,6 +1502,12 @@ class ProofreadSegmentDialog(QDialog):
         self.host: ProofreadHost = host if host is not None else MockProofreadHost()
         self._phraseStates: list[ProofreadPhrase] = [
             self._buildState(original) for original in items
+        ]
+        # Pad (or trim) the context snippets to one per phrase; a missing side
+        # is the empty string, so a short sequence degrades to phrase-only.
+        given = list(contexts) if contexts is not None else []
+        self._contexts: list[tuple[str, str]] = [
+            given[i] if i < len(given) else ("", "") for i in range(len(items))
         ]
         self._currentIndex = 0
         self._unknownRuns: list[tuple[int, int, str]] = []
@@ -1587,10 +1722,11 @@ class ProofreadSegmentDialog(QDialog):
                 self._applySwitchToGaps(state, self._autoSegCheck.isChecked())
             self._deriveWordList(state)
             self._phraseCounterLabel.setText(f"Document Phrase {self._currentIndex + 1} of {count}")
-            self._originalEdit.setText(state.original)
+            prefix, postfix = self._contexts[self._currentIndex]
+            self._originalEdit.setRuns(prefix, state.original, postfix)
         else:
             self._phraseCounterLabel.setText("Document Phrase 0 of 0")
-            self._originalEdit.setText("")
+            self._originalEdit.setRuns("", "", "")
         self._navPrev.setEnabled(self._currentIndex > 0)
         self._navNext.setEnabled(self._currentIndex < count - 1)
         self._rederive()

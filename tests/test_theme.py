@@ -165,6 +165,12 @@ def testLightStopProofreadTokensMatchThePhase1Palette(app: QApplication) -> None
     assert proofread.originalFieldBackground == QColor(0xF0, 0xF0, 0xF0)
     assert proofread.originalFieldBorder == QColor(0xCC, 0xCC, 0xCC)
     assert proofread.originalFieldText == QColor(0x6F, 0x6F, 0x6F)
+    # The context ink recedes toward the light background — lighter than the
+    # phrase ink, so the phrase reads as the focus.
+    assert proofread.originalFieldContextText == QColor(0xA3, 0xA3, 0xA3)
+    assert proofread.originalFieldContextText.lightnessF() > (
+        proofread.originalFieldText.lightnessF()
+    )
     assert proofread.previewBackground == QColor(0xFF, 0xFF, 0xFF)
     assert proofread.previewBorder == QColor(0x9E, 0x9E, 0x9E)
 
@@ -183,6 +189,12 @@ def testDarkStopProofreadTokensHoldTheFirstGuesses(app: QApplication) -> None:
     assert proofread.originalFieldBackground == QColor(0x2B, 0x2B, 0x2B)
     assert proofread.originalFieldBorder == QColor(0x3A, 0x3F, 0x4B)
     assert proofread.originalFieldText == QColor(0x9C, 0xA3, 0xAF)
+    # The context ink recedes toward the dark background — darker than the
+    # phrase ink, so the phrase reads as the focus.
+    assert proofread.originalFieldContextText == QColor(0x6B, 0x72, 0x80)
+    assert proofread.originalFieldContextText.lightnessF() < (
+        proofread.originalFieldText.lightnessF()
+    )
     assert proofread.previewBackground == QColor(0xFF, 0xFF, 0xFF)  # editable paper stays white
     assert proofread.previewBorder == QColor(0x6B, 0x72, 0x80)  # mid grey (gutterText hue)
 

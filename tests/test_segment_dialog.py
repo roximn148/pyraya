@@ -22,6 +22,7 @@ from PySide6.QtGui import (
     QPalette,
     QTextCharFormat,
     QTextCursor,
+    QTextDocument,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
@@ -47,6 +48,7 @@ from pyraya.segment_dialog import (
     SuggestionPill,
     ToggleSwitch,
     _drawSpaceGlyph,
+    _OriginalField,
     alignTokens,
     gapRenders,
     previewText,
@@ -719,9 +721,13 @@ def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
 
 
 # ******************************************************************************
-def _dialog(items: list[str], host: ProofreadHost | None = None) -> ProofreadSegmentDialog:
+def _dialog(
+    items: list[str],
+    host: ProofreadHost | None = None,
+    contexts: Sequence[tuple[str, str]] | None = None,
+) -> ProofreadSegmentDialog:
     """Build a segment dialog over the mock host (house helper pattern)."""
-    return ProofreadSegmentDialog(items, host)
+    return ProofreadSegmentDialog(items, host, contexts=contexts)
 
 
 SAMPLE: list[str] = ["dogsbark loudly", "e mail", "run fox"]
@@ -765,6 +771,123 @@ def testOriginalEditShowsThePhraseVerbatim(app: QApplication) -> None:
     assert original.text() == "dogsbark loudly"
     _child(dialog, QPushButton, "navNext").click()
     assert original.text() == "e mail"
+
+
+# ******************************************************************************
+def _foregroundAt(doc: QTextDocument, index: int) -> QColor:
+    """The foreground of the character at logical *index* in *doc*.
+
+    ``QTextCursor.charFormat()`` reports the format of the character *before*
+    the cursor, so the cursor sits one offset past the target.
+    """
+    cursor = QTextCursor(doc)
+    cursor.setPosition(index + 1)
+    return cursor.charFormat().foreground().color()
+
+
+def _rgbTriplet(color: QColor) -> tuple[int, int, int]:
+    """The RGB components of *color* (alpha dropped, for comparison)."""
+    return (color.red(), color.green(), color.blue())
+
+
+# ******************************************************************************
+def testOriginalFieldContextRunsCarryTheThemeInks(app: QApplication) -> None:
+    """The context line is three runs: greyed neighbours, darker phrase.
+
+    The prefix and postfix render in the stop's context ink and the phrase in
+    the field ink, so the phrase reads as the focus. The line is one logical
+    string — the phrase separated from its context by single spaces — so the
+    document's bidi layout places the sides around the phrase.
+    """
+    prefix, phrase, postfix = "the quick", "fox", "brown jumps"
+    dialog = _dialog([phrase], contexts=[(prefix, postfix)])
+    dialog.show()
+    app.processEvents()
+    field = _child(dialog, _OriginalField, "originalEdit")
+    doc = field._doc
+    proofread = LightStop.proofread
+    # The logical line separates the phrase from its context with spaces.
+    assert doc.toPlainText() == f"{prefix} {phrase} {postfix}"
+    contextRgb = _rgbTriplet(proofread.originalFieldContextText)
+    phraseRgb = _rgbTriplet(proofread.originalFieldText)
+    # The neighbours are greyed ... ('t' of the prefix, 'b' of the postfix).
+    assert _rgbTriplet(_foregroundAt(doc, 0)) == contextRgb
+    assert _rgbTriplet(_foregroundAt(doc, len(prefix) + len(phrase) + 2)) == contextRgb
+    # ... and the phrase is the darker field ink ('f' of the phrase).
+    assert _rgbTriplet(_foregroundAt(doc, len(prefix) + 1)) == phraseRgb
+
+
+# ******************************************************************************
+def testOriginalFieldPaintsTheContextLine(app: QApplication) -> None:
+    """The grabbed field shows both inks: the greyed context and the phrase."""
+    prefix, phrase, postfix = "alpha", "beta", "gamma"
+    dialog = _dialog([phrase], contexts=[(prefix, postfix)])
+    dialog.show()
+    app.processEvents()
+    field = _child(dialog, QLineEdit, "originalEdit")
+    image = field.grab().toImage()
+    proofread = LightStop.proofread
+    # The phrase ink and the context ink both leave pixels ...
+    assert _hasColorNear(image, proofread.originalFieldText)
+    assert _hasColorNear(image, proofread.originalFieldContextText, tolerance=40)
+    # ... on the recessed background, with the thin border.
+    assert _hasColorNear(image, proofread.originalFieldBackground, tolerance=24)
+    assert _hasColorNear(image, proofread.originalFieldBorder)
+
+
+# ******************************************************************************
+def testOriginalFieldStaysPhraseOnlyWithoutContext(app: QApplication) -> None:
+    """No context means the historic phrase-only render: the line is the phrase."""
+    dialog = _dialog(["dogsbark loudly"])  # no contexts
+    dialog.show()
+    app.processEvents()
+    field = _child(dialog, _OriginalField, "originalEdit")
+    assert field.text() == "dogsbark loudly"
+    assert field._doc.toPlainText() == "dogsbark loudly"
+    # The phrase still paints.
+    assert _hasColorNear(field.grab().toImage(), LightStop.proofread.originalFieldText)
+
+
+# ******************************************************************************
+def testOriginalFieldTextAndAlignmentSurviveContext(app: QApplication) -> None:
+    """The ``.text()``/centre pins hold with context: the text stays the phrase."""
+    dialog = _dialog(["fox"], contexts=[("the quick", "brown jumps")])
+    dialog.show()
+    app.processEvents()
+    field = _child(dialog, QLineEdit, "originalEdit")
+    assert field.text() == "fox"  # the .text() contract is the phrase, not the line
+    assert field.alignment() & Qt.AlignmentFlag.AlignHCenter
+    assert field.isReadOnly() is True
+
+
+# ******************************************************************************
+def testDialogContextsDegradeToPhraseOnlyWhenShort(app: QApplication) -> None:
+    """A context sequence shorter than the phrases pads the missing sides empty."""
+    dialog = _dialog(["aaa", "bbb", "ccc"], contexts=[("pre", "post")])
+    assert dialog._contexts == [("pre", "post"), ("", ""), ("", "")]
+    # The first phrase shows its context; the rest stay phrase-only.
+    field = _child(dialog, _OriginalField, "originalEdit")
+    assert field._doc.toPlainText() == "pre aaa post"
+    _child(dialog, QPushButton, "navNext").click()
+    assert field.text() == "bbb"
+    assert field._doc.toPlainText() == "bbb"
+
+
+# ******************************************************************************
+def testOriginalFieldContextFollowsNavigation(app: QApplication) -> None:
+    """Each phrase's context renders as navigation moves through the phrases."""
+    dialog = _dialog(
+        ["alpha", "beta", "gamma"],
+        contexts=[("one", "two"), ("three", "four"), ("five", "six")],
+    )
+    dialog.show()
+    app.processEvents()
+    field = _child(dialog, _OriginalField, "originalEdit")
+    assert field._doc.toPlainText() == "one alpha two"
+    _child(dialog, QPushButton, "navNext").click()
+    assert field._doc.toPlainText() == "three beta four"
+    _child(dialog, QPushButton, "navPrev").click()
+    assert field._doc.toPlainText() == "one alpha two"
 
 
 # ******************************************************************************
