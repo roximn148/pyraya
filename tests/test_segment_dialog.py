@@ -868,6 +868,17 @@ def testSuggestionRowReservesItsHeightAgainstReflow(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testWordRowReservesItsHeightAgainstReflow(app: QApplication) -> None:
+    """The Word row reserves the highlighted pill's height, so the click-
+    selection outline growing does not reflow the form below it."""
+    dialog = _dialog(SAMPLE)
+    row = _child(dialog, QWidget, "wordRow")
+    wordPill = _child(dialog, QPushButton, "wordRevertButton")
+    wordPill.click()  # select: the 2px outline makes the pill taller
+    assert row.minimumHeight() >= wordPill.sizeHint().height()
+
+
+# ******************************************************************************
 def testPillAppliesImmediatelySeedsBoxAndTicks(app: QApplication) -> None:
     """A pill click applies at once, seeds the box, keeps its tick, and leaves the row."""
     dialog = _dialog(SAMPLE)  # 'bark' unknown; suggestions bark/barked/barge

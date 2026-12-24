@@ -435,6 +435,23 @@ def tierColor(tier: int) -> QColor:
 
 
 # ******************************************************************************
+def _wordRevertStyleSheet(selected: bool) -> str:
+    """The Word pill's stylesheet for its selection state.
+
+    Args:
+        selected: whether the pill carries the click selection.
+
+    Returns:
+        The stylesheet string: the highlighted 2px outline in the unknown
+        word's underline colour when selected, the plain grey border
+        otherwise.
+    """
+    colour = _PALETTE.unknownUnderline if selected else _PALETTE.tokenLocked
+    width = 2 if selected else 1
+    return f"border: {width}px solid {colour.name()}; border-radius: 9px; padding: 3px 10px;"
+
+
+# ******************************************************************************
 class SuggestionPill(QPushButton):
     """A checkable, tier-coloured suggestion pill.
 
@@ -1371,11 +1388,19 @@ class ProofreadSegmentDialog(QDialog):
         # the suggestion pills and carries the highlighted outline while it is
         # selected (:meth:`_refreshWordRevertStyle`).
         wordField = QWidget(self._unknownGroup)
+        wordField.setObjectName("wordRow")
         wordFieldLayout = QHBoxLayout(wordField)
         wordFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._wordRevertButton = QPushButton("", self._unknownGroup)
         self._wordRevertButton.setObjectName("wordRevertButton")
         self._refreshWordRevertStyle()
+        # Reserve the row's height so the highlighted pill's growth does not
+        # reflow the form: the probe measures the highlighted state, and the
+        # font is fixed at creation (Phase 1).
+        probe = QPushButton("")
+        probe.setStyleSheet(_wordRevertStyleSheet(True))
+        wordField.setMinimumHeight(probe.sizeHint().height())
+        probe.deleteLater()
         self._wordRevertButton.clicked.connect(self._onWordRevert)
         wordFieldLayout.addWidget(self._wordRevertButton)
         wordFieldLayout.addStretch()
@@ -1644,13 +1669,7 @@ class ProofreadSegmentDialog(QDialog):
         unselected, the plain grey border. The selection is exclusive across
         the Word pill and the suggestion pills.
         """
-        if self._wordPillSelected:
-            border = f"2px solid {_PALETTE.unknownUnderline.name()}"
-        else:
-            border = f"1px solid {_PALETTE.tokenLocked.name()}"
-        self._wordRevertButton.setStyleSheet(
-            f"border: {border}; border-radius: 9px; padding: 3px 10px;"
-        )
+        self._wordRevertButton.setStyleSheet(_wordRevertStyleSheet(self._wordPillSelected))
 
     def _pills(self) -> list[SuggestionPill]:
         """The suggestion pills currently in the row, in row order."""
