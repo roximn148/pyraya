@@ -394,10 +394,11 @@ always reachable (it is gated on the queue, §6.5), never on review progress.
   queue. It stays **enabled** even when the phrase is already accepted
   (re-pressing re-finalises and advances). It does **not** commit text —
   changes flow through "Commit All". While the shown phrase is accepted, the
-  read-only **Original Text** field carries a 2px accepted-green outline (the
-  accepted-marker colour) — the phrase's at-a-glance accepted marker while
-  cycling; the outline clears with the flag (Reset), and the field's height is
-  reserved so the outline never reflows the form.
+  preview panel carries the accepted marker — its border becomes the 2px
+  accepted green (the accepted-marker colour), the phrase's at-a-glance
+  accepted marker while cycling; it clears with the flag (Reset). The swap is
+  paint-only (the frame draws inside the panel), so it never reflows the form;
+  the Original Text field's outline stays fixed (the plain read-only scheme).
 - **Reset Phrase** restores the current phrase's initial states — tokens back
   to their suggested defaults, substitutions cleared, review inputs reset —
   sets `accepted = False`, and flips the global switch back **ON**.
@@ -443,8 +444,8 @@ Top-to-bottom layout (the sketch is LTR for the mock — everything flips with o
 | Region | Widget / class | Notes |
 |---|---|---|
 | Nav bar | `QLabel` counter + two `QPushButton`s | phrase prev/next; end-stop disables at each end |
-| Original | read-only `QLineEdit` | the phrase's original text verbatim; styled as a recessed read-only surface per the reference (grey-tinted background, thin light border, grey text) — the accepted green outline swaps the border over a reserved height |
-| Preview | `SegmentPreviewWidget` | one shaped text run; wavy underline on unknown words — see below; painted as an editable white panel with a visible border (the reference's editable-surface scheme) |
+| Original | read-only `QLineEdit` | the phrase's original text verbatim; styled as a recessed read-only surface per the reference (grey-tinted background, thin light border, grey text); its outline is fixed |
+| Preview | `SegmentPreviewWidget` | one shaped text run; wavy underline on unknown words — see below; painted as an editable white panel with a visible border (the reference's editable-surface scheme); while the phrase is accepted the border becomes the 2px accepted green (the accepted marker) |
 | Auto-seg | `ToggleSwitch` | global; **primary source of truth** (not derived); default ON; snaps the current phrase's INSERTED gaps on click — accepted phrase included (§6.2) |
 | Legend | three swatch `QLabel`s | static; grey dot (locked original space) / green line (accepted space) / red line (rejected space) |
 | Spell Check group | `QGroupBox` ("2. Spell Check") | holds the word row, suggestions, Manual Edit, Accept Phrase |
@@ -585,9 +586,9 @@ synthetic phrases. Pinned:
 11. **Accepted flag** — "Accept Phrase" sets `accepted`, advances to the next
     phrase, stays enabled when already accepted; leaving an unaccepted phrase
     discards its changes; leaving/entering an accepted phrase keeps them.
-    While the shown phrase is accepted, the Original Text field carries a 2px
-    accepted-green outline (cleared with the flag); the field's height is
-    reserved so the outline never reflows the form.
+    While the shown phrase is accepted, the preview panel's border becomes the
+    2px accepted green (cleared with the flag); the swap is paint-only and
+    never reflows the form, and the Original Text field's outline stays fixed.
 12. **Reset Phrase** — restores the phrase's initial states (tokens at their
     suggested defaults, substitutions cleared), sets `accepted = False`, and
     flips the global switch back ON.
