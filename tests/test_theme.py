@@ -75,7 +75,7 @@ def testDarkStopHoldsTheDarkPalette(app: QApplication) -> None:
     assert DarkStop.arabicDigits == QColor("#FBBF24")
     assert DarkStop.latin == QColor("#60A5FA")
     assert DarkStop.asciiDigits == QColor("#A78BFA")
-    assert DarkStop.punctuation == QColor("#2E6B2E")
+    assert DarkStop.punctuation == QColor("#4ADE80")
     assert DarkStop.whitespace == QColor("#3A4159")
     assert DarkStop.regionTint == QColor(0x60, 0xA5, 0xFA, 30)
     assert DarkStop.selectedAlpha == 90
