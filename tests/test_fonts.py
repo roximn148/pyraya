@@ -308,7 +308,9 @@ def testParentAndApplicationFontsDoNotPropagate(app: QApplication) -> None:
 
 # ******************************************************************************
 def testLearnDialogGetsTheEditorFontAtCreation(app: QApplication, monkeypatch) -> None:
-    """The built-in learn dialog is created with the current editor font."""
+    """The built-in learn dialog's content surfaces take the editor font at
+    creation — the widget pushes it (the dialog is parentless, so it cannot
+    capture the editor font itself); the chrome keeps the app font."""
     widget = PyRaya()
     assert widget.setFont(_sizedFont(widget.font(), 26.0)) is True
     captured: list[AddWordDialog] = []
@@ -322,16 +324,19 @@ def testLearnDialogGetsTheEditorFontAtCreation(app: QApplication, monkeypatch) -
     assert widget._learnDialog("khos") is None
 
     dialog = captured[0]
-    assert dialog.font().family() == widget.font().family()
-    assert dialog.font().pointSizeF() == 26.0
-    # The dialog's children carry no explicit font: they follow its cascade.
+    app_size = QApplication.font().pointSizeF()
+    # The content surfaces (the word field, the roman preview) carry the
+    # editor font (26), pushed at creation.
     assert dialog._field.font().pointSizeF() == 26.0
     assert dialog._preview.font().pointSizeF() == 26.0
+    # The chrome (the OK/Cancel box) keeps the app font — the dialog's base.
+    assert dialog._buttons.font().pointSizeF() == app_size
 
 
 # ******************************************************************************
 def testOpenLearnDialogFollowsALiveFontChange(app: QApplication, monkeypatch) -> None:
-    """A font change while the learn dialog is open reaches the open dialog."""
+    """A font change while the learn dialog is open reaches the open dialog's
+    content surfaces; the chrome (and the dialog's base) keep the app font."""
     widget = PyRaya()
     captured: list[AddWordDialog] = []
 
@@ -339,6 +344,12 @@ def testOpenLearnDialogFollowsALiveFontChange(app: QApplication, monkeypatch) ->
         captured.append(self)
         # The host changes the editor font while the modal loop runs.
         assert widget.setFont(_sizedFont(widget.font(), 40.0)) is True
+        app_size = QApplication.font().pointSizeF()
+        # The content surfaces follow the editor font (40) through the push.
+        assert self._field.font().pointSizeF() == 40.0
+        # The dialog's base (the chrome's source) keeps the app font.
+        assert self.font().pointSizeF() == app_size
+        assert self._buttons.font().pointSizeF() == app_size
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(AddWordDialog, "exec", fakeExec)
@@ -346,5 +357,4 @@ def testOpenLearnDialogFollowsALiveFontChange(app: QApplication, monkeypatch) ->
     assert widget._learnDialog("khos") is None
 
     dialog = captured[0]
-    assert dialog.font().pointSizeF() == 40.0
     assert dialog._field.font().pointSizeF() == 40.0

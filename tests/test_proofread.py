@@ -555,7 +555,8 @@ def testProofreadLearnLandsTheBoxTextDirectly(
 def testProofreadDialogGetsEditorFontAtCreation(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The PyRaya-owned proofread dialog is created with the editor font."""
+    """The proofread dialog's content surfaces take the editor font at
+    creation (captured from the parent); the chrome takes the app font."""
     widget = PyRaya()
     assert widget.setFont(_sizedFont(widget.font(), 26.0)) is True
     widget.setPlainText("کتاب خلمق")
@@ -568,28 +569,31 @@ def testProofreadDialogGetsEditorFontAtCreation(
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)
     widget._proofreadDocument()
     dialog = captured[0]
-    # The dialog takes the parent's font at construction (parent=self).
-    assert dialog.font() == widget.font()
+    app_size = QApplication.font().pointSize()
+    # The content surfaces carry the editor font (26), captured from the parent.
+    assert _child(dialog, QLineEdit, "manualEdit").font().pointSizeF() == 26.0
+    assert _child(dialog, QLineEdit, "originalEdit").font().pointSizeF() == 26.0
+    # The chrome keeps the app font (the dialog's base).
+    assert _child(dialog, QPushButton, "cancelButton").font().pointSize() == app_size
 
 
 # ******************************************************************************
 def testOpenProofreadDialogFollowsALiveFontChange(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A setFont during the modal loop reaches the open proofread dialog."""
+    """A live editor font change reaches the open dialog's content surfaces;
+    the chrome (and the dialog's base) keep the app font."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
 
     def fakeExec(self: ProofreadSegmentDialog) -> int:
         assert widget.setFont(_sizedFont(widget.font(), 40.0)) is True
-        assert self.font().pointSizeF() == 40.0
-        # The Manual Edit box (no stylesheet) follows the parent's cascade.
+        app_size = QApplication.font().pointSize()
+        # The content surfaces follow the editor font (40) through the push.
         assert _child(self, QLineEdit, "manualEdit").font().pointSizeF() == 40.0
-        # The dialog's FontChange branch pushes the font into the
-        # stylesheet-carrying widgets (Original field, Word pill, pills):
-        # Qt excludes them from the parent's cascade, and the old dialog —
-        # zero stylesheet handling — never needed the push.
         assert _child(self, QLineEdit, "originalEdit").font().pointSizeF() == 40.0
+        # The dialog's base (the chrome's source) keeps the app font.
+        assert self.font().pointSize() == app_size
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadSegmentDialog, "exec", fakeExec)

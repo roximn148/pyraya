@@ -44,6 +44,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QDialog,
     QFormLayout,
     QGroupBox,
@@ -395,12 +396,14 @@ class _PillButton(QPushButton):
     The rounded shape (optional tint fill + border), the centred text, and
     the state-independent size hint live here; the subclasses resolve the
     fill and border from the theme per paint. Every colour comes from the
-    resolved stop at paint time and the font rides Qt's natural cascade —
-    with no stylesheet on the widget there is no ``WA_StyleSheet``
-    exclusion (probed on Qt 6.12), so a palette change repaints (equal-value
-    swaps are silent) and a font change cascades on its own. The size hint
-    reserves the widest border state in every state, so a selection state
-    change never reflows the row.
+    resolved stop at paint time, and with no stylesheet on the widget there
+    is no ``WA_StyleSheet`` exclusion (probed on Qt 6.12), so a palette
+    change repaints (equal-value swaps are silent). Fonts follow the
+    dialog's split: the chrome subclasses inherit the app/UI base, while
+    the content pills carry an explicit editor font (assigned at creation
+    and re-pushed by :meth:`ProofreadSegmentDialog.applyEditorFont`). The
+    size hint reserves the widest border state in every state, so a
+    selection state change never reflows the row.
     """
 
     def _fillColour(self) -> QColor | None:
@@ -1476,9 +1479,12 @@ class ProofreadSegmentDialog(QDialog):
     absolute-left alignment so script text lands physically left, the
     Original Text field centers its text, and the Accept Phrase button
     rides the Segmentation group's legend row — whose text renders at
-    :data:`_LEGEND_FONT_SCALE` of the dialog font. The dialog takes the
-    editor font at creation (a parent's font when given) so Phase 2's font
-    propagation hook keeps working; nothing hard-codes a font.
+    :data:`_LEGEND_FONT_SCALE` of the app/UI font. The dialog splits its
+    fonts: the base font is the app/UI font (every chrome widget inherits
+    it), and the content surfaces — the preview, the Original field, the
+    pills, the Manual Edit box — carry an explicit editor font, captured
+    from the parent at creation and re-pushed by :meth:`applyEditorFont`
+    on live editor font changes; nothing hard-codes a font.
     """
 
     def __init__(
@@ -1497,8 +1503,10 @@ class ProofreadSegmentDialog(QDialog):
                 disabled.
             host: the separation-plane instance, required — the dialog
                 reviews through it (splitting, lookups, suggestions, learn).
-            parent: the optional parent widget. When given, the dialog takes
-                the parent's font at creation (Phase 2's propagation hook).
+            parent: the optional parent widget — the editor. When given,
+                the dialog captures the parent's font for its content
+                surfaces (the chrome takes the app font); parentless, the
+                content falls back to the app font too.
             contexts: optional per-phrase ``(prefix, postfix)`` context
                 snippets, positionally parallel to *items* — the words
                 surrounding each phrase in its document, computed by the
@@ -1509,8 +1517,18 @@ class ProofreadSegmentDialog(QDialog):
         """
         super().__init__(parent)
         self.setWindowTitle("Proofread Text")
-        if parent is not None:
-            self.setFont(parent.font())
+        # Font split: the dialog's base font is the app/UI font — every
+        # chrome widget (the labels, the buttons, the legend, the toggle)
+        # inherits it — while the content surfaces (the preview, the
+        # Original field, the Word revert pill, the suggestion pills, the
+        # Manual Edit box) carry an explicit editor font instead: captured
+        # from the parent (the editor) at creation — the app font when
+        # parentless — and re-pushed by :meth:`applyEditorFont` on live
+        # editor font changes. An explicit font on a child survives the
+        # parent's font propagation (probed on Qt 6.12), which is the
+        # mechanism the split rides.
+        self._editorFont = parent.font() if parent is not None else QApplication.font()
+        self.setFont(QApplication.font())
         self.host = host
         self._phraseStates: list[ProofreadPhrase] = [
             self._buildState(original) for original in items
@@ -1561,9 +1579,9 @@ class ProofreadSegmentDialog(QDialog):
 
     def _applyLegendFonts(self) -> None:
         """Scale the legend's text labels to :data:`_LEGEND_FONT_SCALE` of the
-        dialog's font.
+        dialog's app/UI font (its base — the chrome's source).
 
-        The point size rides the dialog font with a pixel-size fallback for
+        The point size rides the base font with a pixel-size fallback for
         pixel-based fonts (the preview's ``_renderFont`` idiom). An explicit
         font on a child survives the parent's propagation, so the re-scale
         runs here — called at build and on every ``FontChange``.
@@ -1576,6 +1594,28 @@ class ProofreadSegmentDialog(QDialog):
             elif base.pixelSize() > 0:
                 scaled.setPixelSize(max(1, round(base.pixelSize() * _LEGEND_FONT_SCALE)))
             label.setFont(scaled)
+
+    def applyEditorFont(self, font: QFont) -> None:
+        """Push the editor font into the content surfaces.
+
+        The font split: the dialog's base font is the app/UI font (the
+        chrome inherits it), and the content surfaces — the preview, the
+        Original field, the Word revert pill, every suggestion pill, and
+        the Manual Edit box — carry an explicit editor font instead. The
+        widget calls this on every live editor font change; at creation the
+        constructor assigns the captured font widget-by-widget instead, so
+        the row-height reservations measure against it.
+
+        Args:
+            font: The editor's font to apply to the content surfaces.
+        """
+        self._editorFont = QFont(font)
+        self._preview.setFont(self._editorFont)
+        self._originalEdit.setFont(self._editorFont)
+        self._wordRevertButton.setFont(self._editorFont)
+        self._manualEdit.setFont(self._editorFont)
+        for pill in self._pills():
+            pill.setFont(self._editorFont)
 
     # ------------------------------------------------------------------ state
 
@@ -1634,6 +1674,9 @@ class ProofreadSegmentDialog(QDialog):
         originalSection.addWidget(QLabel("Original Text:", self))
         self._originalEdit = _OriginalField(self)
         self._originalEdit.setReadOnly(True)
+        # A content surface: the explicit editor font (the field's own
+        # FontChange handler re-shapes the run with its metrics).
+        self._originalEdit.setFont(self._editorFont)
         # Centered reads RTL/LTR agnostic, like the preview's run.
         self._originalEdit.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         # The read-only surface scheme per the reference: a grey-tinted
@@ -1668,14 +1711,17 @@ class ProofreadSegmentDialog(QDialog):
         segLayout.addLayout(previewRow)
 
         # Preview: the one shaped text run (takes the extra vertical space).
+        # A content surface: the explicit editor font (the labels and the
+        # toggle on this row are chrome — they keep the base).
         self._preview = SegmentPreviewWidget(self._segmentGroup)
+        self._preview.setFont(self._editorFont)
         segLayout.addWidget(self._preview, 1)
 
         # Legend: one short line — a "Spaces:" prefix, then each word keeps its
         # own glyph marker (the shapes the preview paints over the gaps) —
         # with the Accept Phrase button riding the row's right end (a spacer
         # between). The legend's text renders at _LEGEND_FONT_SCALE of the
-        # dialog font.
+        # app/UI font (the dialog's base).
         legendRow = QHBoxLayout()
         self._legendLabels: list[QLabel] = []
         prefix = QLabel("Spaces:", self._segmentGroup)
@@ -1911,11 +1957,15 @@ class ProofreadSegmentDialog(QDialog):
         wordFieldLayout = QHBoxLayout(wordField)
         wordFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._wordRevertButton = _WordPillButton("", self._unknownGroup)
+        # A content surface: the explicit editor font, assigned before the
+        # row-height reservation below measures the pill's size hint.
+        self._wordRevertButton.setFont(self._editorFont)
         self._refreshWordRevertStyle()
         # Reserve the row's height so the highlighted pill's growth does not
         # reflow the form: the pill's size hint is state-independent (it
         # reserves the 2px selected border in every state), so one
-        # measurement holds, and the font is fixed at creation (Phase 1).
+        # measurement holds — measured against the content font assigned
+        # above.
         wordField.setMinimumHeight(self._wordRevertButton.sizeHint().height())
         self._wordRevertButton.clicked.connect(self._onWordRevert)
         wordFieldLayout.addWidget(self._wordRevertButton)
@@ -1944,9 +1994,11 @@ class ProofreadSegmentDialog(QDialog):
         # Reserve the row's height so it never reflows the form: an empty row
         # (no unknown words, a word with no suggestions) would otherwise
         # collapse below the pills. The probe's size hint reserves the widest
-        # border state in every state, and the font is fixed at creation
-        # (Phase 1), so one measurement holds for the dialog's life.
+        # border state in every state, measured against the editor font the
+        # real pills carry (assigned at creation and by
+        # :meth:`applyEditorFont`), so one measurement holds.
         probe = SuggestionPill(SuggestionOption("", 0))
+        probe.setFont(self._editorFont)
         self._pillRow.setMinimumHeight(probe.sizeHint().height())
         probe.deleteLater()
         groupLayout.addRow(QLabel("Suggestion(s):", self._unknownGroup), self._pillRow)
@@ -1959,6 +2011,9 @@ class ProofreadSegmentDialog(QDialog):
         manualFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._manualEdit = QLineEdit(self._unknownGroup)
         self._manualEdit.setObjectName("manualEdit")
+        # A content surface: the explicit editor font (the box types the
+        # reviewed word — Urdu or roman — in the editor's font).
+        self._manualEdit.setFont(self._editorFont)
         # Absolute-left alignment: the alignment ignores the paragraph's
         # direction, so pure Urdu content — which Qt would otherwise mirror
         # to the right edge of the LTR field (an RTL paragraph placed with
@@ -2220,6 +2275,9 @@ class ProofreadSegmentDialog(QDialog):
             return
         for option in self.host.suggestions(word):
             pill = SuggestionPill(option, self._pillRow)
+            # A content surface: the explicit editor font — the same font
+            # the probe measured the row reservation against.
+            pill.setFont(self._editorFont)
             # Insert before the trailing stretch so the pills stay compact
             # (the stretch must remain the row's last item); under the
             # group's LTR the first pill lands leftmost.

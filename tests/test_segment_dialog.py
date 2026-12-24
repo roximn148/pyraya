@@ -1031,10 +1031,12 @@ def testPhraseStatePersistsAcrossNavigation(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testDialogFontPropagatesToThePreview(app: QApplication) -> None:
-    """Pin 12 at the dialog level: the dialog's font reaches the preview widget."""
+def testEditorFontPropagatesToThePreview(app: QApplication) -> None:
+    """Pin 12 at the dialog level: the editor font reaches the preview — a
+    content surface — through ``applyEditorFont``. The chrome keeps the app
+    font (pinned by ``testApplyEditorFontReachesContentNotChrome``)."""
     dialog = _dialog(SAMPLE)
-    dialog.setFont(QFont("Arial", 16))
+    dialog.applyEditorFont(QFont("Arial", 16))
     preview = _child(dialog, SegmentPreviewWidget, "segmentPreview")
     assert preview.font().pointSize() == 16
 
@@ -2239,32 +2241,37 @@ def testAcceptedMarkerGreenFollowsThePalette(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testDialogFontChangeReachesThePaintedWidgets(app: QApplication) -> None:
-    """A live setFont cascades to every widget through Qt's natural propagation.
+def testApplyEditorFontReachesContentNotChrome(app: QApplication) -> None:
+    """``applyEditorFont`` carries the editor font into the content surfaces
+    (Original field, Word revert pill, manual edit, every suggestion pill);
+    the chrome keeps the app font.
 
-    With no stylesheet on any widget there is no ``WA_StyleSheet`` exclusion
-    (probed on Qt 6.12: a plain child follows the parent's font, a
-    stylesheet child does not), so the dialog's font change cascades into the
-    Original field, the Word revert pill, every suggestion pill, and the plain
-    labels — the painted widgets read ``self.font()`` at paint time, so the
-    whole dialog follows the editor font. A second live change proves the
-    cascade tracks successive font changes.
+    The split rests on the dialog's two font sources: the base font is the
+    app/UI font, which the chrome inherits, and the content surfaces carry an
+    explicit editor font (probed on Qt 6.12: an explicit font survives the
+    parent's font changes while an inheriting child follows them). A chrome
+    widget therefore never takes the editor font. A second change proves the
+    content tracks successive editor fonts while the chrome stays put.
     """
     dialog = _dialog(SAMPLE)  # phrase 0: 'dogsbark loudly' — three suggestion pills
+    app_size = QApplication.font().pointSize()
     original = _child(dialog, QLineEdit, "originalEdit")
     revert = _child(dialog, QPushButton, "wordRevertButton")
+    manual = _child(dialog, QLineEdit, "manualEdit")
     counter = _child(dialog, QLabel, "phraseCounterLabel")
-    dialog.setFont(QFont("Arial", 16))
+    dialog.applyEditorFont(QFont("Arial", 16))
     assert original.font().pointSize() == 16
     assert revert.font().pointSize() == 16
+    assert manual.font().pointSize() == 16
     assert [pill.font().pointSize() for pill in dialog._pills()] == [16, 16, 16]
-    # the labels carry no font of their own — they inherit the cascade too
-    assert counter.font().pointSize() == 16
-    dialog.setFont(QFont("Arial", 30))
+    # the chrome keeps the app font — it inherits the dialog's app-font base
+    assert counter.font().pointSize() == app_size
+    dialog.applyEditorFont(QFont("Arial", 30))
     assert original.font().pointSize() == 30
     assert revert.font().pointSize() == 30
+    assert manual.font().pointSize() == 30
     assert [pill.font().pointSize() for pill in dialog._pills()] == [30, 30, 30]
-    assert counter.font().pointSize() == 30
+    assert counter.font().pointSize() == app_size
 
 
 # ******************************************************************************

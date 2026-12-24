@@ -496,6 +496,11 @@ class AddWordDialog(QDialog):
     (``tafseerUrduAr2Rm`` returns ``undef == 0``). OK accepts the dialog;
     Cancel rejects it. The dialog is pure UI — it never mutates the
     Vocabulary; the caller learns the returned word.
+
+    Fonts follow the editor split: the word field and the roman preview
+    carry an explicit editor font (pushed through :meth:`applyEditorFont`
+    — the dialog is parentless, so the widget supplies it), while the
+    chrome keeps the app/UI font.
     """
 
     def __init__(self, prefill: str = "", hint: str = "", parent: QWidget | None = None) -> None:
@@ -537,6 +542,22 @@ class AddWordDialog(QDialog):
     def word(self) -> str:
         """The Arabic word in the field (``""`` when empty)."""
         return self._field.text()
+
+    # ==========================================================================
+    def applyEditorFont(self, font: QFont) -> None:
+        """Push the editor font into the content surfaces.
+
+        The font split: the word field and the roman preview carry an
+        explicit editor font, while the chrome — the OK/Cancel button box —
+        keeps the app/UI font (the dialog's base). The dialog is created
+        parentless, so it cannot capture the editor font itself: the widget
+        pushes it here at creation and on every live editor font change.
+
+        Args:
+            font: The editor's font to apply to the content surfaces.
+        """
+        self._field.setFont(QFont(font))
+        self._preview.setFont(QFont(font))
 
     # ==========================================================================
     def _onButtonClicked(self, button: QAbstractButton) -> None:

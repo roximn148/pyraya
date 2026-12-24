@@ -1922,11 +1922,12 @@ class PyRaya(QPlainTextEdit):
         while True:
             dialog = AddWordDialog(arabic, hint=trigger)
             # The built-in dialog is PyRaya-owned (the handler path never
-            # references a dialog): push the editor font at creation — the
-            # dialog's children carry no explicit font and follow the
-            # cascade — and track it so a font change during the modal loop
-            # reaches the open dialog too (:meth:`_applyEditorFont`).
-            dialog.setFont(QFont(self.font()))
+            # references a dialog) and parentless, so it cannot capture the
+            # editor font itself: push it into the content surfaces at
+            # creation (the chrome keeps the app font) and track it so a
+            # font change during the modal loop reaches the open dialog
+            # too (:meth:`_applyEditorFont`).
+            dialog.applyEditorFont(QFont(self.font()))
             self._activeLearnDialog = dialog
             try:
                 if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -2109,8 +2110,10 @@ class PyRaya(QPlainTextEdit):
         # plain text, positionally parallel to the phrases.
         phrases = [word for _, _, word in items]
         contexts = [self._contextAround(start, end) for start, end, _ in items]
+        # The constructor captures the parent's (the editor's) font for the
+        # content surfaces and sets the app/UI base for the chrome — no
+        # font push needed here.
         dialog = ProofreadSegmentDialog(phrases, host, parent=self, contexts=contexts)
-        dialog.setFont(QFont(self.font()))
         self._activeProofreadDialog = dialog
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -4083,10 +4086,12 @@ class PyRaya(QPlainTextEdit):
         not diagnosed as external), then any existing overlay receives the
         same font on both its line edit and suggestion list, a seeded
         active overlay recomputes its four-character baseline, the tracked
-        built-in learn dialog (:attr:`_activeLearnDialog`, if open) receives
-        the same font, the gutter follows when it has no override, and the
-        view-event funnel re-places or resumes the overlay after the
-        document reflow.
+        built-in learn dialog (:attr:`_activeLearnDialog`) and proofread
+        dialog (:attr:`_activeProofreadDialog`), if open, receive the font
+        on their content surfaces via their ``applyEditorFont`` (their
+        chrome keeps the app/UI font), the gutter follows when it has no
+        override, and the view-event funnel re-places or resumes the
+        overlay after the document reflow.
 
         Args:
             font: An already-validated font to apply.
@@ -4104,10 +4109,10 @@ class PyRaya(QPlainTextEdit):
                 self._minOverlayWidth = 4 * overlay.lineEdit().fontMetrics().averageCharWidth()
         dialog = self._activeLearnDialog
         if dialog is not None:
-            dialog.setFont(QFont(self.font()))
+            dialog.applyEditorFont(QFont(self.font()))
         proofreadDialog = self._activeProofreadDialog
         if proofreadDialog is not None:
-            proofreadDialog.setFont(QFont(self.font()))
+            proofreadDialog.applyEditorFont(QFont(self.font()))
         if self._gutterFontOverride is None:
             self._syncGutterFont()
         if overlay is not None or self._suspendedOverlay is not None:
