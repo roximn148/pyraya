@@ -594,10 +594,13 @@ def _drawSpaceGlyph(
 
     The glyphs read at a glance: LOCKED a small grey dot, INSERTED on
     (accepted) a green solid vertical line, INSERTED off (rejected) a red
-    dashed vertical line. *height* is the glyph's vertical extent — the lines
-    draw at ``center.x()`` across it; *width* no longer sizes any shape (the
-    lines are vertical at the centre) and is kept for the legend's fixed
-    glyph; the LOCKED dot ignores both and draws at a fixed radius.
+    dashed vertical line. Both inserted bars carry **rounded caps**, and the
+    cap's outward reach (``width / 2`` past each endpoint) is compensated by
+    insetting the drawn ends, so the two bars share the same visual extent:
+    *height* is the glyph's vertical extent — the lines draw at
+    ``center.x()`` across it; *width* no longer sizes any shape (the lines are
+    vertical at the centre) and is kept for the legend's fixed glyph; the
+    LOCKED dot ignores both and draws at a fixed radius.
 
     Args:
         painter: the painter to draw with.
@@ -613,20 +616,29 @@ def _drawSpaceGlyph(
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(_PALETTE.tokenLocked)
         painter.drawEllipse(center, _GLYPH_DOT_RADIUS, _GLYPH_DOT_RADIUS)
-    elif on:  # INSERTED, accepted: a green solid line
-        painter.setPen(QPen(_PALETTE.tokenInserted, 4))
+    elif on:  # INSERTED, accepted: a green solid line, rounded caps
+        # The drawn ends are inset by half the pen width so the round cap's
+        # reach lands the bar's visual extent exactly on *height* — the same
+        # extent the red bar paints at.
+        barWidth = 4.0
+        pen = QPen(_PALETTE.tokenInserted, barWidth)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        half = max(0.5, (height - barWidth) / 2)
         painter.drawLine(
-            QPointF(center.x(), center.y() - height / 2),
-            QPointF(center.x(), center.y() + height / 2),
+            QPointF(center.x(), center.y() - half),
+            QPointF(center.x(), center.y() + half),
         )
-    else:  # INSERTED, rejected: a red dashed line
-        pen = QPen(_PALETTE.tokenRejected, 2)
+    else:  # INSERTED, rejected: a red dashed line, rounded caps
+        barWidth = 2.0
+        pen = QPen(_PALETTE.tokenRejected, barWidth)
         pen.setStyle(Qt.PenStyle.DashLine)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
+        half = max(0.5, (height - barWidth) / 2)
         painter.drawLine(
-            QPointF(center.x(), center.y() - height / 2),
-            QPointF(center.x(), center.y() + height / 2),
+            QPointF(center.x(), center.y() - half),
+            QPointF(center.x(), center.y() + half),
         )
 
 

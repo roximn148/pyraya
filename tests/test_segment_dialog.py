@@ -16,6 +16,7 @@ from PySide6.QtGui import (
     QFont,
     QImage,
     QMouseEvent,
+    QPainter,
     QPalette,
     QTextCharFormat,
     QTextCursor,
@@ -43,6 +44,7 @@ from pyraya.segment_dialog import (
     SuggestionOption,
     SuggestionPill,
     ToggleSwitch,
+    _drawSpaceGlyph,
     alignTokens,
     gapRenders,
     previewText,
@@ -374,6 +376,83 @@ def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
     assert _imageHasColor(image, _PALETTE.tokenInserted), "inserted (green) missing"
     assert _imageHasColor(image, _PALETTE.tokenRejected), "rejected (red) missing"
     assert _imageHasColor(image, _PALETTE.tokenLocked), "locked (grey) missing"
+
+
+# ******************************************************************************
+def _glyphRows(image: QImage, color: QColor, tolerance: int = 64) -> list[int]:
+    """The image rows holding at least one pixel close to *color*."""
+    rows: list[int] = []
+    for y in range(image.height()):
+        for x in range(image.width()):
+            px = image.pixelColor(x, y)
+            if (
+                abs(px.red() - color.red()) <= tolerance
+                and abs(px.green() - color.green()) <= tolerance
+                and abs(px.blue() - color.blue()) <= tolerance
+            ):
+                rows.append(y)
+                break
+    return rows
+
+
+# ******************************************************************************
+def _glyphRowInk(image: QImage, color: QColor, row: int, tolerance: int = 64) -> int:
+    """The row's total ink: the summed alphas of the pixels close to *color*.
+
+    Alpha-weighted on purpose: a rounded cap's extreme row paints a faint,
+    narrow arc, while a flat cap paints the full pen width at full opacity —
+    counting pixels alone would let the faint arc fringe read as full width.
+    """
+    ink = 0
+    for x in range(image.width()):
+        px = image.pixelColor(x, row)
+        if (
+            abs(px.red() - color.red()) <= tolerance
+            and abs(px.green() - color.green()) <= tolerance
+            and abs(px.blue() - color.blue()) <= tolerance
+        ):
+            ink += px.alpha()
+    return ink
+
+
+# ******************************************************************************
+def testSpaceGlyphBarsShareHeightWithRoundedCaps(app: QApplication) -> None:
+    """The accepted (green) and rejected (red) bars paint at the same visual
+    height, with rounded caps.
+
+    The round cap reaches ``width / 2`` past each endpoint, so the drawn ends
+    are inset by that much: both bars' visual extents equal the nominal
+    *height*. The bars' extreme rows carry less ink than their middles (the
+    cap arcs taper) — a flat cap would paint the full pen width at full
+    opacity from the very first row.
+    """
+    nominal = 24.0
+
+    def render(on: bool) -> QImage:
+        image = QImage(40, 60, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        _drawSpaceGlyph(painter, SpaceTokenKind.INSERTED, on, QPointF(20.0, 30.0), nominal, 8.0)
+        painter.end()
+        return image
+
+    green = render(True)
+    red = render(False)
+    greenRows = _glyphRows(green, _PALETTE.tokenInserted)
+    redRows = _glyphRows(red, _PALETTE.tokenRejected)
+    assert greenRows, "green bar missing"
+    assert redRows, "red bar missing"
+    greenExtent = greenRows[-1] - greenRows[0] + 1
+    redExtent = redRows[-1] - redRows[0] + 1
+    # Same visual height: both bars span the nominal extent (the dashed
+    # bar's last dash may fall short of the pattern's end by a pixel or two).
+    assert abs(greenExtent - redExtent) <= 2
+    assert abs(greenExtent - nominal) <= 2
+    # Rounded caps: each bar's extreme row tapers below its widest row.
+    greenMid = max(_glyphRowInk(green, _PALETTE.tokenInserted, r) for r in greenRows)
+    assert _glyphRowInk(green, _PALETTE.tokenInserted, greenRows[0]) < greenMid
+    redMid = max(_glyphRowInk(red, _PALETTE.tokenRejected, r) for r in redRows)
+    assert _glyphRowInk(red, _PALETTE.tokenRejected, redRows[0]) < redMid
 
 
 # ******************************************************************************
