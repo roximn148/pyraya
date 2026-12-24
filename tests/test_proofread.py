@@ -455,10 +455,11 @@ def testProofreadCommitSkippedWhenTheDocumentChangesMidCascade(
     The host mutates the document while the modal dialog is open (a timer
     or a queued call), so the candidate spans are stale by commit time:
     the write is skipped — the document keeps the host's text — and the
-    skip is logged. The tripwire tracks ``contentsChanged`` (content
-    edits), not the document revision: the learn funnel's layout-only
-    re-highlight bumps the revision but never fires ``contentsChanged``,
-    so a legitimate learn-then-commit cascade stays clean (pinned by
+    skip is logged. The tripwire re-verifies each changed span's
+    block-local slice against the live document, not a document signal:
+    the learn funnel's layout-only re-highlight fires ``contentsChanged``
+    and bumps the revision without touching the text, so a legitimate
+    learn-then-commit cascade stays clean (pinned by
     ``testProofreadLearnLandsTheBoxTextDirectly``).
     """
     widget = PyRaya()
