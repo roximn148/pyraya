@@ -151,8 +151,8 @@ def testStopChoiceTurnsOnBaseLightness(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testLightStopProofreadTokensMatchThePhase1Palette(app: QApplication) -> None:
-    """The light stop carries the Phase 1 palette byte-identically."""
+def testLightStopProofreadTokensHoldTheRetunedPalette(app: QApplication) -> None:
+    """Light values hold the retuned palette; one table edit fine-tunes."""
     assert isinstance(LightStop.proofread, ProofreadTokens)
     proofread = LightStop.proofread
     assert proofread.tierExact == QColor(0x4F, 0x9D, 0x4F)
@@ -164,7 +164,7 @@ def testLightStopProofreadTokensMatchThePhase1Palette(app: QApplication) -> None
     assert proofread.tokenRejected == QColor(0xE8, 0x5D, 0x75)
     assert proofread.originalFieldBackground == QColor(0xF0, 0xF0, 0xF0)
     assert proofread.originalFieldBorder == QColor(0xCC, 0xCC, 0xCC)
-    assert proofread.originalFieldText == QColor(0x6F, 0x6F, 0x6F)
+    assert proofread.originalFieldText == QColor(0x55, 0x55, 0x55)
     # The context ink recedes toward the light background — lighter than the
     # phrase ink, so the phrase reads as the focus.
     assert proofread.originalFieldContextText == QColor(0xA3, 0xA3, 0xA3)
