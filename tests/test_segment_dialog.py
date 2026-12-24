@@ -1513,6 +1513,14 @@ def testLearnButtonSitsLeftOfTheEditBox(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testManualEditInnerTextIsRightAligned(app: QApplication) -> None:
+    """The box's inner text is right-aligned: the RTL flag alone does not align."""
+    dialog = _dialog(SAMPLE)
+    edit = _child(dialog, QLineEdit, "manualEdit")
+    assert edit.alignment() & Qt.AlignmentFlag.AlignRight
+
+
+# ******************************************************************************
 def _darkPalette() -> QPalette:
     """The standard Fusion dark palette (test_theming.py's construction)."""
     dark = QPalette()

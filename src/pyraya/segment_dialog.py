@@ -1563,9 +1563,12 @@ class ProofreadSegmentDialog(QDialog):
         manualFieldLayout.setContentsMargins(0, 0, 0, 0)
         self._manualEdit = QLineEdit(self._unknownGroup)
         self._manualEdit.setObjectName("manualEdit")
-        # Belt-and-braces per the user's directive: the box carries the RTL
-        # flag explicitly, independent of the group's inheritance.
+        # Belt-and-braces per the user's directive, in two explicit parts: the
+        # RTL flag pins the direction independent of the group's inheritance,
+        # and the alignment achieves the right-aligned inner text — the flag
+        # alone does not align text (probed on Qt 6.12).
         self._manualEdit.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self._manualEdit.setAlignment(Qt.AlignmentFlag.AlignRight)
         manualFieldLayout.addWidget(self._manualEdit)
         self._learnButton = QPushButton("+ Learn Word", self._unknownGroup)
         self._learnButton.setObjectName("learnButton")
