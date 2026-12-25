@@ -11,6 +11,16 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a19] - 2026-12-25
+
+### Fixed
+
+- The `hasErrors` flag no longer goes stale after a proofread commit or a
+  learned word: both recompute it from a document-wide candidate scan, so
+  the "Proofread document" entry stays offered while an unknown word
+  survives in an untouched block, and learning the last unknown word now
+  clears it.
+
 ## [0.1.0a18] - 2026-12-25
 
 ### Added
