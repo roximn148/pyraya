@@ -561,6 +561,39 @@ def testProofreadCommitAllResolvedClearsFlag(
 
 # ******************************************************************************
 @pytest.mark.engine
+def testProofreadCommitKeepsTheDocumentEntryWhenAnUnknownWordSurvivesInAnotherBlock(
+    app: QApplication,
+) -> None:
+    """A commit that fixes one block but leaves an unknown word in another
+    (untouched) block must keep the document-wide flag — and the "Proofread
+    document" entry — alive.
+
+    The writes re-highlight only the block they edit, so an unknown word in a
+    block the commit does not touch never re-raises the latch on its own; the
+    flag has to be recomputed from a full scan. This is the reported bug: the
+    entry vanished after a proofread session while the word stayed underlined
+    and "Proofread word" (the independent cursor gate) kept working.
+    """
+    widget = PyRaya()
+    # Three blocks: unknown / known / unknown — the two unknowns are non-adjacent.
+    widget.setPlainText("خلمق\nکتاب\nزرق")
+    assert widget.hasErrors is True
+    # Fix ONLY the first block's unknown word (خلمق -> کتاب); زرق survives.
+    widget._applyProofreadChanges([(0, len("خلمق"), "کتاب")])
+    assert widget.toPlainText() == "کتاب\nکتاب\nزرق"
+    # The surviving unknown in the untouched block keeps the flag raised...
+    assert widget.hasErrors is True
+    # ...so the document entry is still offered (the reported symptom). Block
+    # positions shift once the first block is rewritten, so re-find the word.
+    second_unknown = widget.document().findBlockByNumber(2).position()
+    _moveCursor(widget, second_unknown + 1)  # park on the surviving unknown
+    labels = _menuLabels(widget)
+    assert "Proofread document" in labels
+    assert "Proofread word" in labels
+
+
+# ******************************************************************************
+@pytest.mark.engine
 def testProofreadCancelDiscardsQueue(app: QApplication, monkeypatch: pytest.MonkeyPatch) -> None:
     """Cancel drops queued changes: the document and undo stack stay untouched."""
     widget = PyRaya()
@@ -610,7 +643,7 @@ def testProofreadLearnBypassesTheHandlerAndLearnsDirectly(
     assert added == ["خلمق"]
     assert widget.localDictionary().counter["خلمق"] == 1
     assert widget.toPlainText() == "کتاب خلمق"
-    assert widget.hasErrors is True  # latch stays until a sweep proves clear
+    assert widget.hasErrors is False  # learning the last unknown clears the flag
 
 
 # ******************************************************************************
@@ -649,6 +682,68 @@ def testProofreadLearnLandsTheBoxTextDirectly(
     assert "کلمہ" not in widget.localDictionary().counter
     # The box text — never the handler's return — landed in the document.
     assert widget.toPlainText() == "کتاب قلم"
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testLearningTheLastUnknownWordClearsTheFlag(app: QApplication) -> None:
+    """Learning the document's only unknown word recomputes the flag down to
+    False. The latch is raised per re-highlighted block and never cleared by a
+    learn, so without a recompute it would stay stale-True; learning only ever
+    makes words known, so the flag can only fall here.
+    """
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")  # one unknown word
+    assert widget.hasErrors is True
+    assert widget._learnWordDirect("خلمق") == "خلمق"
+    assert widget.hasErrors is False
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testLearningOneUnknownWhileAnotherSurvivesKeepsTheFlag(
+    app: QApplication,
+) -> None:
+    """Learning one unknown word while another survives leaves the flag True
+    and emits nothing. The recompute is change-only, so a surviving unknown
+    never produces a spurious False->True flicker (which a clear-then-reattach
+    approach would emit).
+    """
+    widget = PyRaya()
+    widget.setPlainText("خلمق\nزرق")  # two unknown words, two blocks
+    assert widget.hasErrors is True
+    flips: list[bool] = []
+    widget.hasErrorsChanged.connect(flips.append)
+    assert widget._learnWordDirect("خلمق") == "خلمق"  # زرق survives
+    assert widget.hasErrors is True
+    assert flips == []  # no spurious flip: the flag never left True
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testRefreshHasErrorsFlagStopsAtTheFirstUnknownWord(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flag recompute short-circuits: it only needs to know whether at
+    least one unknown word exists, so it must stop at the first one instead
+    of consulting the dictionary for every candidate. The first word is
+    unknown, so exactly one ``hasWord`` lookup happens — the two known words
+    after it are never consulted.
+    """
+    widget = PyRaya()
+    widget.setPlainText("خلمق کتاب کتاب")  # unknown, then two known
+    engine = widget._ensureEngine()
+    looked_up: list[str] = []
+    real_has_word = engine.hasWord
+
+    def counting_has_word(word: str) -> bool:
+        looked_up.append(word)
+        return real_has_word(word)
+
+    monkeypatch.setattr(engine, "hasWord", counting_has_word)
+    widget._refreshHasErrorsFlag()
+    assert looked_up == ["خلمق"]  # stopped at the first unknown word
+    assert widget.hasErrors is True
 
 
 # ******************************************************************************

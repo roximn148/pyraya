@@ -1877,6 +1877,22 @@ class PyRaya(QPlainTextEdit):
         self.hasErrorsChanged.emit(value)
 
     # ==========================================================================
+    def _refreshHasErrorsFlag(self) -> None:
+        """Recompute :attr:`hasErrors` against the live document.
+
+        The latch is raised per re-highlighted block and only ever cleared by
+        a commit or an empty sweep, so after an operation that changes which
+        words are unknown — a proofread commit edits text, a learn makes a
+        word known — a block the highlighter did not re-run can leave the flag
+        stale. This recomputes it from the candidate scan (the same word-run /
+        RomanUrdu / ``hasWord`` gate the spell-check pass uses), pulling only
+        the first candidate — the flag needs existence, not the full list — so
+        the scan stops at the first unknown word. :attr:`hasErrorsChanged` is
+        emitted only on a real flip.
+        """
+        self._setHasErrors(next(self._iterProofreadCandidates(), None) is not None)
+
+    # ==========================================================================
     def _ensureEngine(self) -> RomanInputEngine:
         """The application-wide shared roman-input engine, created lazily on
         first use.
@@ -1949,11 +1965,14 @@ class PyRaya(QPlainTextEdit):
 
         ``RomanInputEngine.learnRomanWord`` (one mutation, one recompile),
         then a whole-document re-highlight so the spell-check underline for
-        the word clears immediately, then ``dictionaryChanged`` (the
+        the word clears immediately, then a recompute of ``hasErrors`` (the
+        re-highlight cannot lower the latch, so learning the last unknown word
+        would otherwise leave it stale-True), then ``dictionaryChanged`` (the
         dictionary now knows the word) and ``wordAdded`` (the word itself).
         """
         self._ensureEngine().learnRomanWord(word)
         self._highlighter.rehighlight()
+        self._refreshHasErrorsFlag()
         self.dictionaryChanged.emit(self.localDictionary())
         self.wordAdded.emit(word)
 
@@ -2071,17 +2090,18 @@ class PyRaya(QPlainTextEdit):
         )
 
     # ==========================================================================
-    def _proofreadCandidates(self) -> list[tuple[int, int, str]]:
-        """Every unknown RomanUrdu word run in the document, in order.
+    def _iterProofreadCandidates(self) -> Iterator[tuple[int, int, str]]:
+        """Lazily yield every unknown RomanUrdu word run, in document order.
 
         The spell-check pass's exact scope: ``wordRuns`` whose two ends
         resolve to :attr:`RegionType.RomanUrdu <pyraya.regions.RegionType>`
         (so Native-tagged spans are exempt) and whose text ``hasWord``
-        rejects. Collected when a sweep is invoked, never at menu-build
-        time.
+        rejects. Being a generator, a caller that only needs to know whether
+        any candidate exists — the :attr:`hasErrors` recompute — can pull the
+        first item and abandon the rest; :meth:`_proofreadCandidates` drains
+        it into a list for the sweep.
         """
         engine = self._ensureEngine()
-        candidates: list[tuple[int, int, str]] = []
         for start, end in self.wordRuns():
             if (
                 self._regionKindAt(start) is not RegionType.RomanUrdu
@@ -2093,8 +2113,16 @@ class PyRaya(QPlainTextEdit):
             text = block.text()[start - base : end - base]
             if engine.hasWord(text):
                 continue
-            candidates.append((start, end, text))
-        return candidates
+            yield (start, end, text)
+
+    # ==========================================================================
+    def _proofreadCandidates(self) -> list[tuple[int, int, str]]:
+        """Every unknown RomanUrdu word run in the document, in order.
+
+        Collected when a sweep is invoked, never at menu-build time; the lazy
+        scan itself lives in :meth:`_iterProofreadCandidates`.
+        """
+        return list(self._iterProofreadCandidates())
 
     # ==========================================================================
     def _proofreadDocument(self) -> None:
@@ -2202,33 +2230,39 @@ class PyRaya(QPlainTextEdit):
     def _applyProofreadChanges(self, changes: Sequence[tuple[int, int, str]]) -> None:
         """Apply queued proofreading replacements as one document edit block.
 
-        ``hasErrors`` is cleared first; the writes re-highlight, so the
-        highlighter raises it again if any unknown word survives. Changes
-        are applied right-to-left (so earlier spans keep their offsets)
-        inside one edit block (one undo); the intermediate signals stay
-        inert to the overlay via the ``_committing`` guard.
+        ``hasErrors`` is cleared before the writes and recomputed from a
+        document-wide scan after them: the writes re-highlight only the blocks
+        they touch, so an unknown word in a block the commit does not edit
+        would never re-raise the latch on its own. Changes are applied right-to-left
+        (so earlier spans keep their offsets) inside one edit block (one undo);
+        the intermediate signals stay inert to the overlay via the
+        ``_committing`` guard.
         """
-        self._setHasErrors(False)
-        if not changes:
-            return
-        previous = self._committing
-        self._committing = True
-        try:
-            document = self.document()
-            blocker = QTextCursor(document)
-            blocker.beginEditBlock()
+        if changes:
+            self._setHasErrors(False)
+            previous = self._committing
+            self._committing = True
             try:
-                for start, end, replacement in sorted(
-                    changes, key=lambda change: change[0], reverse=True
-                ):
-                    cursor = QTextCursor(document)
-                    cursor.setPosition(start)
-                    cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
-                    cursor.insertText(replacement)
+                document = self.document()
+                blocker = QTextCursor(document)
+                blocker.beginEditBlock()
+                try:
+                    for start, end, replacement in sorted(
+                        changes, key=lambda change: change[0], reverse=True
+                    ):
+                        cursor = QTextCursor(document)
+                        cursor.setPosition(start)
+                        cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                        cursor.insertText(replacement)
+                finally:
+                    blocker.endEditBlock()
             finally:
-                blocker.endEditBlock()
-        finally:
-            self._committing = previous
+                self._committing = previous
+        # The writes re-highlight only the blocks they edited; recompute the
+        # flag from a document-wide scan so unknown words in blocks the commit
+        # did not touch still raise it. This also runs for an empty change
+        # set, so the flag always reflects the live document.
+        self._refreshHasErrorsFlag()
 
     # ==========================================================================
     def _syncOverlay(self, *, bypassMouse: bool = False) -> None:

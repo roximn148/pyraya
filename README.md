@@ -229,9 +229,9 @@ editor.setSpellCheckEnabled(False)  # hide the underlines
 
 The widget also exposes a read-only `hasErrors` Qt property (`Property(bool)`)
 with a `hasErrorsChanged(bool)` notify signal. The highlighter raises it when
-it underlines an unknown word; a proofread commit clears it before writing
-(re-raising it if any unknown survives), and a document sweep that finds no
-unknowns clears it.
+it underlines an unknown word; a proofread commit clears it before writing and
+recomputes it from a full-document scan afterwards, a learn recomputes it as
+well, and a document sweep that finds no unknowns clears it.
 
 ## Proofread
 
