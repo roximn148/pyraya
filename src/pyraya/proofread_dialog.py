@@ -89,6 +89,24 @@ class SpaceTokenKind(Enum):
 
 
 # ******************************************************************************
+class _PreviewBorderState(Enum):
+    """The preview panel's border state (spec §5).
+
+    Resolved per paint from the phrase's outcome — there is no dirty flag:
+    PLAIN is an unchanged un-accepted phrase, IN_PROGRESS an un-accepted
+    phrase whose working copy differs from the original, ACCEPTED a
+    finalised phrase.
+    """
+
+    #: Unchanged and un-accepted: the plain thin border.
+    PLAIN = "plain"
+    #: Un-accepted, working copy differs from the original: the warning border.
+    IN_PROGRESS = "in_progress"
+    #: Accepted: the success outline.
+    ACCEPTED = "accepted"
+
+
+# ******************************************************************************
 @dataclass
 class SpaceToken:
     """One space token in the preview's token stream.
@@ -489,9 +507,9 @@ class _OriginalField(QLineEdit):
     The background and the ink ride the palette (``Base`` and ``Text``,
     resolved from the theme stop) and the thin border is painted in the
     stop's border colour — no stylesheet. The field reads as a recessed,
-    read-only surface per the reference; the outline is fixed: the accepted
-    phrase's marker lives on the preview panel
-    (:meth:`PhrasePreviewWidget.setAcceptedMarker`), not here.
+    read-only surface per the reference; the outline is fixed: the phrase's
+    computed border state lives on the preview panel
+    (:meth:`PhrasePreviewWidget.setBorderStyle`), not here.
 
     The field shows the phrase inside a short snippet of its original
     surroundings (:meth:`setRuns`): the neighbouring words render greyed in
@@ -1022,7 +1040,7 @@ class PhrasePreviewWidget(QWidget):
         self._text = ""
         self._gapSpans: list[GapSpan] = []
         self._unknownSpans: list[tuple[int, int]] = []
-        self._acceptedMarker = False
+        self._borderState: _PreviewBorderState = _PreviewBorderState.PLAIN
         self._currentSpan: tuple[int, int] | None = None
         self._armedGap: int | None = None
         self._scrollOffset = 0
@@ -1070,20 +1088,20 @@ class PhrasePreviewWidget(QWidget):
         self._relayout()
         self.update()
 
-    def setAcceptedMarker(self, accepted: bool) -> None:
-        """Whether the panel carries the accepted phrase's outline.
+    def setBorderStyle(self, state: _PreviewBorderState) -> None:
+        """The panel's border state.
 
-        The outline is the phrase's accepted marker (it lives on the preview
-        panel, not on the Original Text field): while set, the panel's border
-        is the 2px accepted green; otherwise the plain thin border. The swap
-        is paint-only — the frame draws inside the widget's rect — so it never
-        reflows the form.
+        The border is the phrase's computed outcome marker (it lives on the
+        preview panel, not on the Original Text field): PLAIN draws the thin
+        border, IN_PROGRESS the 2px warning, ACCEPTED the 2px success
+        outline. The swap is paint-only — the frame draws inside the widget's
+        rect — so it never reflows the form.
 
         Args:
-            accepted: whether the shown phrase carries the accepted flag.
+            state: the border state to resolve per paint.
         """
-        if self._acceptedMarker != accepted:
-            self._acceptedMarker = accepted
+        if self._borderState != state:
+            self._borderState = state
             self.update()
 
     def setCurrentWordSpan(self, span: tuple[int, int] | None) -> None:
@@ -1531,12 +1549,15 @@ class PhrasePreviewWidget(QWidget):
         painter = QPainter(self)
         rect = self.rect()
         painter.fillRect(rect, self.palette().color(QPalette.ColorRole.Base))
-        # The accepted marker: the shown phrase's accepted flag swaps the
-        # panel's border for the 2px accepted green; the plain thin border
-        # otherwise. Paint-only — the frame draws inside the widget's rect,
-        # so the swap never reflows the form.
-        if self._acceptedMarker:
+        # The border, resolved per paint from the border state: ACCEPTED the
+        # 2px success outline, IN_PROGRESS the 2px warning, PLAIN the thin
+        # border. Paint-only — the frame draws inside the widget's rect, so
+        # the swap never reflows the form.
+        if self._borderState is _PreviewBorderState.ACCEPTED:
             border = theme.semantic.success.foreground
+            thickness = 2
+        elif self._borderState is _PreviewBorderState.IN_PROGRESS:
+            border = theme.semantic.warning.foreground
             thickness = 2
         else:
             border = theme.proofread.previewBorder
@@ -2203,19 +2224,26 @@ class ProofreadDialog(QDialog):
         every render — independent of the stored word list, so a corrected
         (now known) word loses its underline without the list moving. Every
         existing gap draws its marker (spec §2) — there is no visual hiding.
-        The panel's accepted outline tracks the phrase's ``accepted`` flag
-        (:meth:`PhrasePreviewWidget.setAcceptedMarker`).
+        The panel's border is the phrase's computed outcome state
+        (:meth:`PhrasePreviewWidget.setBorderStyle`): accepted, in progress
+        (the outcome differs from the original), or plain.
         """
         if not self._phraseStates:
             self._preview.setRender("", [], [])
-            self._preview.setAcceptedMarker(False)
+            self._preview.setBorderStyle(_PreviewBorderState.PLAIN)
             self._refreshTint()
             return
         state = self._phraseStates[self._currentIndex]
         text = previewText(state.workingWords, state.gaps)
         unknownSpans = [(run[0], run[1]) for run in unknownWordRuns(text, self.host)]
         self._preview.setRender(text, self._gapSpans(state), unknownSpans)
-        self._preview.setAcceptedMarker(state.accepted)
+        if state.accepted:
+            border = _PreviewBorderState.ACCEPTED
+        elif text != state.original:
+            border = _PreviewBorderState.IN_PROGRESS
+        else:
+            border = _PreviewBorderState.PLAIN
+        self._preview.setBorderStyle(border)
         self._refreshTint()
 
     def _renderedSpanOfTokens(

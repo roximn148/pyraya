@@ -56,6 +56,7 @@ from pyraya.proofread_dialog import (
     _drawSpaceGlyph,
     _LegendGlyph,
     _OriginalField,
+    _PreviewBorderState,
     _PrimaryActionButton,
     _WordPillButton,
     alignTokens,
@@ -1007,25 +1008,62 @@ def testPreviewPaintsTheEditableSurface(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testPreviewOutlineSwapsWithTheAcceptedMarker(app: QApplication) -> None:
-    """The preview's panel outline tracks the accepted marker: the plain thin
-    border by default, the 2px accepted green when set — paint-only, so the
-    widget's geometry never changes."""
+def testPreviewBorderSwapsAcrossTheThreeStates(app: QApplication) -> None:
+    """``setBorderStyle`` swaps the panel's border across the three states —
+    paint-only, so the widget's geometry never changes: PLAIN is the thin
+    border, IN_PROGRESS the 2px warning, ACCEPTED the 2px success."""
     preview = PhrasePreviewWidget()
     preview.resize(300, 60)
     preview.setRender("aaa", [], [])
     edgeY = 30
+    # The default state is PLAIN: the thin border.
     image = preview.grab().toImage()
     assert _pixelClose(image, 0, edgeY, LightStop.proofread.previewBorder)
-    preview.setAcceptedMarker(True)
+    # IN_PROGRESS: the 2px warning border.
+    preview.setBorderStyle(_PreviewBorderState.IN_PROGRESS)
+    image = preview.grab().toImage()
+    assert _pixelClose(image, 0, edgeY, LightStop.semantic.warning.foreground)
+    # The 2px frame: the second pixel is the warning, the third is the panel.
+    assert _pixelClose(image, 1, edgeY, LightStop.semantic.warning.foreground)
+    assert _pixelClose(image, 2, edgeY, preview.palette().color(QPalette.ColorRole.Base))
+    # ACCEPTED: the 2px success border.
+    preview.setBorderStyle(_PreviewBorderState.ACCEPTED)
     image = preview.grab().toImage()
     assert _pixelClose(image, 0, edgeY, LightStop.semantic.success.foreground)
-    # The 2px frame: the second pixel is green, the third is the panel.
     assert _pixelClose(image, 1, edgeY, LightStop.semantic.success.foreground)
     assert _pixelClose(image, 2, edgeY, preview.palette().color(QPalette.ColorRole.Base))
-    preview.setAcceptedMarker(False)
+    # Back to PLAIN: the thin border.
+    preview.setBorderStyle(_PreviewBorderState.PLAIN)
     image = preview.grab().toImage()
     assert _pixelClose(image, 0, edgeY, LightStop.proofread.previewBorder)
+
+
+# ******************************************************************************
+def testInProgressBorderIsWarningColoured(app: QApplication) -> None:
+    """An in-progress phrase — un-accepted, its working copy differing from
+    the original — carries the warning border (spec §5). Phrase 0 arrives in
+    progress: the suggested split makes the rendered outcome differ from the
+    original, so the border is the warning one from landing."""
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    dialog.show()
+    app.processEvents()
+    image = preview.grab().toImage()
+    assert _pixelClose(image, 0, image.height() // 2, LightStop.semantic.warning.foreground)
+
+
+# ******************************************************************************
+def testBorderIsPlainForAnUnchangedUnacceptedPhrase(app: QApplication) -> None:
+    """A gesture that returns the outcome to the original leaves an
+    un-accepted phrase plain (spec §5): toggling phrase 0's only suggested
+    gap off merges the split back, so the border is the plain thin one."""
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    dialog.show()
+    app.processEvents()
+    preview.tokenToggled.emit(0)  # the suggested split merges back
+    image = preview.grab().toImage()
+    assert _pixelClose(image, 0, image.height() // 2, LightStop.proofread.previewBorder)
 
 
 # ******************************************************************************
@@ -2498,32 +2536,30 @@ def testSpellCheckButtonsMatchTheRowHeight(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testAcceptedMarkerOutlinesThePreviewPanel(app: QApplication) -> None:
-    """The accepted phrase's marker is the preview panel's outline: while the
-    shown phrase is accepted the panel's edge is the 2px accepted green,
-    otherwise the plain thin border — and the Original Text field's outline
-    stays fixed (it never carries the green)."""
+def testPreviewBorderReflectsThePhraseState(app: QApplication) -> None:
+    """The preview panel's border reflects the phrase's computed state: a
+    fresh phrase 0 is in progress (the suggested split makes the outcome
+    differ from the original) so its edge is the warning border; accepting
+    swaps it to the success outline — and the Original Text field's outline
+    stays fixed (it never carries either)."""
     dialog = _dialog(SAMPLE)
     field = _child(dialog, QLineEdit, "originalEdit")
     preview = _child(dialog, PhrasePreviewWidget, "phrasePreview")
     dialog.show()  # offscreen: lay the dialog out so the panel grabs at size
     app.processEvents()
 
-    def edgeIsGreen() -> bool:
+    def edgeIs(color: QColor) -> bool:
         image = preview.grab().toImage()
-        return _pixelClose(image, 0, image.height() // 2, LightStop.semantic.success.foreground)
+        return _pixelClose(image, 0, image.height() // 2, color)
 
-    # Fresh phrase: the plain edge; the field never carries the green.
-    assert not edgeIsGreen()
-    assert not _hasColorNear(field.grab().toImage(), LightStop.semantic.success.foreground)
+    # Fresh phrase 0: in progress -> the warning edge; the field stays clean.
+    assert edgeIs(LightStop.semantic.warning.foreground)
+    assert not _hasColorNear(field.grab().toImage(), LightStop.semantic.warning.foreground)
     # Accept phrase 0 -> advances; back to phrase 0: the panel's edge is green.
     _child(dialog, QPushButton, "acceptButton").click()
     _child(dialog, QPushButton, "navPrev").click()
-    assert edgeIsGreen()
+    assert edgeIs(LightStop.semantic.success.foreground)
     assert not _hasColorNear(field.grab().toImage(), LightStop.semantic.success.foreground)
-    # Reset Phrase clears the flag: the edge returns to the plain border.
-    _child(dialog, QPushButton, "resetButton").click()
-    assert not edgeIsGreen()
 
 
 # ******************************************************************************
@@ -3378,16 +3414,38 @@ def testNoOpPaletteChangeLeavesTheDialogUnchanged(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testAcceptedMarkerGreenFollowsThePalette(app: QApplication) -> None:
-    """The preview resolves per paint: the accepted border tracks the stop."""
-    dialog = _dialog(SAMPLE)
-    dialog._acceptButton.click()  # phrase 0 accepted, advances to 1
-    dialog._goToPhrase(0)  # back to the accepted phrase — marker on
-    light = dialog._preview.grab().toImage()
-    assert _hasGreenNear(light, (0x4F, 0x9D, 0x4F))  # the marker-scan helper pattern
-    dialog.setPalette(_darkPalette())
-    dark = dialog._preview.grab().toImage()
-    assert _hasGreenNear(dark, (0x4A, 0xDE, 0x80))
+def testBorderColorFollowsThePalette(app: QApplication) -> None:
+    """All three border states resolve per paint from the palette: each
+    state's colour tracks the stop (light and dark)."""
+    preview = PhrasePreviewWidget()
+    preview.resize(300, 60)
+    preview.setRender("aaa", [], [])
+    edgeY = 30
+    light_palette = preview.palette()
+    dark_palette = _darkPalette()
+    cases = (
+        (
+            _PreviewBorderState.PLAIN,
+            LightStop.proofread.previewBorder,
+            DarkStop.proofread.previewBorder,
+        ),
+        (
+            _PreviewBorderState.IN_PROGRESS,
+            LightStop.semantic.warning.foreground,
+            DarkStop.semantic.warning.foreground,
+        ),
+        (
+            _PreviewBorderState.ACCEPTED,
+            LightStop.semantic.success.foreground,
+            DarkStop.semantic.success.foreground,
+        ),
+    )
+    for state, light_color, dark_color in cases:
+        preview.setBorderStyle(state)
+        preview.setPalette(light_palette)
+        assert _pixelClose(preview.grab().toImage(), 0, edgeY, light_color)
+        preview.setPalette(dark_palette)
+        assert _pixelClose(preview.grab().toImage(), 0, edgeY, dark_color)
 
 
 # ******************************************************************************
