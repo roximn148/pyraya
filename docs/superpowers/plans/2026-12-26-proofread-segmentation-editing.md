@@ -232,7 +232,7 @@ git commit -m "feat(widget): paint the current-target tint in the phrase preview
 ### Task 3: Preview — boundary-shift interaction surface (arm, badge, step keys, geometry)
 
 **Files:**
-- Modify: `src/pyraya/proofread_dialog.py` — `PhrasePreviewWidget`: signals + `__init__` (:1002-1023), `mousePressEvent` (:1212-1220), `changeEvent` (:1143-1155), `_paintGapMarkers` (:1357-1407); new `setArmedGap`, `keyPressEvent`, `stepEdgeChar`; new module constants near :911-918; new imports `QKeyEvent`, `QPolygonF` (QtGui)
+- Modify: `src/pyraya/proofread_dialog.py` — `PhrasePreviewWidget`: signals + `__init__` (:1002-1023), `mousePressEvent` (:1212-1220), new `focusOutEvent` override (Qt routes `FocusOut` here, **never** to `changeEvent` — probed), `_paintGapMarkers` (:1357-1407); new `setArmedGap`, `keyPressEvent`, `stepEdgeChar`; new module constants near :911-918; new imports `QKeyEvent`, `QPolygonF`, `QFocusEvent` (QtGui)
 - Test: `tests/test_proofread_dialog.py` — new tests near the hit-test pins (:377-510)
 
 **Interfaces:**
@@ -451,12 +451,16 @@ def keyPressEvent(self, event: QKeyEvent) -> None:
     super().keyPressEvent(event)
 ```
 
-In `changeEvent`, add a FocusOut branch (after the existing PaletteChange branch): leaving the armed preview ends the mode.
+Disarm on focus loss: override `focusOutEvent` (Qt delivers `FocusOut` here, **never** to `changeEvent` — probed on PySide6 6.12; the original plan's `changeEvent` branch was dead code). Leaving the armed preview ends the mode:
 
 ```python
-elif event.type() == QEvent.Type.FocusOut and self._armedGap is not None:
-    self.tokenDisarmRequested.emit()
+def focusOutEvent(self, event: QFocusEvent) -> None:
+    super().focusOutEvent(event)
+    if self._armedGap is not None:
+        self.tokenDisarmRequested.emit()
 ```
+
+Defense in depth: the navigation / segmentation drop points (`_showPhrase`, `_resetPhrase`, `_onAutoSegToggled`) also call a shared `_dropArm()` funnel, so a programmatic gesture can never leave a stale arm that steps a boundary in a phrase the user never armed.
 
 Add `stepEdgeChar`:
 
@@ -521,7 +525,7 @@ if gapIndex == self._armedGap:
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `uv run pytest tests/test_proofread_dialog.py -k "CtrlClick or ArmedDisarms or StepKeys or SetArmedGap or StepEdgeChar" -q`
-Expected: PASS (5 tests). Also run the full preview suite to confirm the `mousePressEvent`/`changeEvent` rewrites did not regress the toggle/hit-test pins: `uv run pytest tests/test_proofread_dialog.py -q`.
+Expected: PASS (5 tests). Also run the full preview suite to confirm the `mousePressEvent`/`focusOutEvent` rewrites did not regress the toggle/hit-test pins: `uv run pytest tests/test_proofread_dialog.py -q`.
 
 - [ ] **Step 5: Lint + type-check, then commit**
 
@@ -885,6 +889,15 @@ def _onTokenArmRequested(self, index: int | None) -> None:
 
 def _onTokenDisarmRequested(self) -> None:
     """Esc, a plain click while armed, or a focus loss: the mode ends."""
+    self._dropArm()
+
+
+def _dropArm(self) -> None:
+    """Clear the armed gap and the preview's badge — the disarm funnel.
+
+    Shared by the disarm signal handler and the navigation / segmentation
+    drop points (defense in depth against a stale arm).
+    """
     self._armedGap = None
     self._preview.setArmedGap(None)
 
