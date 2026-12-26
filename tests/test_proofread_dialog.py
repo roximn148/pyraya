@@ -1443,6 +1443,29 @@ class _KnownCoverSplitHost(MockProofreadHost):
 
 
 # ******************************************************************************
+class _KnownEditHost(MockProofreadHost):
+    """SAMPLE's split; 'loudly' (known) carries suggestions so the known-word
+    pill row is non-empty — the seed-to-commit path is observable."""
+
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
+        if word == "loudly":
+            return (SuggestionOption("loudly", 0), SuggestionOption("loud", 1))
+        return super().suggestions(word)
+
+
+# ******************************************************************************
+class _KnownNavHost(MockProofreadHost):
+    """'x y z' unsplit; 'y' is known, 'x' and 'z' are unknown (two
+    unknowns so word navigation has somewhere to go)."""
+
+    def splitPhrase(self, text: str) -> str | None:
+        return None
+
+    def isKnown(self, word: str) -> bool:
+        return word == "y"
+
+
+# ******************************************************************************
 def _preview(dialog: ProofreadDialog) -> PhrasePreviewWidget:
     """The dialog's phrase preview widget."""
     return _child(dialog, PhrasePreviewWidget, "phrasePreview")
@@ -1752,6 +1775,114 @@ def testStepDropsTheArmWhenTheMarkerWouldHide(app: QApplication) -> None:
     _key(preview, Qt.Key.Key_Left)
     assert state.accepted is False  # the step cleared it ...
     assert dialog._armedGap is None  # ... showSuggested is now False: arm drops
+
+
+# ******************************************************************************
+def testDoubleClickOnKnownWordSeedsTheReviewSurface(app: QApplication) -> None:
+    """A known word's double-click makes it the review target: the revert
+    pill, the suggestion pills, and the box all seed from it."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")  # 'loudly' in 'dogs bark loudly'
+    target = dialog._knownTarget
+    assert target is not None
+    assert target.word == "loudly"
+    assert target.covered == (2,)
+    assert _box(dialog).text() == "loudly"
+    assert _child(dialog, QPushButton, "wordRevertButton").text() == "loudly"
+    assert [p.option.text for p in _pills(dialog)] == ["loudly", "loud"]
+
+
+# ******************************************************************************
+def testDoubleClickOnUnknownWordIsInert(app: QApplication) -> None:
+    """An unknown word's double-click is inert — unknown words are reached
+    by the Word row / Prev/Next navigation, which stays untouched."""
+    dialog = _dialog(SAMPLE)
+    _preview(dialog).wordDoubleClicked.emit(5, 9, "bark")  # 'bark' is unknown
+    assert dialog._knownTarget is None
+    assert _box(dialog).text() == "bark"  # unchanged: still the current unknown word
+
+
+# ******************************************************************************
+def testKnownSuggestionClickAppliesToTheTarget(app: QApplication) -> None:
+    """A suggestion click applies its text to the target's covered tokens;
+    the target persists and the box seeds with the applied text."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")
+    _pills(dialog)[1].click()  # 'loud' (tier 1)
+    state = dialog._phraseStates[0]
+    assert state.words[2] == "loud"
+    assert _box(dialog).text() == "loud"
+    assert dialog._knownTarget is not None  # the target persists
+    assert dialog._knownTarget.word == "loudly"  # the pill still shows the selection word
+
+
+# ******************************************************************************
+def testKnownWordRevertRestoresTheTarget(app: QApplication) -> None:
+    """Word-revert restores the covered tokens to their selection-time
+    values, reseeds the box, and takes the selection; the target persists."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")
+    _pills(dialog)[1].click()  # 'loud' applied
+    _child(dialog, QPushButton, "wordRevertButton").click()
+    state = dialog._phraseStates[0]
+    assert state.words[2] == "loudly"  # restored from the selection-time values
+    assert _box(dialog).text() == "loudly"
+    assert dialog._knownTarget is not None
+    assert dialog._wordPillSelected is True
+
+
+# ******************************************************************************
+def testKnownLearnWritesAndPersists(app: QApplication) -> None:
+    """Learn is the only commit path for a word no suggestion fits: it
+    teaches the host, writes the box text to the covered tokens, and the
+    target persists (end-stop — no advance)."""
+    host = MockProofreadHost()
+    dialog = _dialog(SAMPLE, host)
+    _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")
+    _box(dialog).setText("loudword")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert host.learned == ["loudword"]
+    assert dialog._phraseStates[0].words[2] == "loudword"
+    assert _box(dialog).text() == "loudword"  # the box keeps the text
+    assert dialog._knownTarget is not None  # the target persists
+
+
+# ******************************************************************************
+def testKnownTargetDroppedByWordNavigation(app: QApplication) -> None:
+    """Word Prev/Next replace a known target and resume unknown navigation."""
+    dialog = _dialog(["x y z"], _KnownNavHost())
+    _preview(dialog).wordDoubleClicked.emit(2, 3, "y")
+    assert dialog._knownTarget is not None
+    _child(dialog, QPushButton, "wordNext").click()
+    assert dialog._knownTarget is None  # navigation wins
+    assert dialog.currentWord() == "z"
+
+
+# ******************************************************************************
+def testKnownTargetDroppedByPhraseNavigation(app: QApplication) -> None:
+    """Phrase navigation drops a pending known target."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")
+    assert dialog._knownTarget is not None
+    _child(dialog, QPushButton, "navNext").click()
+    assert dialog._knownTarget is None
+
+
+# ******************************************************************************
+def testKnownTargetCoveredTokensReadRenderedCoordinates(app: QApplication) -> None:
+    """Review Focus 3: after a correction shifts word lengths, the known
+    target's covered tokens map by RENDERED coordinates — a segmented-coordinate
+    span would wrongly cover the shortened neighbour too."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _box(dialog).setText("b")
+    _child(dialog, QPushButton, "learnButton").click()  # 'bark' -> 'b'
+    assert _preview(dialog).renderedText() == "dogs b loudly"
+    # 'loudly' now renders at (7, 13) — not its segmented span (10, 16).
+    _preview(dialog).wordDoubleClicked.emit(7, 13, "loudly")
+    target = dialog._knownTarget
+    assert target is not None
+    assert target.covered == (2,)  # only 'loudly' — not ('bark', 'loudly')
+    assert target.word == "loudly"
 
 
 # ******************************************************************************

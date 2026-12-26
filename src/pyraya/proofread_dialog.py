@@ -1725,6 +1725,29 @@ _LEGEND_FONT_SCALE = 0.8
 
 
 # ******************************************************************************
+@dataclass(frozen=True)
+class _KnownTarget:
+    """A selected known word's review target (spec §3).
+
+    The target is identified by its covered word-token indices — stable
+    through spell edits (a spell edit never changes the token structure) —
+    so its commit reads rendered coordinates regardless of corrections
+    already applied (Review Focus 3).
+
+    Attributes:
+        covered: the covered word-token indices, in token order.
+        word: the run's text at selection — the word's canonical form for
+            this edit session (the revert pill and the suggestion keys).
+        values: the covered tokens' values at selection — Word-revert
+            restores them per token.
+    """
+
+    covered: tuple[int, ...]
+    word: str
+    values: tuple[str, ...]
+
+
+# ******************************************************************************
 class ProofreadDialog(QDialog):
     """The phrase-centric, two-step proofreading dialog (str-in, str-out).
 
@@ -1821,6 +1844,7 @@ class ProofreadDialog(QDialog):
         self._settingBox = False
         self._wordPillSelected = False
         self._armedGap: int | None = None
+        self._knownTarget: _KnownTarget | None = None
         self._buildUi()
         self._showPhrase()
 
@@ -2132,6 +2156,7 @@ class ProofreadDialog(QDialog):
         the kept segmented structure. Navigation never moves the switch
         widget itself — its state carries globally.
         """
+        self._clearKnownTarget()  # navigation wins (spec §3.1)
         count = len(self._phraseStates)
         if count:
             state = self._phraseStates[self._currentIndex]
@@ -2219,6 +2244,7 @@ class ProofreadDialog(QDialog):
         if not self._phraseStates:
             return
         state = self._phraseStates[self._currentIndex]
+        self._clearKnownTarget()  # a reset wins (spec §3.1)
         self._rebuildSegmentation(state)
         state.accepted = False
         self._learnFeedback.setText("")
@@ -2373,6 +2399,7 @@ class ProofreadDialog(QDialog):
         self._preview.tokenArmRequested.connect(self._onTokenArmRequested)
         self._preview.tokenDisarmRequested.connect(self._onTokenDisarmRequested)
         self._preview.boundaryStep.connect(self._onBoundaryStep)
+        self._preview.wordDoubleClicked.connect(self._onWordDoubleClicked)
         self._manualEdit.textChanged.connect(self._onManualTextChanged)
 
     def _rederive(self) -> None:
@@ -2424,6 +2451,7 @@ class ProofreadDialog(QDialog):
         if not (state.accepted or self._autoSegCheck.isChecked()):
             return
         gap.on = not gap.on
+        self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
         self._resetSpellLayer(state)
         self._deriveWordList(state)
         self._rederive()
@@ -2459,6 +2487,7 @@ class ProofreadDialog(QDialog):
                 # Re-segmentation changed the accepted phrase: its outcome is
                 # no longer what the user approved, so drop the acceptance.
                 state.accepted = False
+        self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
         self._applySwitchToGaps(state, checked)
         self._resetSpellLayer(state)
         self._deriveWordList(state)
@@ -2584,6 +2613,7 @@ class ProofreadDialog(QDialog):
         state.accepted = False
         self._resetSpellLayer(state)
         self._deriveWordList(state)
+        self._clearKnownTarget()  # a boundary shift is a segmentation change (spec §2.3)
         self._rederive()
         # The arm survives the step (the gap index is stable) — unless the
         # accepted-clear would hide the marker (switch OFF): then it drops.
@@ -2626,7 +2656,7 @@ class ProofreadDialog(QDialog):
         changes only); a refresh never re-derives it and never drops a word.
         """
         self._refreshWordDisplay()
-        self._rebuildSuggestions()
+        self._rebuildSuggestions(self.currentWord())
 
     def _refreshWordDisplay(self) -> None:
         """Everything :meth:`_refreshWordReview` does except rebuilding the
@@ -2640,6 +2670,21 @@ class ProofreadDialog(QDialog):
         navigation or a segmentation change, never on a pill click.
         """
         state = self._currentState()
+        if self._knownTarget is not None:
+            # Known target active: the Word pill shows the target's word; the
+            # counter and nav stay bound to the unknown list (spec §3.3 — the
+            # tint is the primary "what am I editing" signal).
+            self._wordRevertButton.setText(self._knownTarget.word)
+            self._wordRevertButton.setEnabled(True)
+            count = len(self._unknownRuns)
+            if state is not None and count:
+                self._wordCounterLabel.setText(f"Word {state.wordIndex + 1} of {count}")
+            else:
+                self._wordCounterLabel.setText("")
+            self._wordPrev.setEnabled(state is not None and state.wordIndex > 0)
+            self._wordNext.setEnabled(state is not None and state.wordIndex < count - 1)
+            self._refreshActionEnablement()
+            return
         if state is None:
             self._unknownRuns = []
             self._wordRevertButton.setText("No unknown words")
@@ -2668,6 +2713,7 @@ class ProofreadDialog(QDialog):
         state = self._currentState()
         if state is None or state.wordIndex <= 0:
             return
+        self._clearKnownTarget()  # navigation wins (spec §3.1)
         state.wordIndex -= 1
         self._refreshWordSurface()
 
@@ -2676,6 +2722,7 @@ class ProofreadDialog(QDialog):
         state = self._currentState()
         if state is None or state.wordIndex >= len(self._unknownRuns) - 1:
             return
+        self._clearKnownTarget()  # navigation wins (spec §3.1)
         state.wordIndex += 1
         self._refreshWordSurface()
 
@@ -2739,19 +2786,23 @@ class ProofreadDialog(QDialog):
         """The suggestion pills currently in the row, in row order."""
         return self._pillRow.findChildren(SuggestionPill, "suggestionPill")
 
-    def _rebuildSuggestions(self) -> None:
-        """Refill the pill row from the host for the current word.
+    def _rebuildSuggestions(self, word: str | None) -> None:
+        """Refill the pill row from the host for *word*.
 
         Drops the previous pills first — reparenting them out so ``findChildren``
         stops seeing them at once, then scheduling their deletion — and fills the
-        row from :meth:`ProofreadHost.suggestions` for :meth:`currentWord`. With
-        no current word or no suggestions the row is left empty.
+        row from :meth:`ProofreadHost.suggestions` for *word*. With ``None`` or no
+        suggestions the row is left empty. The known-target flow keys the row on
+        the target's word (and, on a live box edit, the box text) instead of the
+        unknown word.
+
+        Args:
+            word: the word the suggestions key on, or ``None`` for an empty row.
         """
         for pill in self._pills():
             self._pillRowLayout.removeWidget(pill)
             pill.setParent(None)
             pill.deleteLater()
-        word = self.currentWord()
         if word is None:
             return
         for option in self.host.suggestions(word):
@@ -2777,8 +2828,29 @@ class ProofreadDialog(QDialog):
         is seeded with the applied text under the ``_settingBox`` guard.
         """
         state = self._currentState()
+        if state is None:
+            return
+        if self._knownTarget is not None:
+            # Known target: apply to the target's covered tokens; the target
+            # persists and the row is NOT rebuilt (the clicked pill keeps its
+            # exclusive tick — spec §3.2).
+            self._applyBoxTextToTokens(state, self._knownTarget.covered, text)
+            self._refreshWordDisplay()
+            self._refreshPreview()
+            self._refreshCommitGate()
+            sender = self.sender()
+            for pill in self._pills():
+                pill.setChecked(pill is sender)
+            self._wordPillSelected = False  # the selection moved to the suggestion pill
+            self._refreshWordRevertStyle()
+            self._settingBox = True
+            try:
+                self._manualEdit.setText(text)
+            finally:
+                self._settingBox = False
+            return
         run = self._currentRun()
-        if state is None or run is None:
+        if run is None:
             return
         self._applyBoxTextToRun(state, run, text)
         self._refreshWordDisplay()
@@ -2814,8 +2886,31 @@ class ProofreadDialog(QDialog):
         suggestion click leaves one checked over an uncorrected word).
         """
         state = self._currentState()
+        if state is None:
+            return
+        if self._knownTarget is not None:
+            # Known target: restore the covered tokens to their
+            # selection-time values, reseed the box and the suggestion row,
+            # and take the selection; the target persists (spec §3.2).
+            target = self._knownTarget
+            for k, i in enumerate(target.covered):
+                state.words[i] = target.values[k]
+            self._refreshWordDisplay()
+            self._refreshPreview()
+            self._refreshCommitGate()
+            self._rebuildSuggestions(target.word)
+            self._settingBox = True
+            try:
+                self._manualEdit.setText(target.word)
+            finally:
+                self._settingBox = False
+            for pill in self._pills():
+                pill.setChecked(False)  # the selection is exclusive across both rows
+            self._wordPillSelected = True  # the click takes the selection
+            self._refreshWordRevertStyle()
+            return
         run = self._currentRun()
-        if state is None or run is None:
+        if run is None:
             return
         covered = self._coveredTokens(state, run)
         if not covered:
@@ -2851,6 +2946,52 @@ class ProofreadDialog(QDialog):
             seed += state.words[i]
         return seed
 
+    def _clearKnownTarget(self) -> None:
+        """Drop any pending known-word target (navigation / segmentation wins).
+
+        The callers refresh the surface afterwards: the Word row reverts to the
+        unknown pill, the suggestions re-key on the unknown word, and the tint
+        clears (Task 7).
+        """
+        self._knownTarget = None
+
+    def _onWordDoubleClicked(self, start: int, end: int, text: str) -> None:
+        """A double-click on a known word: make it the review target.
+
+        Known-only (spec §3.1): an unknown word's double-click is inert —
+        unknown words are reached by the Word row / Prev/Next navigation. The
+        covered tokens are walked over the working ``words`` (rendered
+        coordinates — Review Focus 3); the target stores their indices
+        (stable through spell edits) and their selection-time values (for
+        revert). Seeding: the revert pill and the box take the word, the
+        suggestion row keys on it, and the selection clears.
+
+        Args:
+            start: the hit word run's start in the rendered text.
+            end: the hit word run's end (exclusive).
+            text: the hit word run's text.
+        """
+        state = self._currentState()
+        if state is None or not self.host.isKnown(text):
+            return
+        covered = self._coveredTokensIn(state, (start, end, text), state.words)
+        if not covered:
+            return
+        self._knownTarget = _KnownTarget(
+            tuple(covered), text, tuple(state.words[i] for i in covered)
+        )
+        self._refreshWordDisplay()  # the Word pill shows the target's word
+        self._rebuildSuggestions(text)
+        self._settingBox = True
+        try:
+            self._manualEdit.setText(text)
+        finally:
+            self._settingBox = False
+        for pill in self._pills():
+            pill.setChecked(False)
+        self._wordPillSelected = False
+        self._refreshWordRevertStyle()
+
     def _onManualTextChanged(self, text: str) -> None:
         """The Manual Edit box changed: a real edit clears the pill selection
         and the Word pill's selection.
@@ -2876,6 +3017,10 @@ class ProofreadDialog(QDialog):
                     self._manualEdit.setText(stripped)
                 finally:
                     self._settingBox = False
+            if self._knownTarget is not None:
+                # Live re-run (known target only — the unknown flow keeps its
+                # stable-list contract): the row follows the box text.
+                self._rebuildSuggestions(self._manualEdit.text())
         self._refreshActionEnablement()
 
     def _refreshActionEnablement(self) -> None:
@@ -2905,22 +3050,33 @@ class ProofreadDialog(QDialog):
             return None
         return self._unknownRuns[state.wordIndex]
 
-    def _coveredTokens(self, state: ProofreadPhrase, run: tuple[int, int, str]) -> list[int]:
-        """The word-token indices the run's span intersects, in token order.
+    def _coveredTokensIn(
+        self, state: ProofreadPhrase, run: tuple[int, int, str], tokens: Sequence[str]
+    ) -> list[int]:
+        """The token indices the run's span intersects, walking *tokens*.
 
-        The spans accumulate over the SEGMENTED structure —
-        ``state.initialWords`` plus each rendering gap's length — so the
-        run's segmented-coordinate span intersects the right tokens
-        regardless of substitutions already applied. Each word token's
-        ``(start, end)`` span is computed by accumulating the word length
-        plus each rendering gap's length. A token is covered when its span
-        intersects the run's span; covered tokens are contiguous (a run only
-        merges across off gaps). Shared by the apply and revert paths.
+        The run's span is in *tokens*' rendered coordinates (the same token
+        list, plus each rendering gap's text, builds the rendered text), so
+        the accumulation walks *tokens*. The known-target selection walks
+        the working ``words`` (rendered coordinates — Review Focus 3); the
+        unknown-word flow walks the segmented ``initialWords``. Each word
+        token's ``(start, end)`` span is computed by accumulating the word
+        length plus each rendering gap's length; a token is covered when
+        its span intersects the run's span; covered tokens are contiguous
+        (a run only merges across off gaps).
+
+        Args:
+            state: the phrase's state (its gaps drive the accumulation).
+            run: the ``(start, end, text)`` span in *tokens*' coordinates.
+            tokens: the token list to walk.
+
+        Returns:
+            the covered token indices, in token order.
         """
         runStart, runEnd, _ = run
         pos = 0
         covered: list[int] = []
-        for i, word in enumerate(state.initialWords):
+        for i, word in enumerate(tokens):
             wordStart = pos
             pos += len(word)
             wordEnd = pos
@@ -2930,6 +3086,35 @@ class ProofreadDialog(QDialog):
                 pos += len(state.gaps[i].text)
         return covered
 
+    def _coveredTokens(self, state: ProofreadPhrase, run: tuple[int, int, str]) -> list[int]:
+        """The word-token indices the unknown run's span intersects, in token
+        order (segmented coordinates — walks ``initialWords``).
+
+        The spans accumulate over the SEGMENTED structure —
+        ``state.initialWords`` plus each rendering gap's length — so the
+        run's segmented-coordinate span intersects the right tokens
+        regardless of substitutions already applied. Shared by the apply
+        and revert paths. See :meth:`_coveredTokensIn` for the walk itself.
+        """
+        return self._coveredTokensIn(state, run, state.initialWords)
+
+    def _applyBoxTextToTokens(
+        self, state: ProofreadPhrase, covered: Sequence[int], boxText: str
+    ) -> None:
+        """Write *boxText* into the word tokens *covered* (the first takes the
+        text, the rest are emptied — the tokens a correction collapses).
+
+        Args:
+            state: the phrase's state.
+            covered: the covered token indices.
+            boxText: the text to write.
+        """
+        if not covered:
+            return
+        state.words[covered[0]] = boxText
+        for i in covered[1:]:
+            state.words[i] = ""
+
     def _applyBoxTextToRun(
         self, state: ProofreadPhrase, run: tuple[int, int, str], boxText: str
     ) -> None:
@@ -2938,12 +3123,7 @@ class ProofreadDialog(QDialog):
         The box text lands in the first covered token and the rest are emptied
         (the tokens a correction collapses).
         """
-        covered = self._coveredTokens(state, run)
-        if not covered:
-            return
-        state.words[covered[0]] = boxText
-        for i in covered[1:]:
-            state.words[i] = ""
+        self._applyBoxTextToTokens(state, self._coveredTokens(state, run), boxText)
 
     def _acceptPhrase(self) -> None:
         """Accept Phrase: commit the current phrase's outcome and advance.
@@ -2993,6 +3173,15 @@ class ProofreadDialog(QDialog):
         if self.host.learn(boxText):
             self._learnFeedback.setText("")
             state = self._currentState()
+            if state is not None and self._knownTarget is not None:
+                # Known target: write to the covered tokens; the target
+                # persists (end-stop — no advance) and the box keeps the
+                # text (spec §3.2).
+                self._applyBoxTextToTokens(state, self._knownTarget.covered, boxText)
+                self._refreshWordDisplay()
+                self._refreshPreview()
+                self._refreshCommitGate()
+                return
             run = self._currentRun()
             if state is not None and run is not None:
                 self._applyBoxTextToRun(state, run, boxText)
