@@ -294,8 +294,9 @@ two dozen characters a side) and stops at a paragraph edge.
 the phrase to its original; editing an accepted phrase in a way that changes
 its outcome drops the acceptance and you must accept it again. Prev/Next
 stop at the ends of the list. "Commit All" enables
-only while at least one accepted phrase differs from its original — and
-Cancel leaves the document untouched. The "Proofread word" trigger is the
+as soon as at least one phrase is accepted — an accept whose rendered text
+equals the original is absorbed silently at commit (only real changes are
+written) — and Cancel leaves the document untouched. The "Proofread word" trigger is the
 exception: it reviews a single phrase, so there Accept Phrase commits
 directly (the dialog closes and the change is written) and "Commit All"
 stays disabled as the redundant path.

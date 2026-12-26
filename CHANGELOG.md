@@ -49,6 +49,11 @@ into this release version.
   segmentation: a phrase's token structure re-derives from the live
   dictionary when an unaccepted phrase is entered and on Revert —
   instead of keeping the load-time snapshot.
+- "Commit All" now enables as soon as a phrase is accepted — even an
+  unchanged one — instead of only while some output differs from its
+  original, so accepting a word no longer leaves the button disabled (it
+  read as broken). No-op accepts (input == output) are absorbed silently
+  at commit, so only real changes reach the document.
 
 ### Changed
 
