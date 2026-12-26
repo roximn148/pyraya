@@ -33,24 +33,44 @@ into this release version.
   it — its covered run becomes the review target (suggestion pills,
   Word-revert, and Learn all operate on it). The current review target
   is marked with a translucent tint over its run in the preview.
+- The proofread dialog carries explicit segmentation ops: **Revert**
+  re-seeds the phrase from its original text (honouring the
+  auto-segmentation switch) and discards corrections; **Clear** removes
+  all suggested spaces — merging the words they separated — while
+  keeping corrections; **Re-segment** clears first and then re-runs the
+  engine over the corrected text, so every suggested space is new. The
+  preview panel's border reports the phrase's state (plain, amber while
+  in progress, green once accepted), and the navigation counter shows
+  how many phrases are accepted.
 
 ### Fixed
 
 - A word learned while the proofread dialog is open now reaches the
   segmentation: a phrase's token structure re-derives from the live
-  dictionary at every establishing point — phrase entry, reset, and the
-  auto-segmentation switch's ON transition — instead of keeping the
-  load-time snapshot.
+  dictionary when an unaccepted phrase is entered and on Revert —
+  instead of keeping the load-time snapshot.
 
 ### Changed
 
-- The auto-segmentation switch is now a directional gesture: turning it
-  ON re-applies the segmentation from the live dictionary (the current
-  phrase, accepted or not), turning it OFF only hides the suggested
-  spaces and never re-derives. Both directions previously only snapped
-  the load-time structure. When an ON toggle re-segments an accepted
-  phrase and its word boundaries change, the acceptance is stale: the
-  `accepted` flag clears and the phrase must be accepted again.
+- The proofread dialog's state model is now a working copy: the phrase
+  renders and the spell checker reads `workingWords` — seeded from the
+  original verbatim, with corrections applied over it — and the unknown
+  word list derives from it, re-deriving only on a segmentation change
+  (a corrected word stays reachable until then through Word-revert and
+  the known-word double-click).
+- The auto-segmentation switch is now a landing-time preference: it has
+  no handler, and flipping it mid-edit records intent only — nothing on
+  screen changes. It is read when an unaccepted phrase is entered and by
+  Revert (which replaces Reset Phrase and restores the phrase from its
+  original).
+- Acceptance invalidation is outcome-based: an accepted phrase loses
+  its acceptance only when an edit changes the phrase's outcome (a
+  no-op edit leaves it standing); Revert and a boundary move clear it
+  unconditionally.
+- The proofread dialog's controls are regrouped around what they act on
+  — Revert and the switch beside the Original field, Clear and
+  Re-segment on the Preview row, Cancel and Commit All in the footer —
+  and the space legend now reads Original,/On,/Off.
 
 ## [0.1.0a19] - 2026-12-25
 

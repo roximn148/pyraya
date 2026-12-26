@@ -254,22 +254,25 @@ renders its reviewed text; a skipped phrase, or one accepted without
 changes, comes back verbatim, so only phrases you actually changed ever
 reach the document. Inside, each phrase is reviewed in two steps:
 
-1. **Segmentation** — the preview shows the phrase as one shaped run,
-   marking the spaces the engine suggests inserting; the auto-segmentation
-   switch applies them all at once, and clicking a marker toggles a single
-   one. A suggested-space marker can also be moved: Ctrl+left-click it to
-   arm it (a badge appears above it), then press Left/Right to shift the
-   word boundary one character per press in the direction you see it. A
-   word never collapses to zero characters, and each step reverts
-   earlier corrections. Segmentation only inserts — it never removes a
-   space. The segmentation is re-derived from the live dictionary each time the phrase
-   is entered (unaccepted), reset, or the switch is turned back ON, so a
-   word learned mid-session reaches the segmentation at the next of those
-   touches; toggling the switch OFF only hides the suggested spaces and
-   never re-derives. Turning the switch back ON an already-accepted phrase
-   re-segments it too — and if that re-segmentation changes the split, the
-   acceptance is dropped and you must accept the phrase again.
-2. **Spell check** — the unknown words of the segmented text, one at a
+1. **Segmentation** — the preview shows the phrase as one shaped run over a
+   **working copy** of it, marking the spaces the engine suggests inserting;
+   clicking a marker toggles a single suggested space. A suggested-space
+   marker can also be moved: Ctrl+left-click it to arm it (a badge appears
+   above it), then press Left/Right to shift the word boundary one character
+   per press in the direction you see it. A word never collapses to zero
+   characters, and each step reverts earlier corrections. Segmentation only
+   inserts — it never removes a space. The auto-segmentation switch beside
+   the Original field records your preference — whether the suggested spaces
+   land ON or OFF when you enter a phrase — and **Revert** below it
+   re-seeds the phrase from its original text, honouring that switch. On the
+   preview row, **Clear** removes all suggested spaces (merging the words
+   they separated) while keeping your corrections, and **Re-segment** clears
+   first and then re-runs the engine over the corrected text, so every
+   suggested space is new. The preview's border reports the phrase's state:
+   plain while unchanged, amber while you have edits but have not accepted,
+   green once accepted — and the counter up top keeps track of how many
+   phrases you have accepted.
+2. **Spell check** — the unknown words of the working copy, one at a
    time, each arriving in all three places at once: the Word pill, the
    suggestion pills, and the Manual Edit box (seeded with the word
    itself). Pick a suggestion pill (it applies immediately), put the
@@ -287,8 +290,10 @@ around it, greyed out, with the phrase in darker ink — because the modal
 dialog hides the document. The snippet snaps to word boundaries (up to about
 two dozen characters a side) and stops at a paragraph edge.
 
-"Accept Phrase" fixes the current phrase and moves on; "Reset Phrase"
-restores it; Prev/Next stop at the ends of the list. "Commit All" enables
+"Accept Phrase" fixes the current phrase and moves on; "Revert" restores
+the phrase to its original; editing an accepted phrase in a way that changes
+its outcome drops the acceptance and you must accept it again. Prev/Next
+stop at the ends of the list. "Commit All" enables
 only while at least one accepted phrase differs from its original — and
 Cancel leaves the document untouched. The "Proofread word" trigger is the
 exception: it reviews a single phrase, so there Accept Phrase commits
