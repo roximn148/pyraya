@@ -1014,6 +1014,7 @@ class PhrasePreviewWidget(QWidget):
         self._unknownSpans: list[tuple[int, int]] = []
         self._showSuggested = True
         self._acceptedMarker = False
+        self._currentSpan: tuple[int, int] | None = None
         self._scrollOffset = 0
         self._doc = QTextDocument(self)
         options = QTextOption(Qt.AlignmentFlag.AlignHCenter)
@@ -1079,6 +1080,20 @@ class PhrasePreviewWidget(QWidget):
         if self._acceptedMarker != accepted:
             self._acceptedMarker = accepted
             self.update()
+
+    def setCurrentWordSpan(self, span: tuple[int, int] | None) -> None:
+        """Mark the current review target's word run with the focus tint.
+
+        The wash paints beneath the glyphs over the target's character span
+        in the rendered text. Paint-only — the wash resolves from the theme
+        per paint, so a palette swap re-colours it with no re-shape.
+
+        Args:
+            span: the target's ``(start, end)`` character span in the
+                rendered text, or ``None`` for no target.
+        """
+        self._currentSpan = span
+        self.update()
 
     def renderedText(self) -> str:
         """The text last passed to :meth:`setRender`."""
@@ -1343,6 +1358,7 @@ class PhrasePreviewWidget(QWidget):
         while block.isValid():
             layout = block.layout()
             if layout is not None:
+                self._paintCurrentTint(painter, layout, y, offset)
                 self._paintGapMarkers(painter, layout, y, offset)
                 # ``QTextLayout.draw`` paints the run in the painter's current
                 # pen colour, so reset it to the stop's ink — the main editor's
@@ -1353,6 +1369,41 @@ class PhrasePreviewWidget(QWidget):
                 layout.draw(painter, QPointF(0.0, y) + offset)
                 y += layout.boundingRect().height()
             block = block.next()
+
+    def _paintCurrentTint(
+        self, painter: QPainter, layout: QTextLayout, y: float, offset: QPointF
+    ) -> None:
+        """Paint the current target's wash: one rect per line the span touches.
+
+        The span's character range is intersected with each line's range
+        (``QTextLine.textStart``; the next line's ``textStart`` is the
+        boundary, the last line ends at the text length — ``textEnd`` is not
+        in the stubs). The x extent is ``min..max`` of the line's
+        ``cursorToX`` at the clipped ends (RTL-safe, the ``tokenAt`` idiom);
+        the y band is the line's full height. The colour is the stop's
+        ``currentWordTint``, resolved per paint.
+        """
+        if self._currentSpan is None:
+            return
+        start, end = self._currentSpan
+        text = self._text
+        theme = resolveTheme(self.palette())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.proofread.currentWordTint)
+        lineCount = layout.lineCount()
+        for i in range(lineCount):
+            line = layout.lineAt(i)
+            lineStart = line.textStart()
+            lineEnd = layout.lineAt(i + 1).textStart() if i + 1 < lineCount else len(text)
+            lo = max(start, lineStart)
+            hi = min(end, lineEnd)
+            if lo >= hi:
+                continue
+            x1, _ = cast("tuple[float, float]", line.cursorToX(lo))
+            x2, _ = cast("tuple[float, float]", line.cursorToX(hi))
+            rectX = min(x1, x2) + offset.x()
+            rectW = abs(x2 - x1)
+            painter.drawRect(QRectF(rectX, y + line.y(), rectW, line.height()))
 
     def _paintGapMarkers(
         self,

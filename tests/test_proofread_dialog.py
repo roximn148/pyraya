@@ -610,6 +610,23 @@ def _imageHasColor(image: QImage, color: QColor, tolerance: int = 48) -> bool:
 
 
 # ******************************************************************************
+def _washComposite(token: QColor, base: QColor) -> QColor:
+    """The SrcOver composite of *token* (alpha *a*) painted over *base*.
+
+    Per channel ``a*c + (255-a)*b``, rounded — what a translucent wash
+    actually reads as on screen. A wash token's raw RGB never appears in a
+    grab (alpha 48/64 over an opaque surface blends toward the base), so
+    tint pins compare against this composite, not the raw token.
+    """
+    a = token.alpha() / 255.0
+    return QColor(
+        round(a * token.red() + (1 - a) * base.red()),
+        round(a * token.green() + (1 - a) * base.green()),
+        round(a * token.blue() + (1 - a) * base.blue()),
+    )
+
+
+# ******************************************************************************
 def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
     """Each marker paints its own colour: green line / red dashed line / orange dot."""
     preview = PhrasePreviewWidget()
@@ -838,6 +855,53 @@ def testPreviewFollowsTheDarkPalette(app: QApplication) -> None:
     # WindowText #DFDFDF (per-channel differences 6/8/12) — only genuine
     # ink-core pixels match.
     assert _imageHasColor(image, DarkStop.ink, tolerance=4), "dark ink missing"
+
+
+# ******************************************************************************
+def testCurrentTargetTintPaintsBeneathTheGlyphs(app: QApplication) -> None:
+    """setCurrentWordSpan paints the wash over the word's run rect."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    base = preview.palette().color(QPalette.ColorRole.Base)
+    expected = _washComposite(LightStop.proofread.currentWordTint, base)
+    # No span: no wash.
+    image = preview.grab().toImage()
+    assert not _imageHasColor(image, expected, tolerance=8)
+    # Span over 'bark' (5..9): the wash appears.
+    preview.setCurrentWordSpan((5, 9))
+    image = preview.grab().toImage()
+    assert _imageHasColor(image, expected, tolerance=8)
+
+
+# ******************************************************************************
+def testCurrentTargetTintFollowsTheDarkPalette(app: QApplication) -> None:
+    """The wash re-resolves from the dark stop on a palette swap (per paint)."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [], [])
+    preview.setCurrentWordSpan((0, 4))
+    base = QColor(0x1E, 0x1E, 0x1E)
+    palette = preview.palette()
+    palette.setColor(QPalette.ColorRole.Base, base)
+    preview.setPalette(palette)
+    expected = _washComposite(DarkStop.proofread.currentWordTint, base)
+    image = preview.grab().toImage()
+    assert _imageHasColor(image, expected, tolerance=8)
+
+
+# ******************************************************************************
+def testCurrentTargetTintNoneClearsIt(app: QApplication) -> None:
+    """setCurrentWordSpan(None) removes the wash."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [], [])
+    base = preview.palette().color(QPalette.ColorRole.Base)
+    expected = _washComposite(LightStop.proofread.currentWordTint, base)
+    preview.setCurrentWordSpan((5, 9))
+    assert _imageHasColor(preview.grab().toImage(), expected, tolerance=8)
+    preview.setCurrentWordSpan(None)
+    assert not _imageHasColor(preview.grab().toImage(), expected, tolerance=8)
 
 
 # ******************************************************************************
