@@ -1110,9 +1110,10 @@ class PhrasePreviewWidget(QWidget):
         """Arm (or disarm) the gap whose marker carries the badge.
 
         Arming gives the preview keyboard focus (StrongFocus) so the step
-        keys reach it; disarming restores NoFocus. The badge is paint-only;
-        a no-change call is silent (it must not re-trigger FocusOut on
-        disarm).
+        keys reach it; disarming restores NoFocus and drops focus (an
+        already-focused preview would otherwise keep keyboard focus even
+        with NoFocus). The badge is paint-only; a no-change call is silent
+        (it must not re-trigger FocusOut on disarm).
 
         Args:
             index: the armed gap's index, or ``None`` to disarm.
@@ -1125,6 +1126,7 @@ class PhrasePreviewWidget(QWidget):
             self.setFocus()
         else:
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.clearFocus()
         self.update()
 
     def renderedText(self) -> str:
@@ -1280,11 +1282,13 @@ class PhrasePreviewWidget(QWidget):
     # ------------------------------------------------------------ interaction
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Left press: Ctrl arms the hit marker, a plain click while armed
-        disarms (swallowing the toggle), otherwise it toggles the hit marker."""
+        """Left press: Ctrl arms the hit painted marker, a plain click while
+        armed disarms (swallowing the toggle), otherwise it toggles the hit
+        marker. Hidden markers (``showSuggested`` False) are not marker
+        territory — the word underneath stays a word gesture."""
         if event.button() == Qt.MouseButton.LeftButton:
             ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-            index = self.tokenAt(event.position().toPoint())
+            index = self.tokenAt(event.position().toPoint(), visibleOnly=True)
             if ctrl:
                 self.tokenArmRequested.emit(index)
                 event.accept()
@@ -1301,11 +1305,12 @@ class PhrasePreviewWidget(QWidget):
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         """Double-click: select the word run under the point for known-word
-        editing — unless it lands in a gap marker's hit zone (marker territory
-        stays a marker gesture). Does not call ``super()`` for the left
-        button: the default forwards the ``MouseButtonDblClick`` event into
-        ``mousePressEvent``, which would re-toggle the marker (probed on
-        PySide6 6.12).
+        editing — unless it lands in a painted gap marker's hit zone (marker
+        territory stays a marker gesture; a hidden INSERTED marker is not
+        marker territory, so the word underneath stays selectable). Does not
+        call ``super()`` for the left button: the default forwards the
+        ``MouseButtonDblClick`` event into ``mousePressEvent``, which would
+        re-toggle the marker (probed on PySide6 6.12).
 
         While armed, a double-click carries two effects: the press takes the
         plain-click disarm path (the toggle is swallowed) and the trailing
@@ -1315,7 +1320,7 @@ class PhrasePreviewWidget(QWidget):
         """
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position().toPoint()
-            if self.tokenAt(pos) is None:  # not marker territory
+            if self.tokenAt(pos, visibleOnly=True) is None:  # not painted-marker territory
                 run = self.wordAt(pos)
                 if run is not None:
                     self.wordDoubleClicked.emit(*run)
@@ -1342,11 +1347,16 @@ class PhrasePreviewWidget(QWidget):
                 return
         super().keyPressEvent(event)
 
-    def tokenAt(self, pos: QPoint) -> int | None:
+    def tokenAt(self, pos: QPoint, visibleOnly: bool = False) -> int | None:
         """The gap index whose marker covers widget point *pos*.
 
         Args:
             pos: the point in widget coordinates.
+            visibleOnly: when True, skip markers that are not painted — the
+                hidden INSERTED boundaries under ``showSuggested`` False (a
+                marker the user cannot see is not marker territory); LOCKED
+                dots always count. The default ``False`` reports every gap
+                (the dialog's inertness gates own hidden markers).
 
         Returns:
             the gap index, or ``None`` when no marker covers *pos*. The hit
@@ -1359,11 +1369,14 @@ class PhrasePreviewWidget(QWidget):
             several zones cover the point — dense scripts pack boundaries
             closer than their zones — the zone whose glyph centre is nearest
             the click wins, never the first index that happens to cover it.
-            Every gap is reported — inertness has two owners, both the
-            dialog's: locked gaps (an original space is never removable) and
-            hidden INSERTED boundaries (the ``showSuggested`` gate — an
+            By default every gap is reported — inertness has two owners, both
+            the dialog's: locked gaps (an original space is never removable)
+            and hidden INSERTED boundaries (the ``showSuggested`` gate — an
             unaccepted phrase under the switch OFF shows a clean original, its
-            boundaries inert).
+            boundaries inert). With *visibleOnly* true the hidden INSERTED
+            spans are skipped, so the hit test reports exactly the painted
+            markers — gesture territory (a double-click on a word underneath
+            a hidden marker stays a word gesture).
         """
         layout = self._doc.firstBlock().layout()
         if layout is None:
@@ -1374,6 +1387,8 @@ class PhrasePreviewWidget(QWidget):
         bestCentreDist = float("inf")
         for gapIndex in range(len(self._gapSpans)):
             span = self._gapSpans[gapIndex]
+            if visibleOnly and span.kind is SpaceTokenKind.INSERTED and not self._showSuggested:
+                continue
             start, end = span.start, span.end
             cursor = layout.lineForTextPosition(start)
             if cursor is None or not cursor.isValid():
@@ -2543,7 +2558,8 @@ class ProofreadDialog(QDialog):
         cannot see is not clickable (spec §6.2). A real flip is a
         segmentation change: the spell layer resets (substitutions revert,
         the word index returns to 0), the word list re-derives over the new
-        boundaries, and the review inputs reset with the refresh.
+        boundaries, the review inputs reset with the refresh, and the
+        boundary mode ends (a pending arm drops).
         """
         state = self._currentState()
         if state is None or not 0 <= index < len(state.gaps):
@@ -2555,6 +2571,7 @@ class ProofreadDialog(QDialog):
             return
         gap.on = not gap.on
         self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
+        self._dropArm()  # a segmentation change ends the boundary mode
         self._resetSpellLayer(state)
         self._deriveWordList(state)
         self._rederive()
