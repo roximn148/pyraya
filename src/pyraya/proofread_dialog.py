@@ -1820,6 +1820,7 @@ class ProofreadDialog(QDialog):
         self._unknownRuns: list[tuple[int, int, str]] = []
         self._settingBox = False
         self._wordPillSelected = False
+        self._armedGap: int | None = None
         self._buildUi()
         self._showPhrase()
 
@@ -2369,6 +2370,9 @@ class ProofreadDialog(QDialog):
 
         self._autoSegCheck.toggled.connect(self._onAutoSegToggled)
         self._preview.tokenToggled.connect(self._onTokenToggled)
+        self._preview.tokenArmRequested.connect(self._onTokenArmRequested)
+        self._preview.tokenDisarmRequested.connect(self._onTokenDisarmRequested)
+        self._preview.boundaryStep.connect(self._onBoundaryStep)
         self._manualEdit.textChanged.connect(self._onManualTextChanged)
 
     def _rederive(self) -> None:
@@ -2469,6 +2473,123 @@ class ProofreadDialog(QDialog):
         for gap in state.gaps:
             if gap.kind is not SpaceTokenKind.LOCKED:
                 gap.on = checked
+
+    def _isArmable(self, state: ProofreadPhrase, index: int) -> bool:
+        """Whether gap *index* is armable for a boundary shift.
+
+        Only a visible, rendering INSERTED marker: the auto-seg switch ON or
+        the phrase accepted (the marker's ``showSuggested`` gate — a boundary
+        the user cannot see is not armable), the gap on (an off gap has no
+        whitespace to move — its re-enable path is the plain-click toggle),
+        and not LOCKED (an original space is fixed).
+
+        Args:
+            state: the current phrase's state.
+            index: the gap index to check.
+
+        Returns:
+            whether the gap can be armed for a boundary shift.
+        """
+        if not 0 <= index < len(state.gaps):
+            return False
+        gap = state.gaps[index]
+        return (
+            gap.kind is SpaceTokenKind.INSERTED
+            and gap.on
+            and (state.accepted or self._autoSegCheck.isChecked())
+        )
+
+    def _onTokenArmRequested(self, index: int | None) -> None:
+        """A Ctrl+left-click on the preview: arm the hit marker, or disarm.
+
+        A Ctrl+click that lands on no armable marker (a LOCKED gap, an off
+        gap, a hidden INSERTED boundary, or empty space — the preview reports
+        every hit gap, inertness is the dialog's gate) disarms instead of
+        arming. One gap is armed at a time.
+
+        Args:
+            index: the hit gap index, or ``None`` (Ctrl+click on no marker).
+        """
+        state = self._currentState()
+        if index is not None and state is not None and self._isArmable(state, index):
+            self._armedGap = index
+        else:
+            self._armedGap = None
+        self._preview.setArmedGap(self._armedGap)
+
+    def _onTokenDisarmRequested(self) -> None:
+        """Esc, a plain click while armed, or a focus loss: the mode ends."""
+        self._armedGap = None
+        self._preview.setArmedGap(None)
+
+    def _onBoundaryStep(self, direction: int) -> None:
+        """A Left/Right key while armed: shift the boundary one character.
+
+        Args:
+            direction: -1 (visual left) or +1 (visual right).
+        """
+        if self._armedGap is None:
+            return
+        self._shiftBoundary(self._armedGap, direction)
+
+    def _shiftBoundary(self, gapIndex: int, direction: int) -> None:
+        """Shift the armed boundary one character in the visual direction.
+
+        The crossing character's position is read off the rendered geometry
+        (:meth:`PhrasePreviewWidget.stepEdgeChar`) — never a naive index
+        increment. The geometry reads the segmented baseline's rendering: a
+        correction that shifted word lengths would misplace the crossing
+        position (Review Focus 3), so the spell layer reverts first when one
+        was applied — the step reverts it anyway (spec §2.3).
+
+        Refusals are silent (the marker simply does not move, the arm is
+        kept): the layout cannot answer, either flanking token is empty (the
+        geometry is unreliable across an empty token), or the step would
+        collapse a word to zero characters.
+
+        Args:
+            gapIndex: the armed gap's index.
+            direction: -1 (visual left) or +1 (visual right).
+        """
+        state = self._currentState()
+        if state is None or self._armedGap is None:
+            return
+        if state.words != state.initialWords:
+            self._resetSpellLayer(state)
+            self._refreshPreview()
+        pos = self._preview.stepEdgeChar(gapIndex, direction)
+        if pos is None:
+            return
+        span = self._preview.gapSpans()[gapIndex]
+        if not state.initialWords[gapIndex] or not state.initialWords[gapIndex + 1]:
+            return  # an empty flanking token: refused, not guessed
+        text = self._preview.renderedText()
+        if pos == span.start - 1:
+            donor = gapIndex  # the left token's last char migrates right
+        elif pos == span.end:
+            donor = gapIndex + 1  # the right token's first char migrates left
+        else:
+            return
+        if len(state.initialWords[donor]) <= 1:
+            return  # the collapse hard stop: a word never reaches zero characters
+        ch = text[pos]
+        if donor == gapIndex:
+            state.initialWords[gapIndex] = state.initialWords[gapIndex][:-1]
+            state.initialWords[gapIndex + 1] = ch + state.initialWords[gapIndex + 1]
+        else:
+            state.initialWords[gapIndex] += ch
+            state.initialWords[gapIndex + 1] = state.initialWords[gapIndex + 1][1:]
+        # The boundaries changed: the acceptance is stale (spec §2.3) — the
+        # user must explicitly re-accept the new split.
+        state.accepted = False
+        self._resetSpellLayer(state)
+        self._deriveWordList(state)
+        self._rederive()
+        # The arm survives the step (the gap index is stable) — unless the
+        # accepted-clear would hide the marker (switch OFF): then it drops.
+        if not self._isArmable(state, gapIndex):
+            self._armedGap = None
+            self._preview.setArmedGap(None)
 
     def _resetSpellLayer(self, state: ProofreadPhrase) -> None:
         """Revert the phrase's spell layer to its segmented state.

@@ -1640,6 +1640,121 @@ def testSwitchToggleOnAcceptedPhraseKeepsFlagWhenSegmentationUnchanged(app: QApp
 
 
 # ******************************************************************************
+def testStepMovesTheBoundaryInVisualDirection(app: QApplication) -> None:
+    """A step migrates one character across the gap in the visual
+    direction: Left hands the left word's last char to the right word,
+    Right the mirror (the round trip restores the baseline)."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
+    _key(preview, Qt.Key.Key_Left)
+    assert state.initialWords == ["dog", "sbark", "loudly"]
+    assert preview.renderedText() == "dog sbark loudly"
+    _key(preview, Qt.Key.Key_Right)
+    assert state.initialWords == ["dogs", "bark", "loudly"]
+    assert preview.renderedText() == "dogs bark loudly"
+
+
+# ******************************************************************************
+def testStepClearsTheAcceptedFlag(app: QApplication) -> None:
+    """A boundary step on an accepted phrase clears the acceptance —
+    the boundaries changed, so re-acceptance is required (Review Focus 4,
+    mirroring the ON-toggle staleness rule)."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    _primaryButton(dialog, "acceptButton").click()  # accept phrase 0, advance
+    _child(dialog, QPushButton, "navPrev").click()  # back to it (accepted: kept)
+    assert state.accepted is True
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
+    _key(preview, Qt.Key.Key_Left)
+    assert state.accepted is False
+
+
+# ******************************************************************************
+def testStepAtTheCollapseLimitIsRefused(app: QApplication) -> None:
+    """A step that would collapse a word to zero characters is refused
+    silently — the arm survives, the baseline is untouched (Review Focus 2)."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    for _ in range(3):  # 'dogs' shrinks to 'd', one char per step
+        _key(preview, Qt.Key.Key_Left)
+    assert state.initialWords[0] == "d"
+    _key(preview, Qt.Key.Key_Left)  # would collapse 'd' — refused
+    assert state.initialWords[0] == "d"
+    assert dialog._armedGap == 0  # the arm survives a refusal
+    assert preview.renderedText() == "d ogsbark loudly"
+
+
+# ******************************************************************************
+def testStepRevertsTheSpellLayerAndReDerives(app: QApplication) -> None:
+    """Every step reverts the spell layer (prior corrections were relative
+    to the old structure), resets the word index, and re-derives the
+    unknown list over the mutated baseline."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    _pills(dialog)[1].click()  # apply 'barked' to 'bark'
+    assert state.words == ["dogs", "barked", "loudly"]
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    _key(preview, Qt.Key.Key_Left)
+    assert state.words == state.initialWords == ["dog", "sbark", "loudly"]
+    assert state.wordIndex == 0
+
+
+# ******************************************************************************
+def testArmRefusesLockedAndOffMarkers(app: QApplication) -> None:
+    """Ctrl+click arms only a visible, rendering INSERTED marker: a LOCKED
+    gap is never armable, and a Ctrl+click that lands on no armable marker
+    (or on empty space) disarms."""
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(1).toPoint(), ctrl)  # LOCKED
+    assert dialog._armedGap is None
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)  # INSERTED on
+    assert dialog._armedGap == 0
+    _clickWithMods(preview, preview.gapPos(1).toPoint(), ctrl)  # LOCKED again
+    assert dialog._armedGap is None  # the armed gap dropped
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
+    _clickWithMods(preview, QPoint(5, 5), ctrl)  # empty space
+    assert dialog._armedGap is None
+
+
+# ******************************************************************************
+def testStepDropsTheArmWhenTheMarkerWouldHide(app: QApplication) -> None:
+    """The arm survives a step — unless the step's accepted-clear hides
+    the marker (switch OFF): then the arm drops (spec §2.2)."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    preview = _preview(dialog)
+    # Accept phrase 0, return to it, switch OFF, re-enable the inserted gap
+    # individually: the only state where a step can hide its own marker.
+    _primaryButton(dialog, "acceptButton").click()
+    _child(dialog, QPushButton, "navPrev").click()
+    check = _child(dialog, ToggleSwitch, "autoSegCheck")
+    check.setChecked(False)  # snaps gap 0 off
+    _click(preview, preview.gapPos(0).toPoint())  # re-enable it (accepted gate)
+    assert state.gaps[0].on is True
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
+    _key(preview, Qt.Key.Key_Left)
+    assert state.accepted is False  # the step cleared it ...
+    assert dialog._armedGap is None  # ... showSuggested is now False: arm drops
+
+
+# ******************************************************************************
 def testSwitchStateCarriesAcrossNavigation(app: QApplication) -> None:
     """The switch widget holds its state across phrase navigation."""
     dialog = _dialog(SAMPLE)
