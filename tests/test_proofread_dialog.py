@@ -1913,7 +1913,8 @@ def testStepDropsTheArmWhenTheMarkerWouldHide(app: QApplication) -> None:
     assert state.gaps[0].on is True
     ctrl = Qt.KeyboardModifier.ControlModifier
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    assert dialog._armedGap == 0
+    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armed == 0
     _key(preview, Qt.Key.Key_Left)
     assert state.accepted is False  # the step cleared it ...
     assert dialog._armedGap is None  # ... showSuggested is now False: arm drops
@@ -1931,7 +1932,8 @@ def testFocusLossDisarmsTheArmedBoundary(app: QApplication) -> None:
     preview = _preview(dialog)
     ctrl = Qt.KeyboardModifier.ControlModifier
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    assert dialog._armedGap == 0
+    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armed == 0
     QApplication.sendEvent(
         preview, QFocusEvent(QEvent.Type.FocusOut, Qt.FocusReason.TabFocusReason)
     )
@@ -1947,9 +1949,32 @@ def testNavigationDropsTheArm(app: QApplication) -> None:
     preview = _preview(dialog)
     ctrl = Qt.KeyboardModifier.ControlModifier
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    assert dialog._armedGap == 0
+    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armed == 0
     _child(dialog, QPushButton, "navNext").click()  # phrase 1
     assert dialog._armedGap is None
+
+
+# ******************************************************************************
+def testResetAndSwitchToggleDropTheArm(app: QApplication) -> None:
+    """The documented defense-in-depth set: phrase navigation, the Reset
+    Phrase gesture, and the auto-segmentation switch all drop a pending arm
+    (focus loss disarms in real use; these pins guard the programmatic
+    paths)."""
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armed == 0
+    _child(dialog, QPushButton, "resetButton").click()
+    assert dialog._armedGap is None  # the reset ends the boundary mode
+    # Re-arm, then toggle the switch OFF: the arm drops.
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    armed = dialog._armedGap
+    assert armed == 0
+    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)
+    assert dialog._armedGap is None  # the segmentation change ends the mode
 
 
 # ******************************************************************************
