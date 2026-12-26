@@ -11,6 +11,18 @@ into this release version.
 
 ## [Unreleased]
 
+### Added
+
+- The "Proofread word" trigger now commits through "Accept Phrase": the
+  dialog closes Accepted and the reviewed change is written to the
+  document through the unchanged commit path. "Commit All" stays
+  disabled for this trigger — over a single phrase it is the redundant
+  path.
+- Learn Word in the proofread dialog now advances to the next unknown
+  word in the phrase (the box reseeds with it); on the last unknown word
+  it stays put with the learned text in the box. A refused learn still
+  changes nothing.
+
 ### Fixed
 
 - A word learned while the proofread dialog is open now reaches the

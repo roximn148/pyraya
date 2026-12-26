@@ -506,6 +506,57 @@ def testProofreadWordMenuOpensSingleItem(
 
 # ******************************************************************************
 @pytest.mark.engine
+def testProofreadWordTriggerAcceptPhraseCommitsTheChange(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The word trigger's dialog commits through Accept Phrase: Commit All
+    stays disabled even with a diff, and the accept click writes the change."""
+    widget = PyRaya()
+    widget.setPlainText("کےمیں")
+    _moveCursor(widget, 2)  # inside کےمیں — the word trigger's candidate gate
+    captured: list[ProofreadDialog] = []
+
+    def fakeExec(self: ProofreadDialog) -> int:
+        captured.append(self)
+        _child(self, QPushButton, "acceptButton").click()
+        # Commit-on-accept mode: the diff exists (the accept rendered the
+        # split), so the historic gate would have enabled Commit All — this
+        # mode keeps it disabled; Accept Phrase is the commit path.
+        assert not _child(self, QPushButton, "commitButton").isEnabled()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    action = _menuLabels(widget)["Proofread word"]
+    action.trigger()
+    assert len(captured) == 1
+    assert widget.toPlainText() == "کے میں"
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDocumentTriggerKeepsCommitAllGated(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The document trigger keeps the historic commit flow: an accept with a
+    diff enables Commit All (the gate runs); rejecting writes nothing."""
+    widget = PyRaya()
+    widget.setPlainText("کےمیں")
+    captured: list[ProofreadDialog] = []
+
+    def fakeExec(self: ProofreadDialog) -> int:
+        captured.append(self)
+        _child(self, QPushButton, "acceptButton").click()  # accept the split
+        assert _child(self, QPushButton, "commitButton").isEnabled()  # a diff exists
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    widget._proofreadDocument()
+    assert len(captured) == 1
+    assert widget.toPlainText() == "کےمیں"  # rejected: untouched
+
+
+# ******************************************************************************
+@pytest.mark.engine
 def testProofreadCommitAppliesQueuedChangesAsOneUndo(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:

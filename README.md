@@ -271,7 +271,9 @@ reach the document. Inside, each phrase is reviewed in two steps:
    itself). Pick a suggestion pill (it applies immediately), put the
    current word back with the Word pill, or edit the box and press
    **+ Learn Word**, which teaches the word straight to the dictionary —
-   no dialog opens — and substitutes it into the phrase.
+   no dialog opens — and substitutes it into the phrase; the dialog then
+   moves to the next unknown word, staying put (with the learned text in
+   the box) on the last one.
 
 Throughout the review the **Original Text** field keeps the phrase in view
 inside a short snippet of its document surroundings — the neighbouring words
@@ -282,7 +284,10 @@ two dozen characters a side) and stops at a paragraph edge.
 "Accept Phrase" fixes the current phrase and moves on; "Reset Phrase"
 restores it; Prev/Next stop at the ends of the list. "Commit All" enables
 only while at least one accepted phrase differs from its original — and
-Cancel leaves the document untouched.
+Cancel leaves the document untouched. The "Proofread word" trigger is the
+exception: it reviews a single phrase, so there Accept Phrase commits
+directly (the dialog closes and the change is written) and "Commit All"
+stays disabled as the redundant path.
 
 On commit the widget maps the results back onto the candidate spans and
 writes the differences right-to-left in one edit block — one logical undo —

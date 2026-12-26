@@ -2141,10 +2141,15 @@ class PyRaya(QPlainTextEdit):
 
     # ==========================================================================
     def _proofreadWord(self, item: tuple[int, int, str]) -> None:
-        """Open the proofreading dialog over one word span."""
+        """Open the proofreading dialog over one word span.
+
+        The word trigger runs the dialog in commit-on-accept mode: Accept
+        Phrase commits (closes Accepted) and Commit All stays disabled —
+        over a single phrase there is nothing else to commit.
+        """
         if not self.isSpellCheckEnabled():
             return
-        self._runProofreadDialog([item])
+        self._runProofreadDialog([item], commitOnAccept=True)
 
     # ==========================================================================
     def _spanStillHolds(self, start: int, end: int, word: str) -> bool:
@@ -2169,7 +2174,9 @@ class PyRaya(QPlainTextEdit):
         return text[start - base : end - base] == word
 
     # ==========================================================================
-    def _runProofreadDialog(self, items: Sequence[tuple[int, int, str]]) -> None:
+    def _runProofreadDialog(
+        self, items: Sequence[tuple[int, int, str]], *, commitOnAccept: bool = False
+    ) -> None:
         """Construct, show, and commit the PyRaya-owned proofreading dialog.
 
         A stale-span tripwire guards the commit: while the dialog is open a
@@ -2182,6 +2189,11 @@ class PyRaya(QPlainTextEdit):
         document signal: the learn funnel's layout-only re-highlight fires
         ``contentsChanged`` and bumps the revision without touching the text,
         so a legitimate learn-then-commit cascade stays clean.
+
+        *commitOnAccept* is the word trigger's mode: the dialog's Accept
+        Phrase commits (closes Accepted) and Commit All stays disabled; the
+        document trigger (the default) keeps the historic flow — Accept
+        Phrase advances, Commit All commits.
         """
         # The dialog's Learn Word adds straight to the dictionary — the
         # learn dialog (and the host handler) never open over the cascade.
@@ -2194,7 +2206,9 @@ class PyRaya(QPlainTextEdit):
         # The constructor captures the parent's (the editor's) font for the
         # content surfaces and sets the app/UI base for the chrome — no
         # font push needed here.
-        dialog = ProofreadDialog(phrases, host, parent=self, contexts=contexts)
+        dialog = ProofreadDialog(
+            phrases, host, parent=self, contexts=contexts, commitOnAccept=commitOnAccept
+        )
         self._activeProofreadDialog = dialog
         try:
             if dialog.exec() == QDialog.DialogCode.Accepted:

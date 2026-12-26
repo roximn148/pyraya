@@ -1528,6 +1528,8 @@ class ProofreadDialog(QDialog):
         host: ProofreadHost,
         parent: QWidget | None = None,
         contexts: Sequence[tuple[str, str]] | None = None,
+        *,
+        commitOnAccept: bool = False,
     ) -> None:
         """Build the dialog over *items*.
 
@@ -1549,6 +1551,12 @@ class ProofreadDialog(QDialog):
                 Original field greys the snippets around the phrase. A missing
                 or short sequence leaves every side empty (phrase-only, the
                 historic render); each side is independently optional.
+            commitOnAccept: the word trigger's commit mode — Accept Phrase
+                commits: it sets the flag and closes the dialog Accepted (the
+                host writes the reviewed changes from :meth:`results`), and
+                Commit All stays disabled because it is redundant. The
+                default (the document trigger) keeps the historic flow:
+                Accept Phrase advances and Commit All commits.
         """
         super().__init__(parent)
         self.setWindowTitle("Proofread Text")
@@ -1565,6 +1573,7 @@ class ProofreadDialog(QDialog):
         self._editorFont = parent.font() if parent is not None else QApplication.font()
         self.setFont(QApplication.font())
         self.host = host
+        self._commitOnAccept = commitOnAccept
         self._phraseStates: list[ProofreadPhrase] = [
             self._buildState(original) for original in items
         ]
@@ -2589,11 +2598,20 @@ class ProofreadDialog(QDialog):
         its rendered text on the next refresh — and advances to the next
         phrase, end-stop at the last (the clamp stays). It does not write any
         text: the phrase's rendered outcome *is* its change.
+
+        In commit-on-accept mode (the word trigger) the gesture ends there:
+        setting the flag and closing the dialog Accepted — the host writes
+        the reviewed changes from :meth:`results`. Advancing is meaningless
+        over the single phrase, and Commit All stays disabled as the
+        redundant path.
         """
         state = self._currentState()
         if state is None:
             return
         state.accepted = True
+        if self._commitOnAccept:
+            self.accept()
+            return
         self._goToPhrase(self._currentIndex + 1)
 
     def _learnCurrentWord(self) -> None:
@@ -2602,14 +2620,18 @@ class ProofreadDialog(QDialog):
         The stripped box text goes to the host dictionary (no dialog) and
         into the current word's slot via the same slot-write path the pill
         path uses — Learn is the only path a manually typed word takes into
-        the phrase. Success clears the feedback and refreshes the review
-        surface from the stored list: the learned word stays in the list (a
-        spell edit never re-derives it — no drop-out), and the box keeps the
-        applied text — the spec's reset list is navigation, a segmentation
-        change, and accept only (§6.3), and Learn is not a word change (the
-        pill tick was already cleared by the edit that typed the text). The
-        write half is a no-op when there is no current word — the learn
-        still happens. Failure shows inline feedback and changes nothing.
+        the phrase. Success clears the feedback, refreshes the review
+        surface from the stored list (the learned word stays in the list — a
+        spell edit never re-derives it, no drop-out), and advances to the
+        next unknown word in the phrase when one exists: the refresh reseeds
+        the box with the next word (navigation semantics). At the phrase's
+        last unknown word the gesture end-stops — the word stays and the box
+        keeps the applied text — the spec's reset list is navigation, a
+        segmentation change, and accept only (§6.3), and Learn is not a word
+        change (the pill tick was already cleared by the edit that typed the
+        text). The write half is a no-op when there is no current word — the
+        learn still happens. Failure shows inline feedback and changes
+        nothing — no advance, no reseed.
         """
         boxText = "".join(self._manualEdit.text().split())
         if not boxText:
@@ -2620,15 +2642,22 @@ class ProofreadDialog(QDialog):
             run = self._currentRun()
             if state is not None and run is not None:
                 self._applyBoxTextToRun(state, run, boxText)
+            advanced = False
+            if state is not None and state.wordIndex < len(self._unknownRuns) - 1:
+                # A next unknown word exists: advance to it — the refresh
+                # reseeds the box with the next word.
+                state.wordIndex += 1
+                advanced = True
             self._rederive()
-            # the box keeps the applied text: re-seed after the refresh
-            # seeded the original word (the `_onWordRevert` /
-            # `_onPillChosen` pattern)
-            self._settingBox = True
-            try:
-                self._manualEdit.setText(boxText)
-            finally:
-                self._settingBox = False
+            if not advanced:
+                # End-stop (or no state): the box keeps the applied text —
+                # re-seed after the refresh seeded the original word (the
+                # `_onWordRevert` / `_onPillChosen` pattern).
+                self._settingBox = True
+                try:
+                    self._manualEdit.setText(boxText)
+                finally:
+                    self._settingBox = False
         else:
             self._learnFeedback.setText("Could not learn word")
 
@@ -2648,7 +2677,14 @@ class ProofreadDialog(QDialog):
         ]
 
     def _refreshCommitGate(self) -> None:
-        """Enable Commit All only while some output differs from its original."""
+        """Enable Commit All only while some output differs from its original.
+
+        Commit-on-accept mode (the word trigger) keeps the button disabled:
+        Accept Phrase is the commit path there, and a redundant commit
+        affordance would only confuse the gesture.
+        """
+        if self._commitOnAccept:
+            return
         self._commitButton.setEnabled(
             any(
                 out != orig

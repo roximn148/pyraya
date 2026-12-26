@@ -2042,6 +2042,46 @@ def testLearnFailureShowsInlineFeedback(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testLearnWordAdvancesToTheNextUnknownWord(app: QApplication) -> None:
+    """A successful learn advances to the next unknown word in the phrase —
+    the box reseeds with it (navigation semantics)."""
+    dialog = _dialog(["xy zw"])  # two unknown words; word 1 of 2 is current
+    assert dialog.currentWord() == "xy"
+    _box(dialog).setText("xyz")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert dialog._phraseStates[0].wordIndex == 1  # advanced
+    assert dialog.currentWord() == "zw"  # the next unknown word
+    assert _box(dialog).text() == "zw"  # reseeded with the next word
+
+
+# ******************************************************************************
+def testLearnWordOnLastWordStaysAndKeepsTheBoxText(app: QApplication) -> None:
+    """The last unknown word's learn end-stops: the word stays and the box
+    keeps the applied text (the historic behavior)."""
+    dialog = _dialog(["xy zw"])
+    _child(dialog, QPushButton, "wordNext").click()
+    assert dialog.currentWord() == "zw"  # word 2 of 2 — the last
+    _box(dialog).setText("zzz")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert dialog._phraseStates[0].wordIndex == 1  # end-stop: stays
+    assert _box(dialog).text() == "zzz"  # the box keeps the applied text
+
+
+# ******************************************************************************
+def testFailedLearnDoesNotAdvance(app: QApplication) -> None:
+    """A refused learn changes nothing: no advance, no box reseed, and the
+    inline feedback shows."""
+    host = _RejectingLearnHost()
+    dialog = _dialog(["xy zw"], host)
+    assert dialog.currentWord() == "xy"
+    _box(dialog).setText("xyz")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert dialog._phraseStates[0].wordIndex == 0  # no advance
+    assert _box(dialog).text() == "xyz"  # the box keeps the typed text
+    assert _child(dialog, QLabel, "learnFeedback").text() != ""
+
+
+# ******************************************************************************
 def testResetPhraseRestoresInitialState(app: QApplication) -> None:
     """Reset restores the phrase, clears its accepted flag, and resets the review."""
     dialog = _dialog(SAMPLE)
@@ -2163,6 +2203,27 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     # discarding means no further state changes: the output is still derivable,
     # and the dialog never touched a document (Phase 1 has none)
     assert other.results() == ["dogs bark loudly", "e mail", "run fox"]
+
+
+# ******************************************************************************
+def testCommitOnAcceptModeKeepsTheCommitButtonDisabled(app: QApplication) -> None:
+    """The word trigger's dialog disables Commit All: even with a differing
+    output the gate never enables it — Accept Phrase is the commit path."""
+    dialog = ProofreadDialog(SAMPLE, MockProofreadHost(), commitOnAccept=True)
+    dialog._phraseStates[0].accepted = True  # a diff exists (render ≠ original)
+    assert dialog.results()[0] != SAMPLE[0]  # the diff is real
+    dialog._rederive()  # the gate runs
+    assert not _child(dialog, QPushButton, "commitButton").isEnabled()
+
+
+# ******************************************************************************
+def testCommitOnAcceptModeAcceptPhraseClosesTheDialogAccepted(app: QApplication) -> None:
+    """In commit-on-accept mode Accept Phrase commits: the dialog closes
+    Accepted and results() renders the reviewed text."""
+    dialog = ProofreadDialog(["dogsbark loudly"], MockProofreadHost(), commitOnAccept=True)
+    _child(dialog, QPushButton, "acceptButton").click()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.results() == ["dogs bark loudly"]
 
 
 # ******************************************************************************
