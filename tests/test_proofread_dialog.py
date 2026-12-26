@@ -2825,6 +2825,70 @@ def testAcceptPhraseOnLastPhraseStays(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testSpellEditOnAcceptedPhraseInvalidatesAcceptance(app: QApplication) -> None:
+    """A spell edit on an accepted phrase changes its outcome and drops the
+    acceptance (D1): the pill and the Learn path each invalidate, and the
+    preview border falls to IN_PROGRESS (un-accepted, outcome differs)."""
+    # Pill path: apply 'barked' over the accepted phrase's 'bark'.
+    dialog = _dialog(SAMPLE)
+    _child(dialog, QPushButton, "acceptButton").click()  # accept 0, advance to 1
+    dialog._goToPhrase(0)  # back to the accepted phrase
+    assert dialog._phraseStates[0].accepted is True
+    _pills(dialog)[1].click()  # apply 'barked' — a real correction
+    assert dialog._phraseStates[0].accepted is False
+    assert _preview(dialog)._borderState is _PreviewBorderState.IN_PROGRESS
+    # Learn path: a fresh accept, then type + Learn a differing word.
+    other = _dialog(SAMPLE)
+    _child(other, QPushButton, "acceptButton").click()
+    other._goToPhrase(0)
+    _box(other).setText("barged")
+    _child(other, QPushButton, "learnButton").click()
+    assert other._phraseStates[0].accepted is False
+    assert _preview(other)._borderState is _PreviewBorderState.IN_PROGRESS
+
+
+# ******************************************************************************
+def testIdenticalSuggestionEditDoesNotInvalidateAcceptance(app: QApplication) -> None:
+    """A no-op spell edit — applying the current word's identical suggestion —
+    raises no flag (D1): acceptance stands and the border stays ACCEPTED."""
+    dialog = _dialog(SAMPLE)
+    _child(dialog, QPushButton, "acceptButton").click()  # accept 0, advance to 1
+    dialog._goToPhrase(0)  # back to the accepted phrase
+    assert dialog._phraseStates[0].accepted is True
+    _pills(dialog)[0].click()  # apply 'bark' over 'bark' — identical, a no-op
+    assert dialog._phraseStates[0].accepted is True  # no invalidation
+    assert _preview(dialog)._borderState is _PreviewBorderState.ACCEPTED
+
+
+# ******************************************************************************
+def testGapToggleOnAcceptedPhraseInvalidatesAcceptance(app: QApplication) -> None:
+    """Toggling a gap on an accepted phrase is a segmentation op that changes
+    the outcome and drops the acceptance (D1): the suggested split merges back,
+    so the outcome returns to the original."""
+    dialog = _dialog(SAMPLE)
+    _child(dialog, QPushButton, "acceptButton").click()  # accept 0, advance to 1
+    dialog._goToPhrase(0)  # back to the accepted phrase
+    assert dialog._phraseStates[0].accepted is True
+    _preview(dialog).tokenToggled.emit(0)  # flip the INSERTED gap off
+    assert dialog._phraseStates[0].accepted is False
+
+
+# ******************************************************************************
+def testResultsUnaffectedByInvalidation(app: QApplication) -> None:
+    """An invalidated phrase's results() entry falls back to its original
+    verbatim — the str -> str contract and the commit gate's read stay aligned
+    (D1): invalidation never misaligns the parallel list."""
+    dialog = _dialog(SAMPLE)
+    _child(dialog, QPushButton, "acceptButton").click()  # accept 0, advance to 1
+    assert dialog.results()[0] == "dogs bark loudly"  # accepted: renders its split
+    dialog._goToPhrase(0)
+    _pills(dialog)[1].click()  # apply 'barked' — invalidates the acceptance
+    assert dialog._phraseStates[0].accepted is False
+    assert dialog.results()[0] == "dogsbark loudly"  # falls back to the original
+    assert len(dialog.results()) == 3  # still parallel
+
+
+# ******************************************************************************
 def testSkipButtonIsGone(app: QApplication) -> None:
     """The Skip button no longer exists."""
     dialog = _dialog(SAMPLE)

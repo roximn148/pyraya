@@ -2554,7 +2554,8 @@ class ProofreadDialog(QDialog):
         segmentation change: the spell layer resets (substitutions revert,
         the word index returns to 0), the word list re-derives over the new
         boundaries, the review inputs reset with the refresh, and the
-        boundary mode ends (a pending arm drops).
+        boundary mode ends (a pending arm drops). An accepted phrase whose
+        outcome the flip changes loses its acceptance (D1).
         """
         state = self._currentState()
         if state is None or not 0 <= index < len(state.gaps):
@@ -2562,11 +2563,13 @@ class ProofreadDialog(QDialog):
         gap = state.gaps[index]
         if gap.kind is SpaceTokenKind.LOCKED:
             return
+        before = previewText(state.workingWords, state.gaps)
         gap.on = not gap.on
         self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
         self._dropArm()  # a segmentation change ends the boundary mode
         self._resetSpellLayer(state)
         self._deriveWordList(state)
+        self._invalidateAcceptanceIfOutcomeChanged(state, before)
         self._rederive()
 
     def _onAutoSegToggled(self, checked: bool) -> None:
@@ -2593,6 +2596,11 @@ class ProofreadDialog(QDialog):
         if state is None:
             return
         if checked:
+            # TODO(phase 5): this staleness guard dies with the switch rewrite
+            # — D1's general outcome-based rule
+            # (_invalidateAcceptanceIfOutcomeChanged) replaces it, and the
+            # handler itself is deleted when the switch becomes read-only
+            # intent (plan D4 / Task 5.1).
             wasAccepted = state.accepted
             previousWords = list(state.segmentedWords)
             self._rebuildSegmentation(state)
@@ -3239,11 +3247,35 @@ class ProofreadDialog(QDialog):
         """
         return self._coveredTokensIn(state, run, state.segmentedWords)
 
+    def _invalidateAcceptanceIfOutcomeChanged(self, state: ProofreadPhrase, before: str) -> None:
+        """Drop *state*'s acceptance iff the edit changed its outcome (D1).
+
+        *before* is the outcome (:func:`previewText` of the working copy)
+        captured before the edit; this compares it against the outcome now and
+        clears the ``accepted`` flag only when the two differ and the phrase
+        was accepted. A no-op edit — an identical suggestion, a merge that
+        returns to the original — leaves the flag standing, honouring spec §5's
+        "any edit that leaves ``previewText`` equal to its pre-edit value
+        raises no flag". The caller refreshes the surface afterwards, so the
+        preview border recomputes from the cleared flag.
+
+        Args:
+            state: the phrase's state.
+            before: the outcome captured before the edit.
+        """
+        if state.accepted and previewText(state.workingWords, state.gaps) != before:
+            state.accepted = False
+
     def _applyBoxTextToTokens(
         self, state: ProofreadPhrase, covered: Sequence[int], boxText: str
     ) -> None:
         """Write *boxText* into the word tokens *covered* (the first takes the
         text, the rest are emptied — the tokens a correction collapses).
+
+        This is the single spell-write chokepoint: the pill, Learn, and
+        known-word paths all route through it (the run-based wrapper
+        :meth:`_applyBoxTextToRun` delegates here), so the acceptance
+        invalidation (D1) lives here and covers every spell edit.
 
         Args:
             state: the phrase's state.
@@ -3252,9 +3284,11 @@ class ProofreadDialog(QDialog):
         """
         if not covered:
             return
+        before = previewText(state.workingWords, state.gaps)
         state.workingWords[covered[0]] = boxText
         for i in covered[1:]:
             state.workingWords[i] = ""
+        self._invalidateAcceptanceIfOutcomeChanged(state, before)
 
     def _applyBoxTextToRun(
         self, state: ProofreadPhrase, run: tuple[int, int, str], boxText: str
