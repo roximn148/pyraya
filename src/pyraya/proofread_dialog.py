@@ -3115,16 +3115,21 @@ class ProofreadDialog(QDialog):
         box (:meth:`_revertSeed` — under the current rendering gaps, so a
         merged run seeds the merged form (Reading A), never the split form):
         an uncorrected word has nothing to restore, but the seed still
-        happens. The revert is a spell edit: the stored word list is unchanged
-        and the refresh never re-derives it. The click also takes the
-        selection: the Word pill highlights while it is the selected option,
-        exclusively across the Word pill and the suggestion pills — the
-        suggestion pills release their ticks here too (an identical-text
-        suggestion click leaves one checked over an uncorrected word).
+        happens. The revert is a spell edit: it writes the baseline tokens
+        directly (there is no box text to route through the apply
+        chokepoint), so it runs the D1 outcome rule itself — an
+        outcome-changing restore drops the acceptance, a no-op one leaves
+        it standing. The stored word list is unchanged and the refresh never
+        re-derives it. The click also takes the selection: the Word pill
+        highlights while it is the selected option, exclusively across the
+        Word pill and the suggestion pills — the suggestion pills release
+        their ticks here too (an identical-text suggestion click leaves one
+        checked over an uncorrected word).
         """
         state = self._currentState()
         if state is None:
             return
+        before = previewText(state.workingWords, state.gaps)
         if self._knownTarget is not None:
             # Known target: restore the covered tokens to their
             # selection-time values, reseed the box and the suggestion row,
@@ -3132,6 +3137,7 @@ class ProofreadDialog(QDialog):
             target = self._knownTarget
             for k, i in enumerate(target.covered):
                 state.workingWords[i] = target.values[k]
+            self._invalidateAcceptanceIfOutcomeChanged(state, before)
             self._refreshWordDisplay()
             self._refreshPreview()
             self._refreshCommitGate()
@@ -3155,6 +3161,7 @@ class ProofreadDialog(QDialog):
         if not all(state.workingWords[i] == state.segmentedWords[i] for i in covered):
             for i in covered:
                 state.workingWords[i] = state.segmentedWords[i]
+            self._invalidateAcceptanceIfOutcomeChanged(state, before)
             self._rederive()
         seed = self._revertSeed(state, covered)
         self._settingBox = True
@@ -3366,10 +3373,12 @@ class ProofreadDialog(QDialog):
         """Write *boxText* into the word tokens *covered* (the first takes the
         text, the rest are emptied — the tokens a correction collapses).
 
-        This is the single spell-write chokepoint: the pill, Learn, and
-        known-word paths all route through it (the run-based wrapper
-        :meth:`_applyBoxTextToRun` delegates here), so the acceptance
-        invalidation (D1) lives here and covers every spell edit.
+        This is the spell-write chokepoint of the apply paths: the pill,
+        Learn, and known-word commit all route through it (the run-based
+        wrapper :meth:`_applyBoxTextToRun` delegates here), so the
+        acceptance invalidation (D1) lives here for them. The Word-revert
+        restore (:meth:`_onWordRevert`) writes baseline tokens directly —
+        there is no box text — and runs the same rule itself.
 
         Args:
             state: the phrase's state.

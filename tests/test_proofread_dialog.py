@@ -2841,6 +2841,30 @@ def testGapToggleOnAcceptedPhraseInvalidatesAcceptance(app: QApplication) -> Non
 
 
 # ******************************************************************************
+def testWordRevertOnAcceptedPhraseInvalidatesAcceptance(app: QApplication) -> None:
+    """An outcome-changing Word-revert drops the acceptance like every other
+    outcome-changing edit (D1): the restore writes the baseline tokens
+    directly — no box text, no apply chokepoint — so the revert path runs
+    the outcome rule itself. A no-op restore (nothing to correct) leaves
+    the flag standing."""
+    dialog = _dialog(SAMPLE)
+    _pills(dialog)[1].click()  # apply 'barked' over 'bark' — stays unknown
+    _child(dialog, QPushButton, "acceptButton").click()  # accept 0, advance to 1
+    dialog._goToPhrase(0)  # land back on the accepted phrase
+    assert dialog._phraseStates[0].accepted is True
+    _child(dialog, QPushButton, "wordRevertButton").click()  # restore 'bark'
+    assert dialog._phraseStates[0].accepted is False
+    assert _preview(dialog)._borderState is _PreviewBorderState.IN_PROGRESS
+    # The no-op half: an uncorrected phrase's revert changes nothing.
+    other = _dialog(SAMPLE)
+    _child(other, QPushButton, "acceptButton").click()  # accept 0 unchanged
+    other._goToPhrase(0)
+    assert other._phraseStates[0].accepted is True
+    _child(other, QPushButton, "wordRevertButton").click()  # 'bark' uncorrected
+    assert other._phraseStates[0].accepted is True  # no invalidation
+
+
+# ******************************************************************************
 def testResultsUnaffectedByInvalidation(app: QApplication) -> None:
     """An invalidated phrase's results() entry falls back to its original
     verbatim — the str -> str contract and the commit gate's read stay aligned
