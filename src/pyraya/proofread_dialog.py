@@ -1733,34 +1733,28 @@ class _LegendGlyph(QWidget):
 class ProofreadPhrase:
     """One phrase's editable state, kept intact across navigation.
 
-    The canonical owner of the phrase's four states (spec §6.1.1) —
-    **original / segmented / spell-checked / accepted**:
-
-    - **Original** — ``original``: the phrase's text as loaded, verbatim.
-    - **Segmented** — ``initialWords`` + ``gaps``: the original plus the
-      spaces ``splitPhrase`` suggested, each gap carrying its on/off state.
-    - **Spell-checked** — ``words``: the segmented state with per-word
-      corrections applied; what the preview renders.
-    - **Accepted** — ``accepted``: the phrase is finalised for the output.
+    The working-copy model (spec §3): the phrase carries a **working copy** —
+    what the Preview renders and the spell checker edits — seeded from the
+    original verbatim and reshaped by segmentation and spell review. The
+    segmentation baseline is narrowed to the Word-revert restore source.
 
     Attributes:
-        original: the phrase's original text, verbatim.
-        words: the current word-token texts (mutable across review).
-        gaps: the space tokens between consecutive word tokens.
-        initialWords: the word tokens of the segmentation baseline — the
-            structure's last (re-)derivation from the dictionary (Reset and
-            phrase entry re-derive it; see ``_rebuildSegmentation``).
-        initialGapOn: the per-gap ``on`` values of that baseline (Reset
-            restores them).
-        accepted: whether this phrase's rendered result is committed to the output.
+        original: the phrase's text as loaded, verbatim. Revert re-seeds from it.
+        workingWords: the working copy's word tokens, corrections applied —
+            what the preview renders and the spell checker reads.
+        gaps: the working copy's space tokens (LOCKED / INSERTED, each on/off).
+        segmentedWords: the Word-revert restore source — the words as the
+            current segmentation last produced them, before corrections applied
+            since; re-derived at every segmentation change (landing, revert,
+            Clear, Re-segment — see ``_rebuildSegmentation``).
+        accepted: whether this phrase's outcome is finalised for the output.
         wordIndex: the current word's index into the unknown-word list.
     """
 
     original: str
-    words: list[str]
+    workingWords: list[str]
     gaps: list[SpaceToken]
-    initialWords: list[str]
-    initialGapOn: list[bool]
+    segmentedWords: list[str]
     accepted: bool = False
     wordIndex: int = 0
 
@@ -1978,10 +1972,9 @@ class ProofreadDialog(QDialog):
         words, gaps = alignTokens(original, split)
         return ProofreadPhrase(
             original=original,
-            words=words,
+            workingWords=list(words),
             gaps=gaps,
-            initialWords=list(words),
-            initialGapOn=[gap.on for gap in gaps],
+            segmentedWords=list(words),
         )
 
     def _rebuildSegmentation(self, state: ProofreadPhrase) -> None:
@@ -1999,18 +1992,17 @@ class ProofreadDialog(QDialog):
         the time the user touches segmentation again; the rebuild re-runs
         :meth:`_buildState` over the phrase's unchanged original text and
         replaces the tokens — the fresh words/gaps become the new baseline
-        (``initialWords`` / ``initialGapOn``), and the working state and the
-        word index reset with them. The ``accepted`` flag is never touched
+        (``segmentedWords``), and the working state and the word index reset
+        with them. The ``accepted`` flag is never touched
         here: this method only re-derives the structure. The auto-seg
         switch's ON transition is the caller that guards an accepted
         phrase's acceptance — it clears the flag when the rebuild changes
         the word boundaries (see :meth:`_onAutoSegToggled`).
         """
         fresh = self._buildState(state.original)
-        state.words = fresh.words
+        state.workingWords = fresh.workingWords
         state.gaps = fresh.gaps
-        state.initialWords = fresh.initialWords
-        state.initialGapOn = fresh.initialGapOn
+        state.segmentedWords = fresh.segmentedWords
         state.wordIndex = 0
 
     def itemCount(self) -> int:
@@ -2229,7 +2221,7 @@ class ProofreadDialog(QDialog):
         """Re-derive the rendered text, gap spans, and unknown-word spans.
 
         The preview's unknown spans are derived from the **spell-checked**
-        text (:attr:`ProofreadPhrase.words` under the current gap states) on
+        text (:attr:`ProofreadPhrase.workingWords` under the current gap states) on
         every render — independent of the stored word list, so a corrected
         (now known) word loses its underline without the list moving. The
         suggested markers show when the phrase is accepted or the auto-seg
@@ -2243,7 +2235,7 @@ class ProofreadDialog(QDialog):
             self._refreshTint()
             return
         state = self._phraseStates[self._currentIndex]
-        text = previewText(state.words, state.gaps)
+        text = previewText(state.workingWords, state.gaps)
         unknownSpans = [(run[0], run[1]) for run in unknownWordRuns(text, self.host)]
         showSuggested = state.accepted or self._autoSegCheck.isChecked()
         self._preview.setRender(text, self._gapSpans(state), unknownSpans, showSuggested)
@@ -2255,7 +2247,7 @@ class ProofreadDialog(QDialog):
     ) -> tuple[int, int] | None:
         """The rendered-text span the word tokens *covered* occupy.
 
-        The span accumulates over the working ``words`` plus each rendering
+        The span accumulates over the working ``workingWords`` plus each rendering
         gap's text — the rendered text's own coordinates — so the tint rides
         the slot through corrections that shift word lengths (Review Focus 3).
         Covered tokens are contiguous in the rendered text (a word run never
@@ -2276,7 +2268,7 @@ class ProofreadDialog(QDialog):
         pos = 0
         start: int | None = None
         end: int | None = None
-        for i, word in enumerate(state.words):
+        for i, word in enumerate(state.workingWords):
             if i in coveredSet:
                 if start is None:
                     start = pos
@@ -2294,7 +2286,7 @@ class ProofreadDialog(QDialog):
         One target at a time: a known target marks its covered tokens'
         current rendered span; otherwise the current unknown word's covered
         tokens mark theirs; no target means no tint. The span is read off
-        the working ``words`` (rendered coordinates), so the tint rides the
+        the working ``workingWords`` (rendered coordinates), so the tint rides the
         slot through corrections that shift word lengths (Review Focus 3).
         Paint-only — it runs at the end of every surface refresh.
         """
@@ -2331,7 +2323,7 @@ class ProofreadDialog(QDialog):
         """
         spans: list[GapSpan] = []
         pos = 0
-        for i, word in enumerate(state.words):
+        for i, word in enumerate(state.workingWords):
             pos += len(word)
             if i < len(state.gaps):
                 gap = state.gaps[i]
@@ -2601,9 +2593,9 @@ class ProofreadDialog(QDialog):
             return
         if checked:
             wasAccepted = state.accepted
-            previousWords = list(state.initialWords)
+            previousWords = list(state.segmentedWords)
             self._rebuildSegmentation(state)
-            if wasAccepted and state.initialWords != previousWords:
+            if wasAccepted and state.segmentedWords != previousWords:
                 # Re-segmentation changed the accepted phrase: its outcome is
                 # no longer what the user approved, so drop the acceptance.
                 state.accepted = False
@@ -2721,15 +2713,15 @@ class ProofreadDialog(QDialog):
         # nothing (spec §2.2), so the corrections and the word index are
         # snapshotted and restored on every refusal path.
         snapshot: tuple[list[str], int] | None = None
-        if state.words != state.initialWords:
-            snapshot = (list(state.words), state.wordIndex)
+        if state.workingWords != state.segmentedWords:
+            snapshot = (list(state.workingWords), state.wordIndex)
             self._resetSpellLayer(state)
             self._refreshPreview()
 
         def restoreIfRolledBack() -> None:
             """Undo the early revert: a refusal leaves the surface untouched."""
             if snapshot is not None:
-                state.words = snapshot[0]
+                state.workingWords = snapshot[0]
                 state.wordIndex = snapshot[1]
                 self._refreshPreview()
                 self._refreshWordDisplay()
@@ -2739,7 +2731,7 @@ class ProofreadDialog(QDialog):
             restoreIfRolledBack()
             return
         span = self._preview.gapSpans()[gapIndex]
-        if not state.initialWords[gapIndex] or not state.initialWords[gapIndex + 1]:
+        if not state.segmentedWords[gapIndex] or not state.segmentedWords[gapIndex + 1]:
             restoreIfRolledBack()  # an empty flanking token: refused, not guessed
             return
         text = self._preview.renderedText()
@@ -2750,16 +2742,16 @@ class ProofreadDialog(QDialog):
         else:
             restoreIfRolledBack()
             return
-        if len(state.initialWords[donor]) <= 1:
+        if len(state.segmentedWords[donor]) <= 1:
             restoreIfRolledBack()  # the collapse hard stop: zero characters is never reached
             return
         ch = text[pos]
         if donor == gapIndex:
-            state.initialWords[gapIndex] = state.initialWords[gapIndex][:-1]
-            state.initialWords[gapIndex + 1] = ch + state.initialWords[gapIndex + 1]
+            state.segmentedWords[gapIndex] = state.segmentedWords[gapIndex][:-1]
+            state.segmentedWords[gapIndex + 1] = ch + state.segmentedWords[gapIndex + 1]
         else:
-            state.initialWords[gapIndex] += ch
-            state.initialWords[gapIndex + 1] = state.initialWords[gapIndex + 1][1:]
+            state.segmentedWords[gapIndex] += ch
+            state.segmentedWords[gapIndex + 1] = state.segmentedWords[gapIndex + 1][1:]
         # The boundaries changed: the acceptance is stale (spec §2.3) — the
         # user must explicitly re-accept the new split.
         state.accepted = False
@@ -2782,20 +2774,20 @@ class ProofreadDialog(QDialog):
         (a segmentation change is what triggers the reset). Shared by the
         gap toggle and the switch snap.
         """
-        state.words = list(state.initialWords)
+        state.workingWords = list(state.segmentedWords)
         state.wordIndex = 0
 
     def _deriveWordList(self, state: ProofreadPhrase) -> None:
         """Re-derive the unknown-word list from the phrase's SEGMENTED text.
 
-        The list is the unknown runs of ``previewText(state.initialWords,
+        The list is the unknown runs of ``previewText(state.segmentedWords,
         state.gaps)`` — the segmented state, never the spell-checked one —
         so spell edits never move it. The word index clamps into the new
         list (``min(wordIndex, count - 1)``, 0 when the list is empty).
         Call it only on a segmentation change: a gap toggle, a switch snap,
         phrase navigation, or a reset.
         """
-        text = previewText(state.initialWords, state.gaps)
+        text = previewText(state.segmentedWords, state.gaps)
         self._unknownRuns = unknownWordRuns(text, self.host)
         count = len(self._unknownRuns)
         state.wordIndex = min(state.wordIndex, count - 1) if count else 0
@@ -3046,7 +3038,7 @@ class ProofreadDialog(QDialog):
             # and take the selection; the target persists (spec §3.2).
             target = self._knownTarget
             for k, i in enumerate(target.covered):
-                state.words[i] = target.values[k]
+                state.workingWords[i] = target.values[k]
             self._refreshWordDisplay()
             self._refreshPreview()
             self._refreshCommitGate()
@@ -3067,9 +3059,9 @@ class ProofreadDialog(QDialog):
         covered = self._coveredTokens(state, run)
         if not covered:
             return
-        if not all(state.words[i] == state.initialWords[i] for i in covered):
+        if not all(state.workingWords[i] == state.segmentedWords[i] for i in covered):
             for i in covered:
-                state.words[i] = state.initialWords[i]
+                state.workingWords[i] = state.segmentedWords[i]
             self._rederive()
         seed = self._revertSeed(state, covered)
         self._settingBox = True
@@ -3090,12 +3082,12 @@ class ProofreadDialog(QDialog):
         nothing, so a merged run seeds the merged form (Reading A), never the
         split form.
         """
-        seed = state.words[group[0]]
+        seed = state.workingWords[group[0]]
         for i in group[1:]:
             gap = state.gaps[i - 1]
             if gapRenders(gap):
                 seed += gap.text
-            seed += state.words[i]
+            seed += state.workingWords[i]
         return seed
 
     def _clearKnownTarget(self) -> None:
@@ -3112,7 +3104,7 @@ class ProofreadDialog(QDialog):
 
         Known-only (spec §3.1): an unknown word's double-click is inert —
         unknown words are reached by the Word row / Prev/Next navigation. The
-        covered tokens are walked over the working ``words`` (rendered
+        covered tokens are walked over the working ``workingWords`` (rendered
         coordinates — Review Focus 3); the target stores their indices
         (stable through spell edits) and their selection-time values (for
         revert). Seeding: the revert pill and the box take the word, the
@@ -3126,11 +3118,11 @@ class ProofreadDialog(QDialog):
         state = self._currentState()
         if state is None or not self.host.isKnown(text):
             return
-        covered = self._coveredTokensIn(state, (start, end, text), state.words)
+        covered = self._coveredTokensIn(state, (start, end, text), state.workingWords)
         if not covered:
             return
         self._knownTarget = _KnownTarget(
-            tuple(covered), text, tuple(state.words[i] for i in covered)
+            tuple(covered), text, tuple(state.workingWords[i] for i in covered)
         )
         self._refreshTint()  # the tint marks the new target
         self._refreshWordDisplay()  # the Word pill shows the target's word
@@ -3192,7 +3184,7 @@ class ProofreadDialog(QDialog):
         """The current unknown word's ``(start, end, text)`` run, or `None`.
 
         The span is in the SEGMENTED text's character coordinates — the reason
-        :meth:`_coveredTokens` walks ``initialWords``; `None` when there is no
+        :meth:`_coveredTokens` walks ``segmentedWords``; `None` when there is no
         current word (including a transient index past the list's end during
         re-derivation — see :meth:`currentWord`).
         """
@@ -3211,8 +3203,8 @@ class ProofreadDialog(QDialog):
         The run's span is in *tokens*' rendered coordinates (the same token
         list, plus each rendering gap's text, builds the rendered text), so
         the accumulation walks *tokens*. The known-target selection walks
-        the working ``words`` (rendered coordinates — Review Focus 3); the
-        unknown-word flow walks the segmented ``initialWords``. Each word
+        the working ``workingWords`` (rendered coordinates — Review Focus 3); the
+        unknown-word flow walks the segmented ``segmentedWords``. Each word
         token's ``(start, end)`` span is computed by accumulating the word
         length plus each rendering gap's length; a token is covered when
         its span intersects the run's span; covered tokens are contiguous
@@ -3241,15 +3233,15 @@ class ProofreadDialog(QDialog):
 
     def _coveredTokens(self, state: ProofreadPhrase, run: tuple[int, int, str]) -> list[int]:
         """The word-token indices the unknown run's span intersects, in token
-        order (segmented coordinates — walks ``initialWords``).
+        order (segmented coordinates — walks ``segmentedWords``).
 
         The spans accumulate over the SEGMENTED structure —
-        ``state.initialWords`` plus each rendering gap's length — so the
+        ``state.segmentedWords`` plus each rendering gap's length — so the
         run's segmented-coordinate span intersects the right tokens
         regardless of substitutions already applied. Shared by the apply
         and revert paths. See :meth:`_coveredTokensIn` for the walk itself.
         """
-        return self._coveredTokensIn(state, run, state.initialWords)
+        return self._coveredTokensIn(state, run, state.segmentedWords)
 
     def _applyBoxTextToTokens(
         self, state: ProofreadPhrase, covered: Sequence[int], boxText: str
@@ -3264,9 +3256,9 @@ class ProofreadDialog(QDialog):
         """
         if not covered:
             return
-        state.words[covered[0]] = boxText
+        state.workingWords[covered[0]] = boxText
         for i in covered[1:]:
-            state.words[i] = ""
+            state.workingWords[i] = ""
 
     def _applyBoxTextToRun(
         self, state: ProofreadPhrase, run: tuple[int, int, str], boxText: str
@@ -3368,7 +3360,7 @@ class ProofreadDialog(QDialog):
         the widget's difference-filter never misaligns.
         """
         return [
-            previewText(state.words, state.gaps) if state.accepted else state.original
+            previewText(state.workingWords, state.gaps) if state.accepted else state.original
             for state in self._phraseStates
         ]
 

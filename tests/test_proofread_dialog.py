@@ -1289,6 +1289,21 @@ SAMPLE: list[str] = ["dogsbark loudly", "e mail", "run fox"]
 
 
 # ******************************************************************************
+def testPhraseCarriesWorkingCopyAndNarrowedBaseline(app: QApplication) -> None:
+    """The state model names the working copy and the narrowed baseline
+    (spec §3): ``workingWords`` is what the Preview renders and the spell
+    checker reads, ``segmentedWords`` is the Word-revert restore source only,
+    and the dead ``initialGapOn`` field is gone."""
+    dialog = _dialog(["dogsbark loudly"])
+    state = dialog._phraseStates[0]
+    assert state.workingWords == state.segmentedWords  # equal on landing
+    assert len(state.gaps) == len(state.workingWords) - 1
+    assert not hasattr(state, "words")
+    assert not hasattr(state, "initialWords")
+    assert not hasattr(state, "initialGapOn")
+
+
+# ******************************************************************************
 def testDialogTitleDefaultsAndCounter(app: QApplication) -> None:
     """Title 'Proofread Text'; the host is wired (the helper supplies the mock);
     the counter reads."""
@@ -1476,7 +1491,7 @@ def testPhraseStatePersistsAcrossNavigation(app: QApplication) -> None:
     _child(dialog, QPushButton, "navPrev").click()
     assert dialog.currentIndex() == 0
     state = dialog._phraseStates[2]
-    assert state.words == ["run", "fox"]  # untouched by the trip
+    assert state.workingWords == ["run", "fox"]  # untouched by the trip
 
 
 # ******************************************************************************
@@ -1759,13 +1774,13 @@ def testLearnedWordReachesSegmentationOnSwitchToggle(app: QApplication) -> None:
     index delta keeps segmentation in sync, so the dialog must re-read it."""
     host = _KnownCoverSplitHost({"dogs"})  # 'bark' unknown: 'dogsbark' stays whole
     dialog = _dialog(["dogsbark"], host)
-    assert dialog._phraseStates[0].initialWords == ["dogsbark"]
+    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]
     _box(dialog).setText("bark")
     _child(dialog, QPushButton, "learnButton").click()
     assert host.learned == ["bark"]
     dialog._autoSegCheck.setChecked(False)
     dialog._autoSegCheck.setChecked(True)
-    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]
+    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]
     assert _preview(dialog).renderedText() == "dogs bark"
 
 
@@ -1781,7 +1796,7 @@ def testLearnedWordReachesSegmentationOnPhraseReentry(app: QApplication) -> None
     _child(dialog, QPushButton, "learnButton").click()
     dialog._goToPhrase(1)  # leave phrase 0 (unaccepted)
     dialog._goToPhrase(0)  # re-enter: the structure re-derives
-    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]
+    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]
 
 
 # ******************************************************************************
@@ -1793,7 +1808,7 @@ def testLearnedWordReachesSegmentationOnReset(app: QApplication) -> None:
     _box(dialog).setText("bark")
     _child(dialog, QPushButton, "learnButton").click()
     _child(dialog, QPushButton, "resetButton").click()
-    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]
+    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]
 
 
 # ******************************************************************************
@@ -1807,9 +1822,9 @@ def testSwitchToggleOffDoesNotReDeriveSegmentation(app: QApplication) -> None:
     _box(dialog).setText("bark")
     _child(dialog, QPushButton, "learnButton").click()  # learn 'bark'
     # The structure is still stale: learning never re-derives it.
-    assert dialog._phraseStates[0].initialWords == ["dogsbark"]
+    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]
     dialog._autoSegCheck.setChecked(False)  # OFF: snap only, no re-derivation
-    assert dialog._phraseStates[0].initialWords == ["dogsbark"]  # still stale
+    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]  # still stale
 
 
 # ******************************************************************************
@@ -1822,11 +1837,11 @@ def testSwitchToggleOnAcceptedPhraseClearsFlagWhenSegmentationChanges(app: QAppl
     _box(dialog).setText("bark")
     _child(dialog, QPushButton, "learnButton").click()  # learn 'bark'
     dialog._phraseStates[0].accepted = True  # accept the stale whole-word split
-    assert dialog._phraseStates[0].initialWords == ["dogsbark"]  # stale baseline
+    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]  # stale baseline
     dialog._autoSegCheck.setChecked(False)  # OFF: no re-derivation
-    assert dialog._phraseStates[0].initialWords == ["dogsbark"]  # still stale
+    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]  # still stale
     dialog._autoSegCheck.setChecked(True)  # ON: re-segments to ['dogs', 'bark']
-    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]  # changed
+    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]  # changed
     # The re-segmentation changed the accepted phrase, so its acceptance is
     # stale: the flag clears and the original passes through until the user
     # explicitly re-accepts the new split.
@@ -1840,11 +1855,11 @@ def testSwitchToggleOnAcceptedPhraseKeepsFlagWhenSegmentationUnchanged(app: QApp
     split leaves the acceptance standing — only a changed segmentation voids it."""
     host = _KnownCoverSplitHost({"dogs", "bark"})
     dialog = _dialog(["dogsbark"], host)
-    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]  # already split
+    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]  # already split
     dialog._phraseStates[0].accepted = True
     dialog._autoSegCheck.setChecked(False)  # OFF: snap only
     dialog._autoSegCheck.setChecked(True)  # ON: re-segments to the same split
-    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]  # unchanged
+    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]  # unchanged
     assert dialog.results() == ["dogs bark"]  # accepted: the split still renders
 
 
@@ -1860,10 +1875,10 @@ def testStepMovesTheBoundaryInVisualDirection(app: QApplication) -> None:
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
     assert dialog._armedGap == 0
     _key(preview, Qt.Key.Key_Left)
-    assert state.initialWords == ["dog", "sbark", "loudly"]
+    assert state.segmentedWords == ["dog", "sbark", "loudly"]
     assert preview.renderedText() == "dog sbark loudly"
     _key(preview, Qt.Key.Key_Right)
-    assert state.initialWords == ["dogs", "bark", "loudly"]
+    assert state.segmentedWords == ["dogs", "bark", "loudly"]
     assert preview.renderedText() == "dogs bark loudly"
 
 
@@ -1875,15 +1890,15 @@ def testStepMovesTheBoundaryInVisualDirectionRtl(app: QApplication) -> None:
     the baseline."""
     dialog = _dialog(["چکرمکر"], _RtlSplitHost())
     state = dialog._phraseStates[0]
-    assert state.initialWords == ["چکر", "مکر"]
+    assert state.segmentedWords == ["چکر", "مکر"]
     preview = _preview(dialog)
     ctrl = Qt.KeyboardModifier.ControlModifier
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
     assert dialog._armedGap == 0
     _key(preview, Qt.Key.Key_Left)  # مکر's boundary char (م) crosses to چکر
-    assert state.initialWords == ["چکرم", "کر"]
+    assert state.segmentedWords == ["چکرم", "کر"]
     _key(preview, Qt.Key.Key_Right)  # the mirror: چکرم's boundary char (م) crosses back
-    assert state.initialWords == ["چکر", "مکر"]  # the round trip restores the baseline
+    assert state.segmentedWords == ["چکر", "مکر"]  # the round trip restores the baseline
 
 
 # ******************************************************************************
@@ -1915,9 +1930,9 @@ def testStepAtTheCollapseLimitIsRefused(app: QApplication) -> None:
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
     for _ in range(3):  # 'dogs' shrinks to 'd', one char per step
         _key(preview, Qt.Key.Key_Left)
-    assert state.initialWords[0] == "d"
+    assert state.segmentedWords[0] == "d"
     _key(preview, Qt.Key.Key_Left)  # would collapse 'd' — refused
-    assert state.initialWords[0] == "d"
+    assert state.segmentedWords[0] == "d"
     assert dialog._armedGap == 0  # the arm survives a refusal
     assert preview.renderedText() == "d ogsbark loudly"
 
@@ -1933,16 +1948,16 @@ def testRefusedStepKeepsTheAppliedCorrection(app: QApplication) -> None:
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
     for _ in range(3):  # 'dogs' shrinks to 'd' — the collapse limit
         _key(preview, Qt.Key.Key_Left)
-    assert state.initialWords[0] == "d"
+    assert state.segmentedWords[0] == "d"
     # Apply a correction to the current unknown word ('d'), then refuse a step.
     _box(dialog).setText("xyz")
     _child(dialog, QPushButton, "learnButton").click()
-    assert state.words[0] == "xyz"  # the correction landed on 'd's slot
+    assert state.workingWords[0] == "xyz"  # the correction landed on 'd's slot
     assert state.wordIndex == 1  # learn advanced to 'ogsbark'
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)  # re-arm gap 0
     _key(preview, Qt.Key.Key_Left)  # would collapse 'd' — refused
-    assert state.initialWords == ["d", "ogsbark", "loudly"]  # baseline untouched
-    assert state.words == ["xyz", "ogsbark", "loudly"]  # the correction survived
+    assert state.segmentedWords == ["d", "ogsbark", "loudly"]  # baseline untouched
+    assert state.workingWords == ["xyz", "ogsbark", "loudly"]  # the correction survived
     assert state.wordIndex == 1  # the word index survived
     assert dialog._armedGap == 0  # the arm survives a refusal
 
@@ -1955,12 +1970,12 @@ def testStepRevertsTheSpellLayerAndReDerives(app: QApplication) -> None:
     dialog = _dialog(SAMPLE)
     state = dialog._phraseStates[0]
     _pills(dialog)[1].click()  # apply 'barked' to 'bark'
-    assert state.words == ["dogs", "barked", "loudly"]
+    assert state.workingWords == ["dogs", "barked", "loudly"]
     preview = _preview(dialog)
     ctrl = Qt.KeyboardModifier.ControlModifier
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
     _key(preview, Qt.Key.Key_Left)
-    assert state.words == state.initialWords == ["dog", "sbark", "loudly"]
+    assert state.workingWords == state.segmentedWords == ["dog", "sbark", "loudly"]
     assert state.wordIndex == 0
 
 
@@ -2130,7 +2145,7 @@ def testKnownSuggestionClickAppliesToTheTarget(app: QApplication) -> None:
     _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")
     _pills(dialog)[1].click()  # 'loud' (tier 1)
     state = dialog._phraseStates[0]
-    assert state.words[2] == "loud"
+    assert state.workingWords[2] == "loud"
     assert _box(dialog).text() == "loud"
     assert dialog._knownTarget is not None  # the target persists
     assert dialog._knownTarget.word == "loudly"  # the pill still shows the selection word
@@ -2145,7 +2160,7 @@ def testKnownWordRevertRestoresTheTarget(app: QApplication) -> None:
     _pills(dialog)[1].click()  # 'loud' applied
     _child(dialog, QPushButton, "wordRevertButton").click()
     state = dialog._phraseStates[0]
-    assert state.words[2] == "loudly"  # restored from the selection-time values
+    assert state.workingWords[2] == "loudly"  # restored from the selection-time values
     assert _box(dialog).text() == "loudly"
     assert dialog._knownTarget is not None
     assert dialog._wordPillSelected is True
@@ -2162,7 +2177,7 @@ def testKnownLearnWritesAndPersists(app: QApplication) -> None:
     _box(dialog).setText("loudword")
     _child(dialog, QPushButton, "learnButton").click()
     assert host.learned == ["loudword"]
-    assert dialog._phraseStates[0].words[2] == "loudword"
+    assert dialog._phraseStates[0].workingWords[2] == "loudword"
     assert _box(dialog).text() == "loudword"  # the box keeps the text
     assert dialog._knownTarget is not None  # the target persists
 
@@ -2238,7 +2253,7 @@ def testKnownTargetDroppedByBoundaryStep(app: QApplication) -> None:
     armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
     assert armed == 0
     _key(preview, Qt.Key.Key_Left)
-    assert dialog._phraseStates[0].initialWords[0] == "dog"
+    assert dialog._phraseStates[0].segmentedWords[0] == "dog"
     assert dialog._knownTarget is None
 
 
