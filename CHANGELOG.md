@@ -11,6 +11,24 @@ into this release version.
 
 ## [Unreleased]
 
+### Fixed
+
+- A word learned while the proofread dialog is open now reaches the
+  segmentation: a phrase's token structure re-derives from the live
+  dictionary at every establishing point — phrase entry, reset, and the
+  auto-segmentation switch's ON transition — instead of keeping the
+  load-time snapshot.
+
+### Changed
+
+- The auto-segmentation switch is now a directional gesture: turning it
+  ON re-applies the segmentation from the live dictionary (the current
+  phrase, accepted or not), turning it OFF only hides the suggested
+  spaces and never re-derives. Both directions previously only snapped
+  the load-time structure. When an ON toggle re-segments an accepted
+  phrase and its word boundaries change, the acceptance is stale: the
+  `accepted` flag clears and the phrase must be accepted again.
+
 ## [0.1.0a19] - 2026-12-25
 
 ### Fixed

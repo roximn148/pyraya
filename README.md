@@ -257,7 +257,14 @@ reach the document. Inside, each phrase is reviewed in two steps:
 1. **Segmentation** — the preview shows the phrase as one shaped run,
    marking the spaces the engine suggests inserting; the auto-segmentation
    switch applies them all at once, and clicking a marker toggles a single
-   one. Segmentation only inserts — it never removes a space.
+   one. Segmentation only inserts — it never removes a space. The
+   segmentation is re-derived from the live dictionary each time the phrase
+   is entered (unaccepted), reset, or the switch is turned back ON, so a
+   word learned mid-session reaches the segmentation at the next of those
+   touches; toggling the switch OFF only hides the suggested spaces and
+   never re-derives. Turning the switch back ON an already-accepted phrase
+   re-segments it too — and if that re-segmentation changes the split, the
+   acceptance is dropped and you must accept the phrase again.
 2. **Spell check** — the unknown words of the segmented text, one at a
    time, each arriving in all three places at once: the Word pill, the
    suggestion pills, and the Manual Edit box (seeded with the word

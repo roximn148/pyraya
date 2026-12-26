@@ -1466,8 +1466,11 @@ class ProofreadPhrase:
         original: the phrase's original text, verbatim.
         words: the current word-token texts (mutable across review).
         gaps: the space tokens between consecutive word tokens.
-        initialWords: the word tokens at load (Reset restores these).
-        initialGapOn: the per-gap ``on`` values at load (Reset restores these).
+        initialWords: the word tokens of the segmentation baseline — the
+            structure's last (re-)derivation from the dictionary (Reset and
+            phrase entry re-derive it; see ``_rebuildSegmentation``).
+        initialGapOn: the per-gap ``on`` values of that baseline (Reset
+            restores them).
         accepted: whether this phrase's rendered result is committed to the output.
         wordIndex: the current word's index into the unknown-word list.
     """
@@ -1666,6 +1669,35 @@ class ProofreadDialog(QDialog):
             initialGapOn=[gap.on for gap in gaps],
         )
 
+    def _rebuildSegmentation(self, state: ProofreadPhrase) -> None:
+        """Re-derive *state*'s token structure from the live dictionary, in place.
+
+        The segmentation structure is established — never snapshotted once —
+        at every point that (re-)builds it: phrase entry and reset (both for
+        an **unaccepted** phrase — an accepted phrase is kept intact on
+        entry), and the auto-seg switch's **ON** transition (for the current
+        phrase **accepted or not** — toggling ON is an explicit re-segment
+        gesture, so it re-derives even an accepted phrase; toggling OFF only
+        snaps the gaps and never rebuilds). A word learned during the session
+        mutates the shared dictionary (the engine's index delta keeps
+        segmentation in sync), so the structure built at load can be stale by
+        the time the user touches segmentation again; the rebuild re-runs
+        :meth:`_buildState` over the phrase's unchanged original text and
+        replaces the tokens — the fresh words/gaps become the new baseline
+        (``initialWords`` / ``initialGapOn``), and the working state and the
+        word index reset with them. The ``accepted`` flag is never touched
+        here: this method only re-derives the structure. The auto-seg
+        switch's ON transition is the caller that guards an accepted
+        phrase's acceptance — it clears the flag when the rebuild changes
+        the word boundaries (see :meth:`_onAutoSegToggled`).
+        """
+        fresh = self._buildState(state.original)
+        state.words = fresh.words
+        state.gaps = fresh.gaps
+        state.initialWords = fresh.initialWords
+        state.initialGapOn = fresh.initialGapOn
+        state.wordIndex = 0
+
     def itemCount(self) -> int:
         """The number of phrases in the dialog."""
         return len(self._phraseStates)
@@ -1848,8 +1880,10 @@ class ProofreadDialog(QDialog):
     def _showPhrase(self) -> None:
         """Refresh the counter, Original edit, nav enablement, and preview.
 
-        Entering an **unaccepted** phrase discards its working state and
-        applies the auto-seg switch's current state to its gaps; entering an
+        Entering an **unaccepted** phrase re-derives its segmentation from
+        the live dictionary (the structure tracks dictionary changes made
+        during the session — see :meth:`_rebuildSegmentation`) and applies
+        the auto-seg switch's current state to its gaps; entering an
         **accepted** phrase keeps it untouched (words, gaps, and word index)
         but still resets its review inputs and re-derives its word list over
         the kept segmented structure. Navigation never moves the switch
@@ -1859,7 +1893,7 @@ class ProofreadDialog(QDialog):
         if count:
             state = self._phraseStates[self._currentIndex]
             if not state.accepted:
-                self._discardPhraseEdits(state)
+                self._rebuildSegmentation(state)
                 self._applySwitchToGaps(state, self._autoSegCheck.isChecked())
             self._deriveWordList(state)
             self._phraseCounterLabel.setText(f"Document Phrase {self._currentIndex + 1} of {count}")
@@ -1926,33 +1960,23 @@ class ProofreadDialog(QDialog):
 
     # ---------------------------------------------------------------- reset
 
-    def _discardPhraseEdits(self, state: ProofreadPhrase) -> None:
-        """Restore a phrase's working state to its load-time tokens.
-
-        Words and gaps go back to their initial values and the word index
-        resets. Navigation calls this when entering an unaccepted phrase,
-        before the switch is applied to it.
-        """
-        state.words = list(state.initialWords)
-        for gap, on in zip(state.gaps, state.initialGapOn, strict=True):
-            gap.on = on
-        state.wordIndex = 0
-
     def _resetPhrase(self) -> None:
         """Restore the current phrase and reset the whole review surface.
 
-        Per-phrase: other phrases keep their state. The phrase's words and gaps
-        go back to their load-time values, its ``accepted`` flag clears, the
-        word index resets, and the learn feedback clears. The global auto-seg
-        switch flips back ON (snapping the non-LOCKED gaps; a no-op when
-        already ON), then the word list re-derives over the restored
-        segmentation and everything refreshes — the refresh reseeds the
-        Manual Edit box with the first word and clears the pill selection.
+        Per-phrase: other phrases keep their state. The phrase's segmentation
+        re-derives from the live dictionary (a fresh baseline, not the
+        load-time snapshot — :meth:`_rebuildSegmentation`), its ``accepted``
+        flag clears, the word index resets, and the learn feedback clears.
+        The global auto-seg switch flips back ON (snapping the non-LOCKED
+        gaps; a no-op when already ON), then the word list re-derives over
+        the restored segmentation and everything refreshes — the refresh
+        reseeds the Manual Edit box with the first word and clears the pill
+        selection.
         """
         if not self._phraseStates:
             return
         state = self._phraseStates[self._currentIndex]
-        self._discardPhraseEdits(state)
+        self._rebuildSegmentation(state)
         state.accepted = False
         self._learnFeedback.setText("")
         switchWasOn = self._autoSegCheck.isChecked()
@@ -2159,16 +2183,36 @@ class ProofreadDialog(QDialog):
         self._rederive()
 
     def _onAutoSegToggled(self, checked: bool) -> None:
-        """The auto-seg switch was toggled: snap every suggestion token.
+        """The auto-seg switch was toggled: ON re-applies the segmentation,
+        OFF only snaps.
 
-        LOCKED gaps keep their state. The switch is the source of truth — its
-        state is whatever the user set, and nothing re-derives it. The snap
-        is a segmentation change: the spell layer resets and the word list
+        The **ON** transition is the segmentation event: the current phrase's
+        structure re-derives from the live dictionary
+        (:meth:`_rebuildSegmentation`) — accepted phrase included — so a word
+        learned mid-session reaches the segmentation when the switch comes
+        back ON, and the gaps then snap on. When that re-segmentation changes
+        an **accepted** phrase's word boundaries, the acceptance is stale: the
+        ``accepted`` flag clears so the user must explicitly re-accept the new
+        split (an unchanged split leaves it standing). The **OFF** transition
+        does not re-derive: it only snaps the suggested spaces off (hiding
+        them). Landing on a phrase via navigation is a separate gesture and
+        never re-derives an accepted phrase (see :meth:`_showPhrase`). LOCKED
+        gaps keep their state. The switch is the source of truth — its state
+        is whatever the user set, and nothing re-derives it. Either snap is a
+        segmentation change: the spell layer resets and the word list
         re-derives over the new boundaries.
         """
         state = self._currentState()
         if state is None:
             return
+        if checked:
+            wasAccepted = state.accepted
+            previousWords = list(state.initialWords)
+            self._rebuildSegmentation(state)
+            if wasAccepted and state.initialWords != previousWords:
+                # Re-segmentation changed the accepted phrase: its outcome is
+                # no longer what the user approved, so drop the acceptance.
+                state.accepted = False
         self._applySwitchToGaps(state, checked)
         self._resetSpellLayer(state)
         self._deriveWordList(state)
@@ -2187,7 +2231,7 @@ class ProofreadDialog(QDialog):
     def _resetSpellLayer(self, state: ProofreadPhrase) -> None:
         """Revert the phrase's spell layer to its segmented state.
 
-        The word tokens go back to the load-time (segmented) texts and the
+        The word tokens go back to the baseline (segmented) texts and the
         word index resets — the substitutions a pill or Learn applied are
         undone. The gap states are untouched: the caller just changed them
         (a segmentation change is what triggers the reset). Shared by the

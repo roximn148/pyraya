@@ -1146,6 +1146,57 @@ class _IdenticalSuggestionHost(MockProofreadHost):
         return (SuggestionOption(word, 0),)
 
 
+class _KnownCoverSplitHost(MockProofreadHost):
+    """A dictionary-driven segmentation double.
+
+    Each whitespace-separated run splits into greedy longest known-word
+    pieces; a run that cannot be fully covered by known words stays whole
+    (the split outcome is ``None``). Learning a word through the seam
+    therefore re-splits the phrase exactly the way the engine's index delta
+    does — the segmentation follows the dictionary, which is the property
+    the load-time-snapshot bug broke.
+    """
+
+    def __init__(self, known: set[str]) -> None:
+        """Start from *known* instead of the fixture's word set."""
+        super().__init__()
+        self._known = set(known)
+
+    def splitPhrase(self, text: str) -> str | None:
+        """Split every run into known-word pieces; uncoverable runs stay whole."""
+        out: list[str] = []
+        i = 0
+        n = len(text)
+        while i < n:
+            if text[i].isspace():
+                out.append(text[i])
+                i += 1
+                continue
+            end = i
+            while end < n and not text[end].isspace():
+                end += 1
+            pieces = self._coverRun(text[i:end])
+            out.append(" ".join(pieces) if pieces is not None else text[i:end])
+            i = end
+        result = "".join(out)
+        return result if result != text else None
+
+    def _coverRun(self, run: str) -> list[str] | None:
+        """Greedy longest-known-piece cover of *run*, or ``None`` if uncoverable."""
+        pieces: list[str] = []
+        i = 0
+        n = len(run)
+        while i < n:
+            for end in range(n, i, -1):
+                if run[i:end] in self._known:
+                    pieces.append(run[i:end])
+                    i = end
+                    break
+            else:
+                return None
+        return pieces
+
+
 # ******************************************************************************
 def _preview(dialog: ProofreadDialog) -> PhrasePreviewWidget:
     """The dialog's phrase preview widget."""
@@ -1232,14 +1283,115 @@ def testSwitchIsNotDerivedFromGaps(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testSwitchToggleOnAcceptedPhraseResegments(app: QApplication) -> None:
-    """Toggling the switch on an accepted phrase re-segments; the flag is unchanged."""
+def testSwitchToggleOffSnapsAcceptedPhraseGaps(app: QApplication) -> None:
+    """Toggling the switch OFF on an accepted phrase snaps its suggested gaps
+    off (the markers turn red — informative); the flag is unchanged. The OFF
+    transition never re-derives the structure — see
+    ``testSwitchToggleOnAcceptedPhraseClearsFlagWhenSegmentationChanges``
+    for the ON side."""
     dialog = _dialog(SAMPLE)
     dialog._phraseStates[0].accepted = True
     dialog._autoSegCheck.setChecked(False)  # explicit toggle on an accepted phrase
     gaps = dialog._phraseStates[0].gaps
     assert all(not g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)
     assert dialog._phraseStates[0].accepted is True  # the flag is unchanged
+
+
+# ******************************************************************************
+def testLearnedWordReachesSegmentationOnSwitchToggle(app: QApplication) -> None:
+    """A word learned through Learn Word reaches the segmentation: the
+    switch's ON transition re-derives the phrase's structure from the live
+    dictionary instead of re-snapping the load-time snapshot — the engine's
+    index delta keeps segmentation in sync, so the dialog must re-read it."""
+    host = _KnownCoverSplitHost({"dogs"})  # 'bark' unknown: 'dogsbark' stays whole
+    dialog = _dialog(["dogsbark"], host)
+    assert dialog._phraseStates[0].initialWords == ["dogsbark"]
+    _box(dialog).setText("bark")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert host.learned == ["bark"]
+    dialog._autoSegCheck.setChecked(False)
+    dialog._autoSegCheck.setChecked(True)
+    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]
+    assert _preview(dialog).renderedText() == "dogs bark"
+
+
+# ******************************************************************************
+def testLearnedWordReachesSegmentationOnPhraseReentry(app: QApplication) -> None:
+    """Re-entering an unaccepted phrase establishes its segmentation from the
+    live dictionary: the structure is re-derived at entry, not snapshotted at
+    load — a word learned during the session reaches the phrase on the way
+    back."""
+    host = _KnownCoverSplitHost({"dogs"})
+    dialog = _dialog(["dogsbark", "run"], host)
+    _box(dialog).setText("bark")
+    _child(dialog, QPushButton, "learnButton").click()
+    dialog._goToPhrase(1)  # leave phrase 0 (unaccepted)
+    dialog._goToPhrase(0)  # re-enter: the structure re-derives
+    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]
+
+
+# ******************************************************************************
+def testLearnedWordReachesSegmentationOnReset(app: QApplication) -> None:
+    """Reset re-derives the segmentation from the live dictionary too: the
+    restored baseline is the current dictionary's, not the load-time one."""
+    host = _KnownCoverSplitHost({"dogs"})
+    dialog = _dialog(["dogsbark"], host)
+    _box(dialog).setText("bark")
+    _child(dialog, QPushButton, "learnButton").click()
+    _child(dialog, QPushButton, "resetButton").click()
+    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]
+
+
+# ******************************************************************************
+def testSwitchToggleOffDoesNotReDeriveSegmentation(app: QApplication) -> None:
+    """Toggling the switch OFF does not re-derive the segmentation — it only
+    hides the suggested spaces (snaps the gaps off). Re-derivation is the
+    ON transition's job, so a word learned mid-session reaches the structure
+    when the switch comes back ON, not when it goes off."""
+    host = _KnownCoverSplitHost({"dogs"})
+    dialog = _dialog(["dogsbark"], host)
+    _box(dialog).setText("bark")
+    _child(dialog, QPushButton, "learnButton").click()  # learn 'bark'
+    # The structure is still stale: learning never re-derives it.
+    assert dialog._phraseStates[0].initialWords == ["dogsbark"]
+    dialog._autoSegCheck.setChecked(False)  # OFF: snap only, no re-derivation
+    assert dialog._phraseStates[0].initialWords == ["dogsbark"]  # still stale
+
+
+# ******************************************************************************
+def testSwitchToggleOnAcceptedPhraseClearsFlagWhenSegmentationChanges(app: QApplication) -> None:
+    """Toggling the switch ON re-segments an accepted phrase; when the split
+    changes, the acceptance is stale — the flag clears so the user must
+    explicitly re-accept, and the original passes through until they do."""
+    host = _KnownCoverSplitHost({"dogs"})
+    dialog = _dialog(["dogsbark"], host)
+    _box(dialog).setText("bark")
+    _child(dialog, QPushButton, "learnButton").click()  # learn 'bark'
+    dialog._phraseStates[0].accepted = True  # accept the stale whole-word split
+    assert dialog._phraseStates[0].initialWords == ["dogsbark"]  # stale baseline
+    dialog._autoSegCheck.setChecked(False)  # OFF: no re-derivation
+    assert dialog._phraseStates[0].initialWords == ["dogsbark"]  # still stale
+    dialog._autoSegCheck.setChecked(True)  # ON: re-segments to ['dogs', 'bark']
+    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]  # changed
+    # The re-segmentation changed the accepted phrase, so its acceptance is
+    # stale: the flag clears and the original passes through until the user
+    # explicitly re-accepts the new split.
+    assert not dialog._phraseStates[0].accepted
+    assert dialog.results() == ["dogsbark"]
+
+
+# ******************************************************************************
+def testSwitchToggleOnAcceptedPhraseKeepsFlagWhenSegmentationUnchanged(app: QApplication) -> None:
+    """Toggling the switch ON re-segments an accepted phrase, but an unchanged
+    split leaves the acceptance standing — only a changed segmentation voids it."""
+    host = _KnownCoverSplitHost({"dogs", "bark"})
+    dialog = _dialog(["dogsbark"], host)
+    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]  # already split
+    dialog._phraseStates[0].accepted = True
+    dialog._autoSegCheck.setChecked(False)  # OFF: snap only
+    dialog._autoSegCheck.setChecked(True)  # ON: re-segments to the same split
+    assert dialog._phraseStates[0].initialWords == ["dogs", "bark"]  # unchanged
+    assert dialog.results() == ["dogs bark"]  # accepted: the split still renders
 
 
 # ******************************************************************************
