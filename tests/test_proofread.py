@@ -509,7 +509,7 @@ def testProofreadWordMenuOpensSingleItem(
 def testProofreadWordTriggerAcceptPhraseCommitsTheChange(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The word trigger's dialog commits through Accept Phrase: Commit All
+    """The word trigger's dialog commits through Accept Phrase: Commit
     stays disabled in this mode even though the accept would enable the
     document-mode gate, and the accept click writes the change."""
     widget = PyRaya()
@@ -522,7 +522,7 @@ def testProofreadWordTriggerAcceptPhraseCommitsTheChange(
         _child(self, QPushButton, "acceptButton").click()
         # Commit-on-accept mode: the accept set the flag (and rendered the
         # split), so the document-mode gate would be enabled — this mode
-        # keeps Commit All disabled; Accept Phrase is the commit path.
+        # keeps Commit disabled; Accept Phrase is the commit path.
         assert not _child(self, QPushButton, "commitButton").isEnabled()
         return QDialog.DialogCode.Accepted
 
@@ -539,7 +539,7 @@ def testProofreadDocumentTriggerKeepsCommitAllGated(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The document trigger keeps the commit flow: an accepted phrase enables
-    Commit All (the gate runs); rejecting writes nothing."""
+    Commit (the gate runs); rejecting writes nothing."""
     widget = PyRaya()
     widget.setPlainText("کےمیں")
     captured: list[ProofreadDialog] = []

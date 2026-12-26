@@ -2166,18 +2166,19 @@ class ProofreadDialog(QDialog):
         self._unknownGroup.setLayout(formLayout)
         root.addWidget(self._unknownGroup)
 
-        # Footer: Cancel / Commit All (right) — Commit All carries the
-        # primary role's tonal tint (_PrimaryActionButton).
+        # Footer: Cancel / Commit (right) — Commit carries the primary
+        # role's tonal tint (_PrimaryActionButton); its label mirrors the
+        # accepted count ('Commit (N)') via _refreshCommitGate.
         footer = QHBoxLayout()
         footer.addStretch()
         self._cancelButton = QPushButton("Cancel", self)
         self._cancelButton.setObjectName("cancelButton")
         self._cancelButton.clicked.connect(self.reject)
         footer.addWidget(self._cancelButton)
-        self._commitButton = _PrimaryActionButton("Commit All", self)
+        self._commitButton = _PrimaryActionButton("Commit", self)
         self._commitButton.setObjectName("commitButton")
         self._commitButton.clicked.connect(self.accept)
-        self._commitButton.setEnabled(False)  # _refreshCommitGate enables it
+        self._commitButton.setEnabled(False)  # _refreshCommitGate drives it
         footer.addWidget(self._commitButton)
         root.addLayout(footer)
 
@@ -3503,20 +3504,26 @@ class ProofreadDialog(QDialog):
         ]
 
     def _refreshCommitGate(self) -> None:
-        """Enable Commit All while at least one phrase is accepted.
+        """Drive the Commit button's label and enablement from the accepted
+        count.
 
         The gate keys on the accepted-phrase count — the same count the nav
         counter reports (:meth:`_acceptedCount`) — not on a text difference:
         accepting a phrase marks it for commit even if its rendered text
-        equals the original. The no-op accepts (input == output) are absorbed
-        silently at commit time (the widget's difference-filter drops them),
-        so the button means "you have accepted phrases", never "a write is
-        guaranteed".
+        equals the original. The label mirrors the count ('Commit' at rest,
+        'Commit (N)' with N accepted), and the no-op accepts (input ==
+        output) are absorbed silently at commit time (the widget's
+        difference-filter drops them), so the button means "you have
+        accepted phrases", never "a write is guaranteed".
 
         Commit-on-accept mode (the word trigger) keeps the button disabled:
         Accept Phrase is the commit path there, and a redundant commit
-        affordance would only confuse the gesture.
+        affordance would only confuse the gesture. The label still mirrors
+        the count there — unreachable above zero through the UI, since
+        Accept closes the dialog.
         """
+        accepted = self._acceptedCount()
+        self._commitButton.setText(f"Commit ({accepted})" if accepted else "Commit")
         if self._commitOnAccept:
             return
-        self._commitButton.setEnabled(self._acceptedCount() > 0)
+        self._commitButton.setEnabled(accepted > 0)

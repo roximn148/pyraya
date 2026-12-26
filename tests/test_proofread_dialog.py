@@ -3261,7 +3261,7 @@ def testResultsAreParallelAndPassThroughSkippedPhrases(app: QApplication) -> Non
 
 # ******************************************************************************
 def testCommitGateEnablesOnUnchangedAccept(app: QApplication) -> None:
-    """Accepting 'e mail' (no split, no edits) still enables Commit All: the
+    """Accepting 'e mail' (no split, no edits) still enables Commit: the
     gate keys on the accepted count, not on a text difference. The unchanged
     accept is absorbed at commit time (results pass it through verbatim)."""
     dialog = _dialog(SAMPLE)
@@ -3273,7 +3273,7 @@ def testCommitGateEnablesOnUnchangedAccept(app: QApplication) -> None:
 
 # ******************************************************************************
 def testCommitGateFollowsAcceptance(app: QApplication) -> None:
-    """An accepted phrase enables Commit All; reverting it clears acceptance,
+    """An accepted phrase enables Commit; reverting it clears acceptance,
     dropping the count and disabling the gate again."""
     dialog = _dialog(SAMPLE)
     dialog._acceptButton.click()
@@ -3303,8 +3303,44 @@ def testCommitGateSharesTheCounterAcceptedCount(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testCommitButtonLabelMirrorsTheAcceptedCount(app: QApplication) -> None:
+    """The Commit button's label is 'Commit' with nothing accepted and
+    'Commit (N)' with N accepted phrases — the same count the nav counter
+    reports (one source: ``_acceptedCount``)."""
+    dialog = _dialog(SAMPLE)
+    button = _child(dialog, QPushButton, "commitButton")
+    assert button.text() == "Commit"  # startup: the plain label
+    dialog._phraseStates[0].accepted = True
+    dialog._rederive()
+    assert button.text() == "Commit (1)"
+    dialog._phraseStates[2].accepted = True
+    dialog._rederive()
+    assert button.text() == "Commit (2)"
+    dialog._phraseStates[0].accepted = False  # the count drops back
+    dialog._rederive()
+    assert button.text() == "Commit (1)"
+
+
+# ******************************************************************************
+def testCommitButtonLabelFollowsTheGestures(app: QApplication) -> None:
+    """Accept raises the label's count; Revert (D8) drops it back — the
+    label rides the same refresh as the gate."""
+    dialog = _dialog(SAMPLE)
+    button = _child(dialog, QPushButton, "commitButton")
+    assert button.text() == "Commit"
+    dialog._acceptButton.click()  # accept phrase 0, advance to 1
+    assert button.text() == "Commit (1)"
+    _child(dialog, QPushButton, "navNext").click()  # phrase 2
+    dialog._acceptButton.click()  # accept phrase 2 (the last: end-stop)
+    assert button.text() == "Commit (2)"
+    dialog._goToPhrase(0)  # back to the accepted phrase 0
+    _child(dialog, QPushButton, "revertButton").click()  # D8 clears its acceptance
+    assert button.text() == "Commit (1)"
+
+
+# ******************************************************************************
 def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
-    """Commit All closes Accepted; Cancel closes Rejected and discards."""
+    """Commit closes Accepted; Cancel closes Rejected and discards."""
     host = MockProofreadHost()
     dialog = _dialog(SAMPLE, host)
     assert _child(dialog, QPushButton, "commitButton").isEnabled() is False  # none accepted
@@ -3329,7 +3365,7 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
 
 # ******************************************************************************
 def testCommitOnAcceptModeKeepsTheCommitButtonDisabled(app: QApplication) -> None:
-    """The word trigger's dialog disables Commit All: even with a differing
+    """The word trigger's dialog disables Commit: even with a differing
     output the gate never enables it — Accept Phrase is the commit path."""
     dialog = ProofreadDialog(SAMPLE, MockProofreadHost(), commitOnAccept=True)
     dialog._phraseStates[0].accepted = True  # a diff exists (render ≠ original)
@@ -3451,7 +3487,7 @@ def testClearAndResegmentSitOnThePreviewRow(app: QApplication) -> None:
 
 # ******************************************************************************
 def testFooterHasNoResetButton(app: QApplication) -> None:
-    """The footer keeps only Cancel and Commit All — Revert replaced Reset
+    """The footer keeps only Cancel and Commit — Revert replaced Reset
     Phrase (D8) and the segmentation ops moved to their own rows (Task
     7.2); no Reset button exists anywhere in the dialog."""
     dialog = _dialog(SAMPLE)
@@ -3711,7 +3747,7 @@ def testSuggestionPillTintFollowsThePalette(app: QApplication) -> None:
 
 # ******************************************************************************
 def testPrimaryButtonsCarryTheTonalPrimaryRole(app: QApplication) -> None:
-    """Accept Phrase and Commit All paint the primary role's tonal tint: the
+    """Accept Phrase and Commit paint the primary role's tonal tint: the
     surface is the role's background tint, the border and the text the role's
     accent ink — and both follow the palette's stop."""
     dialog = _dialog(SAMPLE)
@@ -3732,7 +3768,7 @@ def testPrimaryButtonsCarryTheTonalPrimaryRole(app: QApplication) -> None:
 
 # ******************************************************************************
 def testDisabledPrimaryButtonMutesTheRole(app: QApplication) -> None:
-    """Commit All starts gated off: the tonal colors mute at the reduced
+    """Commit starts gated off: the tonal colors mute at the reduced
     alpha (the computed alpha-copy idiom) and un-mute when the button is
     enabled."""
     dialog = _dialog(SAMPLE)
