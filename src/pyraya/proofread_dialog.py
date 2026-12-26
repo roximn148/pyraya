@@ -1022,7 +1022,6 @@ class PhrasePreviewWidget(QWidget):
         self._text = ""
         self._gapSpans: list[GapSpan] = []
         self._unknownSpans: list[tuple[int, int]] = []
-        self._showSuggested = True
         self._acceptedMarker = False
         self._currentSpan: tuple[int, int] | None = None
         self._armedGap: int | None = None
@@ -1041,7 +1040,6 @@ class PhrasePreviewWidget(QWidget):
         text: str,
         gapSpans: Sequence[GapSpan],
         unknownSpans: Sequence[tuple[int, int]],
-        showSuggested: bool = True,
     ) -> None:
         """Render *text* as the phrase's preview.
 
@@ -1053,14 +1051,10 @@ class PhrasePreviewWidget(QWidget):
                 ``kind`` drives the marker shape drawn for the gap.
             unknownSpans: the character spans of the unknown words; each gets a
                 wavy spell-check underline in the danger role's foreground.
-            showSuggested: whether the suggested-space markers draw at all
-                (spec §6.2). ``False`` hides every INSERTED marker for a clean
-                original view — the LOCKED dots still draw.
         """
         self._text = text
         self._gapSpans = list(gapSpans)
         self._unknownSpans = list(unknownSpans)
-        self._showSuggested = showSuggested
         self._doc.setPlainText(text)
         if self._unknownSpans:
             fmt = QTextCharFormat()
@@ -1206,7 +1200,7 @@ class PhrasePreviewWidget(QWidget):
         if event.type() == QEvent.Type.FontChange:
             self._applyFont()
         elif event.type() == QEvent.Type.PaletteChange:
-            self.setRender(self._text, self._gapSpans, self._unknownSpans, self._showSuggested)
+            self.setRender(self._text, self._gapSpans, self._unknownSpans)
 
     def focusOutEvent(self, event: QFocusEvent) -> None:
         """Losing focus while armed ends the boundary mode (spec §2.1).
@@ -1284,11 +1278,10 @@ class PhrasePreviewWidget(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         """Left press: Ctrl arms the hit painted marker, a plain click while
         armed disarms (swallowing the toggle), otherwise it toggles the hit
-        marker. Hidden markers (``showSuggested`` False) are not marker
-        territory — the word underneath stays a word gesture."""
+        marker."""
         if event.button() == Qt.MouseButton.LeftButton:
             ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
-            index = self.tokenAt(event.position().toPoint(), visibleOnly=True)
+            index = self.tokenAt(event.position().toPoint())
             if ctrl:
                 self.tokenArmRequested.emit(index)
                 event.accept()
@@ -1306,8 +1299,7 @@ class PhrasePreviewWidget(QWidget):
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         """Double-click: select the word run under the point for known-word
         editing — unless it lands in a painted gap marker's hit zone (marker
-        territory stays a marker gesture; a hidden INSERTED marker is not
-        marker territory, so the word underneath stays selectable). Does not
+        territory stays a marker gesture). Does not
         call ``super()`` for the left button: the default forwards the
         ``MouseButtonDblClick`` event into ``mousePressEvent``, which would
         re-toggle the marker (probed on PySide6 6.12).
@@ -1320,7 +1312,7 @@ class PhrasePreviewWidget(QWidget):
         """
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position().toPoint()
-            if self.tokenAt(pos, visibleOnly=True) is None:  # not painted-marker territory
+            if self.tokenAt(pos) is None:  # not painted-marker territory
                 run = self.wordAt(pos)
                 if run is not None:
                     self.wordDoubleClicked.emit(*run)
@@ -1347,16 +1339,11 @@ class PhrasePreviewWidget(QWidget):
                 return
         super().keyPressEvent(event)
 
-    def tokenAt(self, pos: QPoint, visibleOnly: bool = False) -> int | None:
+    def tokenAt(self, pos: QPoint) -> int | None:
         """The gap index whose marker covers widget point *pos*.
 
         Args:
             pos: the point in widget coordinates.
-            visibleOnly: when True, skip markers that are not painted — the
-                hidden INSERTED boundaries under ``showSuggested`` False (a
-                marker the user cannot see is not marker territory); LOCKED
-                dots always count. The default ``False`` reports every gap
-                (the dialog's inertness gates own hidden markers).
 
         Returns:
             the gap index, or ``None`` when no marker covers *pos*. The hit
@@ -1369,14 +1356,10 @@ class PhrasePreviewWidget(QWidget):
             several zones cover the point — dense scripts pack boundaries
             closer than their zones — the zone whose glyph centre is nearest
             the click wins, never the first index that happens to cover it.
-            By default every gap is reported — inertness has two owners, both
-            the dialog's: locked gaps (an original space is never removable)
-            and hidden INSERTED boundaries (the ``showSuggested`` gate — an
-            unaccepted phrase under the switch OFF shows a clean original, its
-            boundaries inert). With *visibleOnly* true the hidden INSERTED
-            spans are skipped, so the hit test reports exactly the painted
-            markers — gesture territory (a double-click on a word underneath
-            a hidden marker stays a word gesture).
+            Every gap is reported — the hit test covers exactly the painted
+            markers, which is every existing gap (spec §2); inertness has one
+            owner, the dialog: locked gaps (an original space is never
+            removable).
         """
         layout = self._doc.firstBlock().layout()
         if layout is None:
@@ -1387,8 +1370,6 @@ class PhrasePreviewWidget(QWidget):
         bestCentreDist = float("inf")
         for gapIndex in range(len(self._gapSpans)):
             span = self._gapSpans[gapIndex]
-            if visibleOnly and span.kind is SpaceTokenKind.INSERTED and not self._showSuggested:
-                continue
             start, end = span.start, span.end
             cursor = layout.lineForTextPosition(start)
             if cursor is None or not cursor.isValid():
@@ -1628,12 +1609,11 @@ class PhrasePreviewWidget(QWidget):
         """Draw each gap's space-kind glyph on this layout.
 
         The glyph reads by the gap's kind and state: LOCKED an orange dot,
-        INSERTED on (accepted) a green solid line, INSERTED off (rejected) a
-        red dashed line. The inserted marker's state is whether the gap's
-        whitespace renders (``start < end``); LOCKED ignores it. While the
-        suggested markers are hidden (:attr:`setRender`'s ``showSuggested``
-        False), every INSERTED span skips drawing — the LOCKED dots always
-        draw.
+        INSERTED on a green solid line, INSERTED off a red dashed line. The
+        inserted marker's state is whether the gap's whitespace renders
+        (``start < end``); LOCKED ignores it. Every existing gap draws its
+        marker — existence is the only gate, there is no visual hiding
+        (spec §2).
 
         Args:
             painter: the painter to draw with.
@@ -1643,8 +1623,6 @@ class PhrasePreviewWidget(QWidget):
         """
         theme = resolveTheme(self.palette())
         for gapIndex, span in enumerate(self._gapSpans):
-            if span.kind is SpaceTokenKind.INSERTED and not self._showSuggested:
-                continue
             cursor = layout.lineForTextPosition(span.start)
             if cursor is None or not cursor.isValid():
                 continue
@@ -2223,9 +2201,8 @@ class ProofreadDialog(QDialog):
         The preview's unknown spans are derived from the **spell-checked**
         text (:attr:`ProofreadPhrase.workingWords` under the current gap states) on
         every render — independent of the stored word list, so a corrected
-        (now known) word loses its underline without the list moving. The
-        suggested markers show when the phrase is accepted or the auto-seg
-        switch is ON (spec §6.2); otherwise the preview is a clean original.
+        (now known) word loses its underline without the list moving. Every
+        existing gap draws its marker (spec §2) — there is no visual hiding.
         The panel's accepted outline tracks the phrase's ``accepted`` flag
         (:meth:`PhrasePreviewWidget.setAcceptedMarker`).
         """
@@ -2237,8 +2214,7 @@ class ProofreadDialog(QDialog):
         state = self._phraseStates[self._currentIndex]
         text = previewText(state.workingWords, state.gaps)
         unknownSpans = [(run[0], run[1]) for run in unknownWordRuns(text, self.host)]
-        showSuggested = state.accepted or self._autoSegCheck.isChecked()
-        self._preview.setRender(text, self._gapSpans(state), unknownSpans, showSuggested)
+        self._preview.setRender(text, self._gapSpans(state), unknownSpans)
         self._preview.setAcceptedMarker(state.accepted)
         self._refreshTint()
 
@@ -2545,9 +2521,8 @@ class ProofreadDialog(QDialog):
         """A preview token was clicked: flip it and reset the spell layer.
 
         LOCKED gaps are inert — an original space is never removable. An
-        INSERTED gap is inert while its marker is hidden (the phrase is
-        unaccepted and the auto-seg switch is OFF): a boundary the user
-        cannot see is not clickable (spec §6.2). A real flip is a
+        INSERTED gap is clickable whenever it exists (spec §2 — markers
+        track existence, there is no visual hiding). A real flip is a
         segmentation change: the spell layer resets (substitutions revert,
         the word index returns to 0), the word list re-derives over the new
         boundaries, the review inputs reset with the refresh, and the
@@ -2558,8 +2533,6 @@ class ProofreadDialog(QDialog):
             return
         gap = state.gaps[index]
         if gap.kind is SpaceTokenKind.LOCKED:
-            return
-        if not (state.accepted or self._autoSegCheck.isChecked()):
             return
         gap.on = not gap.on
         self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
@@ -2619,11 +2592,10 @@ class ProofreadDialog(QDialog):
     def _isArmable(self, state: ProofreadPhrase, index: int) -> bool:
         """Whether gap *index* is armable for a boundary shift.
 
-        Only a visible, rendering INSERTED marker: the auto-seg switch ON or
-        the phrase accepted (the marker's ``showSuggested`` gate — a boundary
-        the user cannot see is not armable), the gap on (an off gap has no
+        Only a rendering INSERTED marker: the gap on (an off gap has no
         whitespace to move — its re-enable path is the plain-click toggle),
-        and not LOCKED (an original space is fixed).
+        and not LOCKED (an original space is fixed). Markers track existence
+        (spec §2), so there is no visibility clause.
 
         Args:
             state: the current phrase's state.
@@ -2635,11 +2607,7 @@ class ProofreadDialog(QDialog):
         if not 0 <= index < len(state.gaps):
             return False
         gap = state.gaps[index]
-        return (
-            gap.kind is SpaceTokenKind.INSERTED
-            and gap.on
-            and (state.accepted or self._autoSegCheck.isChecked())
-        )
+        return gap.kind is SpaceTokenKind.INSERTED and gap.on
 
     def _onTokenArmRequested(self, index: int | None) -> None:
         """A Ctrl+left-click on the preview: arm the hit marker, or disarm.
@@ -2759,8 +2727,8 @@ class ProofreadDialog(QDialog):
         self._deriveWordList(state)
         self._clearKnownTarget()  # a boundary shift is a segmentation change (spec §2.3)
         self._rederive()
-        # The arm survives the step (the gap index is stable) — unless the
-        # accepted-clear would hide the marker (switch OFF): then it drops.
+        # The arm survives the step (the gap index is stable and the gap is
+        # still a rendering INSERTED marker); the re-check is defensive.
         if not self._isArmable(state, gapIndex):
             self._armedGap = None
             self._preview.setArmedGap(None)

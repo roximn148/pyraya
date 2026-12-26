@@ -690,34 +690,6 @@ def testDoubleClickInMarkerTerritorySelectsNothing(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testHiddenMarkerIsNotDoubleClickTerritory(app: QApplication) -> None:
-    """A hidden INSERTED marker (``showSuggested`` False — unaccepted + switch
-    OFF) is not painted, hence not marker territory: ``tokenAt`` still reports
-    it by default (the dialog's inertness gate owns hidden boundaries), but
-    ``visibleOnly`` skips it and the word underneath stays double-click-
-    selectable — the hidden marker's hit zone must not swallow word edits.
-    A LOCKED dot is always painted and stays marker territory."""
-    preview = PhrasePreviewWidget()
-    preview.resize(400, 100)
-    preview.setRender("xyz", [GapSpan(1, 1, SpaceTokenKind.INSERTED)], [], showSuggested=False)
-    pos = preview.gapPos(0).toPoint()
-    assert preview.tokenAt(pos) == 0  # default: every gap reported
-    assert preview.tokenAt(pos, visibleOnly=True) is None  # painted markers only
-    assert preview.wordAt(pos) == (0, 3, "xyz")  # the word covers the point
-    selected: list[tuple] = []
-    preview.wordDoubleClicked.connect(lambda s, e, t: selected.append((s, e, t)))
-    _dblClick(preview, pos)
-    assert selected == [(0, 3, "xyz")]
-    # A LOCKED dot is always painted, so it stays marker territory even here.
-    preview.setRender("x y", [GapSpan(1, 2, SpaceTokenKind.LOCKED)], [], showSuggested=False)
-    lockedPos = preview.gapPos(0).toPoint()
-    assert preview.tokenAt(lockedPos, visibleOnly=True) == 0
-    selected.clear()
-    _dblClick(preview, lockedPos)
-    assert selected == []
-
-
-# ******************************************************************************
 def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     """A word wider than the widget scrolls horizontally instead of wrapping."""
     preview = PhrasePreviewWidget()
@@ -1632,20 +1604,6 @@ class _KnownNavHost(MockProofreadHost):
 
 
 # ******************************************************************************
-class _HiddenGapKnownHost(MockProofreadHost):
-    """'xyz' splits into 'x yz' (one INSERTED gap) while the merged run
-    'xyz' is known too — the switch-OFF hidden-marker double-click fixture:
-    the merged word is selectable on a point that also falls inside the
-    hidden marker's hit zone."""
-
-    def splitPhrase(self, text: str) -> str | None:
-        return "x yz" if text == "xyz" else None
-
-    def isKnown(self, word: str) -> bool:
-        return word in ("x", "yz", "xyz")
-
-
-# ******************************************************************************
 class _RtlSplitHost(MockProofreadHost):
     """'چکرمکر' splits into 'چکر مکر' — both words known, one INSERTED gap:
     the RTL end-to-end boundary-shift fixture."""
@@ -1981,11 +1939,9 @@ def testStepRevertsTheSpellLayerAndReDerives(app: QApplication) -> None:
 
 # ******************************************************************************
 def testArmRefusesLockedAndOffMarkers(app: QApplication) -> None:
-    """Ctrl+click arms only a visible, rendering INSERTED marker: a LOCKED
-    gap is never armable, an OFF (snapped-off) gap is not armable, a hidden
-    marker (switch OFF + unaccepted) is not armable even with the gap on,
-    and a Ctrl+click that lands on no armable marker (or on empty space)
-    disarms."""
+    """Ctrl+click arms only a rendering INSERTED marker: a LOCKED gap is
+    never armable, an OFF (snapped-off) gap is not armable, and a Ctrl+click
+    that lands on no armable marker (or on empty space) disarms."""
     dialog = _dialog(SAMPLE)
     state = dialog._phraseStates[0]
     preview = _preview(dialog)
@@ -2003,42 +1959,6 @@ def testArmRefusesLockedAndOffMarkers(app: QApplication) -> None:
     assert state.gaps[0].on is False
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
     assert dialog._armedGap is None  # an off gap is not armable
-    # A hidden marker (switch OFF + unaccepted): not armable even with the
-    # gap on — the showSuggested gate. The switch's snap couples on=False
-    # with the hidden state, so the on-state is poked to isolate it.
-    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)
-    state.gaps[0].on = True
-    dialog._refreshPreview()
-    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    assert dialog._armedGap is None  # a hidden marker is not armable
-    # Switch back ON: the marker is visible and armable again.
-    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(True)
-    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    assert dialog._armedGap == 0
-
-
-# ******************************************************************************
-def testStepDropsTheArmWhenTheMarkerWouldHide(app: QApplication) -> None:
-    """The arm survives a step — unless the step's accepted-clear hides
-    the marker (switch OFF): then the arm drops (spec §2.2)."""
-    dialog = _dialog(SAMPLE)
-    state = dialog._phraseStates[0]
-    preview = _preview(dialog)
-    # Accept phrase 0, return to it, switch OFF, re-enable the inserted gap
-    # individually: the only state where a step can hide its own marker.
-    _primaryButton(dialog, "acceptButton").click()
-    _child(dialog, QPushButton, "navPrev").click()
-    check = _child(dialog, ToggleSwitch, "autoSegCheck")
-    check.setChecked(False)  # snaps gap 0 off
-    _click(preview, preview.gapPos(0).toPoint())  # re-enable it (accepted gate)
-    assert state.gaps[0].on is True
-    ctrl = Qt.KeyboardModifier.ControlModifier
-    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
-    assert armed == 0
-    _key(preview, Qt.Key.Key_Left)
-    assert state.accepted is False  # the step cleared it ...
-    assert dialog._armedGap is None  # ... showSuggested is now False: arm drops
 
 
 # ******************************************************************************
@@ -2258,23 +2178,6 @@ def testKnownTargetDroppedByBoundaryStep(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testKnownWordUnderHiddenMarkerIsDoubleClickSelectable(app: QApplication) -> None:
-    """F1: with the switch OFF (unaccepted) the hidden INSERTED marker's hit
-    zone must not block double-click selection of the known word underneath —
-    the dialog selects 'xyz' from the gap's own centre point."""
-    dialog = _dialog(["xyz"], _HiddenGapKnownHost())
-    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # gaps off, markers hidden
-    preview = _preview(dialog)
-    pos = preview.gapPos(0).toPoint()
-    assert preview.wordAt(pos) == (0, 3, "xyz")  # the point is also word territory
-    _dblClick(preview, pos)
-    target = dialog._knownTarget
-    assert target is not None
-    assert target.word == "xyz"
-    assert _box(dialog).text() == "xyz"
-
-
-# ******************************************************************************
 def testKnownTargetCoveredTokensReadRenderedCoordinates(app: QApplication) -> None:
     """Review Focus 3: after a correction shifts word lengths, the known
     target's covered tokens map by RENDERED coordinates — a segmented-coordinate
@@ -2365,58 +2268,39 @@ def testEnteringUnacceptedPhraseAppliesTheSwitchState(app: QApplication) -> None
 
 
 # ******************************************************************************
-def testSwitchOffHidesAndInertsSuggestedBoundaries(app: QApplication) -> None:
-    """Review Focus 3: unaccepted + switch OFF -> clean original, boundaries inert."""
+def testSwitchOffLandingShowsRedDashedMarkers(app: QApplication) -> None:
+    """Switch-OFF landing: an off INSERTED gap still draws its marker — red
+    dashed, by existence (spec §2) — while the text stays the original (the
+    off gap's whitespace does not render)."""
     dialog = _dialog(SAMPLE)  # phrase 0: INSERTED gap 0 (dogs|bark)
     _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # snaps gaps off
     preview = _preview(dialog)
     assert preview.renderedText() == "dogsbark loudly"  # the inserted space is gone
     image = preview.grab().toImage()
-    assert not _imageHasColor(
-        image, LightStop.semantic.success.foreground, tolerance=_MARKER_SCAN_TOLERANCE
-    )  # no green accepted marker
-    assert not _imageHasColor(
+    assert _imageHasColor(
         image, LightStop.semantic.danger.foreground, tolerance=_MARKER_SCAN_TOLERANCE
-    )  # no red rejected marker
-    _click(preview, preview.gapPos(0).toPoint())  # click the suggested boundary
-    assert preview.renderedText() == "dogsbark loudly"  # inert: nothing changed
+    )  # red-dashed rejected marker: the gap exists, it is just off
 
 
 # ******************************************************************************
-def testSwitchOnShowsAcceptedAndRejectedMarkers(app: QApplication) -> None:
-    """Unaccepted + switch ON: green at an accepted gap, red at a rejected one."""
-    dialog = _dialog(SAMPLE)
+def testInsertedMarkersShowOnAndOffShapes(app: QApplication) -> None:
+    """INSERTED markers draw by existence and key their shape on the gap's
+    state, not the phrase's acceptance: an on gap is green, an off gap red
+    dashed (spec §2)."""
+    dialog = _dialog(SAMPLE)  # unaccepted, switch ON
     preview = _preview(dialog)
     assert _imageHasColor(
         preview.grab().toImage(),
         LightStop.semantic.success.foreground,
         tolerance=_MARKER_SCAN_TOLERANCE,
-    )  # gap on
-    preview.tokenToggled.emit(0)  # gap 0 off -> rejected
+    )  # gap 0 on -> green
+    preview.tokenToggled.emit(0)  # gap 0 off -> red-dashed
     assert _imageHasColor(
         _preview(dialog).grab().toImage(),
         LightStop.semantic.danger.foreground,
         tolerance=_MARKER_SCAN_TOLERANCE,
     )
     preview.tokenToggled.emit(0)  # still clickable under switch ON
-    assert _preview(dialog).renderedText() == "dogs bark loudly"
-
-
-# ******************************************************************************
-def testAcceptedPhraseShowsMarkersUnderEitherSwitch(app: QApplication) -> None:
-    """Accepted phrase: markers visible + clickable even with the switch OFF."""
-    dialog = _dialog(SAMPLE)
-    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # snaps phrase 0 off
-    dialog._phraseStates[0].accepted = True
-    dialog._goToPhrase(1)
-    dialog._goToPhrase(0)  # re-enter accepted: kept, switch not re-applied
-    assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is False
-    assert _imageHasColor(
-        _preview(dialog).grab().toImage(),
-        LightStop.semantic.danger.foreground,
-        tolerance=_MARKER_SCAN_TOLERANCE,
-    )  # gap off
-    _preview(dialog).tokenToggled.emit(0)  # clickable despite switch OFF
     assert _preview(dialog).renderedText() == "dogs bark loudly"
 
 
