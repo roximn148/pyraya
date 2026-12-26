@@ -2059,12 +2059,31 @@ class ProofreadDialog(QDialog):
         # stop. The outline is fixed — the accepted marker lives on the
         # preview panel now, so no height reservation is needed here.
         originalSection.addWidget(self._originalEdit)
+        # Revert and the auto-segmentation switch sit with the original field:
+        # Revert re-seeds the working copy from the original (D8), and the
+        # switch is the landing-time preference Revert and every unaccepted
+        # landing read (D4) — so both belong beside the text they act on.
+        originalActions = QHBoxLayout()
+        originalActions.setContentsMargins(0, 0, 0, 0)
+        originalActions.setSpacing(3)
+        self._revertButton = QPushButton("Revert", self)
+        self._revertButton.setObjectName("revertButton")
+        self._revertButton.clicked.connect(self._revertPhrase)
+        originalActions.addWidget(self._revertButton)
+        originalActions.addStretch()
+        originalActions.addWidget(QLabel("Auto-Segmentation:", self))
+        self._autoSegCheck = ToggleSwitch(self)
+        self._autoSegCheck.setObjectName("autoSegCheck")
+        self._autoSegCheck.setChecked(True)  # default on; landing-time intent (D4)
+        originalActions.addWidget(self._autoSegCheck)
+        originalSection.addLayout(originalActions)
         root.addLayout(originalSection)
 
         # 1. Segmentation: the preview section — the 'Preview' label with the
-        # auto-segmentation toggle, the one shaped text run, and the legend —
-        # grouped under the step-1 label (the stepper row is gone; the two
-        # group-box labels now carry the step numbering).
+        # segmentation ops (Re-segment, Clear) on its right, the one shaped
+        # text run, and the legend — grouped under the step-1 label (the
+        # stepper row is gone; the two group-box labels now carry the step
+        # numbering).
         self._segmentGroup = QGroupBox("1. Segmentation", self)
         self._segmentGroup.setObjectName("segmentGroup")
         segLayout = QVBoxLayout()
@@ -2072,21 +2091,24 @@ class ProofreadDialog(QDialog):
         segLayout.setSpacing(3)
         self._segmentGroup.setLayout(segLayout)
 
-        # Preview row: the 'Preview' label with the auto-segmentation toggle
-        # riding on the right.
+        # Preview row: the 'Preview' label with the segmentation ops —
+        # Re-segment and Clear — riding on the right end.
         previewRow = QHBoxLayout()
         previewRow.addWidget(QLabel("Preview", self._segmentGroup))
         previewRow.addStretch()
-        previewRow.addWidget(QLabel("Auto-Segmentation:", self._segmentGroup))
-        self._autoSegCheck = ToggleSwitch(self._segmentGroup)
-        self._autoSegCheck.setObjectName("autoSegCheck")
-        self._autoSegCheck.setChecked(True)  # default on; landing-time intent (D4)
-        previewRow.addWidget(self._autoSegCheck)
+        self._resegmentButton = QPushButton("Re-segment", self._segmentGroup)
+        self._resegmentButton.setObjectName("resegmentButton")
+        self._resegmentButton.clicked.connect(self._resegmentPhrase)
+        previewRow.addWidget(self._resegmentButton)
+        self._clearButton = QPushButton("Clear", self._segmentGroup)
+        self._clearButton.setObjectName("clearButton")
+        self._clearButton.clicked.connect(self._clearPhrase)
+        previewRow.addWidget(self._clearButton)
         segLayout.addLayout(previewRow)
 
         # Preview: the one shaped text run (takes the extra vertical space).
         # A content surface: the explicit editor font (the labels and the
-        # toggle on this row are chrome — they keep the base).
+        # buttons on this row are chrome — they keep the base).
         self._preview = PhrasePreviewWidget(self._segmentGroup)
         self._preview.setFont(self._editorFont)
         segLayout.addWidget(self._preview, 1)
@@ -2108,8 +2130,8 @@ class ProofreadDialog(QDialog):
         legendRow.addWidget(prefix)
         for kind, on, text in (
             (SpaceTokenKind.LOCKED, True, "Original,"),
-            (SpaceTokenKind.INSERTED, True, "Accepted,"),
-            (SpaceTokenKind.INSERTED, False, "Rejected"),
+            (SpaceTokenKind.INSERTED, True, "On,"),
+            (SpaceTokenKind.INSERTED, False, "Off,"),
         ):
             legendRow.addWidget(_LegendGlyph(kind, on, self._segmentGroup))
             label = QLabel(text, self._segmentGroup)
@@ -2144,22 +2166,9 @@ class ProofreadDialog(QDialog):
         self._unknownGroup.setLayout(formLayout)
         root.addWidget(self._unknownGroup)
 
-        # Footer: the segmentation ops (left) / Cancel / Commit All (right) —
-        # Commit All carries the primary role's tonal tint
-        # (_PrimaryActionButton).
+        # Footer: Cancel / Commit All (right) — Commit All carries the
+        # primary role's tonal tint (_PrimaryActionButton).
         footer = QHBoxLayout()
-        self._revertButton = QPushButton("Revert", self)
-        self._revertButton.setObjectName("revertButton")
-        self._revertButton.clicked.connect(self._revertPhrase)
-        footer.addWidget(self._revertButton)
-        self._clearButton = QPushButton("Clear", self)
-        self._clearButton.setObjectName("clearButton")
-        self._clearButton.clicked.connect(self._clearPhrase)
-        footer.addWidget(self._clearButton)
-        self._resegmentButton = QPushButton("Re-segment", self)
-        self._resegmentButton.setObjectName("resegmentButton")
-        self._resegmentButton.clicked.connect(self._resegmentPhrase)
-        footer.addWidget(self._resegmentButton)
         footer.addStretch()
         self._cancelButton = QPushButton("Cancel", self)
         self._cancelButton.setObjectName("cancelButton")

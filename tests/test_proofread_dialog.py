@@ -3316,11 +3316,80 @@ def testAcceptPhraseRidesTheLegendRow(app: QApplication) -> None:
 # ******************************************************************************
 def testLegendReadsTheShortenedSpacesLine(app: QApplication) -> None:
     """The legend is one short line: a "Spaces:" prefix, then each word keeps
-    its own glyph marker — the labels read "Spaces:", "Original,",
-    "Accepted,", "Rejected"."""
+    its own glyph marker — the labels read "Spaces:", "Original,", "On,",
+    "Off," (the INSERTED glyphs speak the switch's on/off language, not
+    accept/reject — Task 7.1's relabel)."""
     dialog = _dialog(SAMPLE)
     texts = [label.text() for label in dialog._legendLabels]
-    assert texts == ["Spaces:", "Original,", "Accepted,", "Rejected"]
+    assert texts == ["Spaces:", "Original,", "On,", "Off,"]
+
+
+# ******************************************************************************
+def testRevertAndSwitchSitByTheOriginalField(app: QApplication) -> None:
+    """The Revert button and the auto-segmentation switch sit with the
+    Original field (Task 7.2's regroup): both live in the original section,
+    below the field — Revert acts on the original (D8) and the switch is the
+    landing-time preference Revert and every unaccepted landing read (D4),
+    so both belong beside the text they act on."""
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    revert = _child(dialog, QPushButton, "revertButton")
+    toggle = _child(dialog, ToggleSwitch, "autoSegCheck")
+    original = _child(dialog, _OriginalField, "originalEdit")
+    # both sit below the field — the section's action row comes after it
+    assert revert.geometry().top() >= original.geometry().bottom()
+    assert toggle.geometry().top() >= original.geometry().bottom()
+    # Revert leads the row (left), the switch rides its right end
+    assert revert.geometry().left() < toggle.geometry().left()
+
+
+# ******************************************************************************
+def testClearAndResegmentSitOnThePreviewRow(app: QApplication) -> None:
+    """The segmentation ops Clear and Re-segment ride the 'Preview' row's
+    right end (Task 7.2), in that order, and the auto-seg switch is gone
+    from the row (it sits with the Original field now)."""
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    clear = _child(dialog, QPushButton, "clearButton")
+    resegment = _child(dialog, QPushButton, "resegmentButton")
+    group = _child(dialog, QGroupBox, "segmentGroup")
+    assert clear.parent() is group
+    assert resegment.parent() is group
+    # the row runs left-to-right: label, stretch, Re-segment, Clear
+    assert resegment.geometry().top() == clear.geometry().top()
+    assert clear.geometry().left() > resegment.geometry().left()
+    # the switch left the preview row for the original section
+    toggle = _child(dialog, ToggleSwitch, "autoSegCheck")
+    assert toggle.parent() is not group
+
+
+# ******************************************************************************
+def testFooterHasNoResetButton(app: QApplication) -> None:
+    """The footer keeps only Cancel and Commit All — Revert replaced Reset
+    Phrase (D8) and the segmentation ops moved to their own rows (Task
+    7.2); no Reset button exists anywhere in the dialog."""
+    dialog = _dialog(SAMPLE)
+    dialog.show()
+    assert dialog.findChild(QPushButton, "resetButton") is None
+    root = dialog.layout()
+    assert root is not None
+    footer: QHBoxLayout | None = None
+    for i in range(root.count()):
+        item = root.itemAt(i)
+        nested = item.layout() if item is not None else None
+        if not isinstance(nested, QHBoxLayout):
+            continue
+        items = [nested.itemAt(j) for j in range(nested.count())]
+        if any(it is not None and it.widget() is dialog._cancelButton for it in items):
+            footer = nested
+            break
+    assert footer is not None
+    buttons = [
+        it.widget()
+        for it in (footer.itemAt(i) for i in range(footer.count()))
+        if it is not None and isinstance(it.widget(), QPushButton)
+    ]
+    assert buttons == [dialog._cancelButton, dialog._commitButton]
 
 
 # ******************************************************************************
@@ -3673,6 +3742,10 @@ def testApplyEditorFontReachesContentNotChrome(app: QApplication) -> None:
     revert = _child(dialog, QPushButton, "wordRevertButton")
     manual = _child(dialog, QLineEdit, "manualEdit")
     counter = _child(dialog, QLabel, "phraseCounterLabel")
+    # the regrouped chrome buttons (Task 7.2/7.3): Revert, Clear, Re-segment
+    revertBtn = _child(dialog, QPushButton, "revertButton")
+    clearBtn = _child(dialog, QPushButton, "clearButton")
+    resegBtn = _child(dialog, QPushButton, "resegmentButton")
     dialog.applyEditorFont(QFont("Arial", 16))
     assert original.font().pointSize() == 16
     assert revert.font().pointSize() == 16
@@ -3680,12 +3753,16 @@ def testApplyEditorFontReachesContentNotChrome(app: QApplication) -> None:
     assert [pill.font().pointSize() for pill in dialog._pills()] == [16, 16, 16]
     # the chrome keeps the app font — it inherits the dialog's app-font base
     assert counter.font().pointSize() == app_size
+    for btn in (revertBtn, clearBtn, resegBtn):
+        assert btn.font().pointSize() == app_size
     dialog.applyEditorFont(QFont("Arial", 30))
     assert original.font().pointSize() == 30
     assert revert.font().pointSize() == 30
     assert manual.font().pointSize() == 30
     assert [pill.font().pointSize() for pill in dialog._pills()] == [30, 30, 30]
     assert counter.font().pointSize() == app_size
+    for btn in (revertBtn, clearBtn, resegBtn):
+        assert btn.font().pointSize() == app_size
 
 
 # ******************************************************************************
