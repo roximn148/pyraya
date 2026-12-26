@@ -27,6 +27,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QFocusEvent,
     QFont,
     QFontMetrics,
     QKeyEvent,
@@ -1204,8 +1205,23 @@ class PhrasePreviewWidget(QWidget):
             self._applyFont()
         elif event.type() == QEvent.Type.PaletteChange:
             self.setRender(self._text, self._gapSpans, self._unknownSpans, self._showSuggested)
-        elif event.type() == QEvent.Type.FocusOut and self._armedGap is not None:
-            # Leaving the armed preview ends the mode (the dialog disarms).
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        """Losing focus while armed ends the boundary mode (spec §2.1).
+
+        Qt delivers focus events here — ``changeEvent`` receives only the
+        font/palette/activation family and **never** ``FocusOut`` (probed on
+        PySide6 6.12: a FocusOut event routes to this method, not to
+        ``changeEvent``). Arming gives the preview keyboard focus
+        (StrongFocus), so any focus move (Tab, a click on a dialog control)
+        must drop the arm — a stale arm would otherwise survive navigation
+        and step a boundary in a phrase the user never armed.
+
+        Args:
+            event: the focus-out event.
+        """
+        super().focusOutEvent(event)
+        if self._armedGap is not None:
             self.tokenDisarmRequested.emit()
 
     def _renderFont(self) -> QFont:
@@ -1290,6 +1306,12 @@ class PhrasePreviewWidget(QWidget):
         button: the default forwards the ``MouseButtonDblClick`` event into
         ``mousePressEvent``, which would re-toggle the marker (probed on
         PySide6 6.12).
+
+        While armed, a double-click carries two effects: the press takes the
+        plain-click disarm path (the toggle is swallowed) and the trailing
+        double-click then selects the word — the gesture has moved from the
+        marker to the word, and the resulting state (arm cleared, word
+        selected) is coherent.
         """
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position().toPoint()
@@ -1409,6 +1431,12 @@ class PhrasePreviewWidget(QWidget):
         layout = self._doc.firstBlock().layout()
         if layout is None:
             return None
+        # Single-line assumption: both ends are read off the line containing
+        # ``span.start``. A gap straddling a wrap point (its ``end`` on the
+        # following line) would clamp ``cursorToX(span.end)`` to this line
+        # and misplace the crossing — narrow reachability (a one-space gap
+        # must land exactly on a wrap point, and phrases are short), noted
+        # rather than engineered around.
         line = layout.lineForTextPosition(span.start)
         if line is None or not line.isValid():
             return None
@@ -2162,6 +2190,7 @@ class ProofreadDialog(QDialog):
         widget itself — its state carries globally.
         """
         self._clearKnownTarget()  # navigation wins (spec §3.1)
+        self._dropArm()  # a phrase change ends the boundary mode
         count = len(self._phraseStates)
         if count:
             state = self._phraseStates[self._currentIndex]
@@ -2621,6 +2650,16 @@ class ProofreadDialog(QDialog):
 
     def _onTokenDisarmRequested(self) -> None:
         """Esc, a plain click while armed, or a focus loss: the mode ends."""
+        self._dropArm()
+
+    def _dropArm(self) -> None:
+        """Clear the armed gap and the preview's badge — the disarm funnel.
+
+        Shared by the disarm signal handler and the navigation / segmentation
+        drop points: focus loss disarms in real use (the preview holds focus
+        while armed), but a programmatic gesture must never leave a stale arm
+        that steps a boundary in a phrase the user never armed.
+        """
         self._armedGap = None
         self._preview.setArmedGap(None)
 
@@ -2642,10 +2681,12 @@ class ProofreadDialog(QDialog):
         increment. The geometry reads the segmented baseline's rendering: a
         correction that shifted word lengths would misplace the crossing
         position (Review Focus 3), so the spell layer reverts first when one
-        was applied — the step reverts it anyway (spec §2.3).
+        was applied — an accepted step reverts it anyway (spec §2.3), and a
+        refused step restores it (the early revert is geometry-only).
 
         Refusals are silent (the marker simply does not move, the arm is
-        kept): the layout cannot answer, either flanking token is empty (the
+        kept, and the pre-step surface — corrections included — is restored):
+        the layout cannot answer, either flanking token is empty (the
         geometry is unreliable across an empty token), or the step would
         collapse a word to zero characters.
 
@@ -2656,24 +2697,43 @@ class ProofreadDialog(QDialog):
         state = self._currentState()
         if state is None or self._armedGap is None:
             return
+        # The geometry below reads the segmented baseline's rendering, so an
+        # applied correction reverts first — but a refused step changes
+        # nothing (spec §2.2), so the corrections and the word index are
+        # snapshotted and restored on every refusal path.
+        snapshot: tuple[list[str], int] | None = None
         if state.words != state.initialWords:
+            snapshot = (list(state.words), state.wordIndex)
             self._resetSpellLayer(state)
             self._refreshPreview()
+
+        def restoreIfRolledBack() -> None:
+            """Undo the early revert: a refusal leaves the surface untouched."""
+            if snapshot is not None:
+                state.words = snapshot[0]
+                state.wordIndex = snapshot[1]
+                self._refreshPreview()
+                self._refreshWordDisplay()
+
         pos = self._preview.stepEdgeChar(gapIndex, direction)
         if pos is None:
+            restoreIfRolledBack()
             return
         span = self._preview.gapSpans()[gapIndex]
         if not state.initialWords[gapIndex] or not state.initialWords[gapIndex + 1]:
-            return  # an empty flanking token: refused, not guessed
+            restoreIfRolledBack()  # an empty flanking token: refused, not guessed
+            return
         text = self._preview.renderedText()
         if pos == span.start - 1:
             donor = gapIndex  # the left token's last char migrates right
         elif pos == span.end:
             donor = gapIndex + 1  # the right token's first char migrates left
         else:
+            restoreIfRolledBack()
             return
         if len(state.initialWords[donor]) <= 1:
-            return  # the collapse hard stop: a word never reaches zero characters
+            restoreIfRolledBack()  # the collapse hard stop: zero characters is never reached
+            return
         ch = text[pos]
         if donor == gapIndex:
             state.initialWords[gapIndex] = state.initialWords[gapIndex][:-1]
