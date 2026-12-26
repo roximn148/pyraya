@@ -257,8 +257,12 @@ reach the document. Inside, each phrase is reviewed in two steps:
 1. **Segmentation** — the preview shows the phrase as one shaped run,
    marking the spaces the engine suggests inserting; the auto-segmentation
    switch applies them all at once, and clicking a marker toggles a single
-   one. Segmentation only inserts — it never removes a space. The
-   segmentation is re-derived from the live dictionary each time the phrase
+   one. A suggested-space marker can also be moved: Ctrl+left-click it to
+   arm it (a badge appears above it), then press Left/Right to shift the
+   word boundary one character per press in the direction you see it. A
+   word never collapses to zero characters, and the first step reverts
+   earlier corrections. Segmentation only inserts — it never removes a
+   space. The segmentation is re-derived from the live dictionary each time the phrase
    is entered (unaccepted), reset, or the switch is turned back ON, so a
    word learned mid-session reaches the segmentation at the next of those
    touches; toggling the switch OFF only hides the suggested spaces and
@@ -273,7 +277,9 @@ reach the document. Inside, each phrase is reviewed in two steps:
    **+ Learn Word**, which teaches the word straight to the dictionary —
    no dialog opens — and substitutes it into the phrase; the dialog then
    moves to the next unknown word, staying put (with the learned text in
-   the box) on the last one.
+   the box) on the last one. Known words are editable too: double-click
+   one in the preview to select it, and the row and the box operate on it
+   — the tinted word under review shows what you are editing.
 
 Throughout the review the **Original Text** field keeps the phrase in view
 inside a short snippet of its document surroundings — the neighbouring words
