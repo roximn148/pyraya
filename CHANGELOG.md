@@ -23,9 +23,9 @@ into this release version.
   it stays put with the learned text in the box. A refused learn still
   changes nothing.
 - The proofread dialog's segmentation is now manually adjustable:
-  Ctrl+left-click a visible suggested-space marker to arm it (a badge
-  appears above it), then Left/Right shift the word boundary one
-  character per press in the direction you see it. A word never
+  Ctrl+left-click a suggested-space marker that is on to arm it (a
+  badge appears above it), then Left/Right shift the word boundary
+  one character per press in the direction you see it. A word never
   collapses to zero characters. Each step reverts earlier
   corrections, re-derives the unknown list, and clears the phrase's
   acceptance — a boundary move is an edit.

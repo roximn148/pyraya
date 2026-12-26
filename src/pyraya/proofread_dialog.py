@@ -2056,7 +2056,7 @@ class ProofreadDialog(QDialog):
         # The read-only surface scheme per the reference: a grey-tinted
         # recessed field — the background/ink ride the palette and the thin
         # border is painted (no stylesheet), both resolved from the dialog's
-        # stop. The outline is fixed — the accepted marker lives on the
+        # stop. The outline is fixed — the accepted border lives on the
         # preview panel now, so no height reservation is needed here.
         originalSection.addWidget(self._originalEdit)
         # Revert and the auto-segmentation switch sit with the original field:
@@ -3354,8 +3354,8 @@ class ProofreadDialog(QDialog):
         *before* is the outcome (:func:`previewText` of the working copy)
         captured before the edit; this compares it against the outcome now and
         clears the ``accepted`` flag only when the two differ and the phrase
-        was accepted. A no-op edit — an identical suggestion, a merge that
-        returns to the original — leaves the flag standing, honouring spec §5's
+        was accepted. A no-op edit — an identical suggestion, Clear with nothing
+        to clear — leaves the flag standing, honouring spec §5's
         "any edit that leaves ``previewText`` equal to its pre-edit value
         raises no flag". The caller refreshes the surface afterwards, so the
         preview border recomputes from the cleared flag.
