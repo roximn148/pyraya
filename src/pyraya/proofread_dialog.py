@@ -2346,6 +2346,7 @@ class ProofreadDialog(QDialog):
             return
         state = self._phraseStates[self._currentIndex]
         self._clearKnownTarget()  # a reset wins (spec §3.1)
+        self._dropArm()  # a reset ends the boundary mode
         self._rebuildSegmentation(state)
         state.accepted = False
         self._learnFeedback.setText("")
@@ -2590,6 +2591,7 @@ class ProofreadDialog(QDialog):
                 # no longer what the user approved, so drop the acceptance.
                 state.accepted = False
         self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
+        self._dropArm()  # a segmentation change ends the boundary mode
         self._applySwitchToGaps(state, checked)
         self._resetSpellLayer(state)
         self._deriveWordList(state)
