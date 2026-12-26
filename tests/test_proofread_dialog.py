@@ -15,6 +15,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import (
     QColor,
+    QFocusEvent,
     QFont,
     QFontMetrics,
     QImage,
@@ -1509,11 +1510,14 @@ class _KnownCoverSplitHost(MockProofreadHost):
 # ******************************************************************************
 class _KnownEditHost(MockProofreadHost):
     """SAMPLE's split; 'loudly' (known) carries suggestions so the known-word
-    pill row is non-empty — the seed-to-commit path is observable."""
+    pill row is non-empty — the seed-to-commit path is observable. 'zyx' is a
+    probe word with a suggestion, for the live re-run pin."""
 
     def suggestions(self, word: str) -> Sequence[SuggestionOption]:
         if word == "loudly":
             return (SuggestionOption("loudly", 0), SuggestionOption("loud", 1))
+        if word == "zyx":
+            return (SuggestionOption("zyx!", 0),)
         return super().suggestions(word)
 
 
@@ -1527,6 +1531,18 @@ class _KnownNavHost(MockProofreadHost):
 
     def isKnown(self, word: str) -> bool:
         return word == "y"
+
+
+# ******************************************************************************
+class _RtlSplitHost(MockProofreadHost):
+    """'چکرمکر' splits into 'چکر مکر' — both words known, one INSERTED gap:
+    the RTL end-to-end boundary-shift fixture."""
+
+    def splitPhrase(self, text: str) -> str | None:
+        return "چکر مکر" if text == "چکرمکر" else None
+
+    def isKnown(self, word: str) -> bool:
+        return word in ("چکر", "مکر")
 
 
 # ******************************************************************************
@@ -1746,6 +1762,25 @@ def testStepMovesTheBoundaryInVisualDirection(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testStepMovesTheBoundaryInVisualDirectionRtl(app: QApplication) -> None:
+    """RTL end-to-end (spec §2.2): Left hands the screen-left word's
+    boundary-adjacent character to the screen-right word, Right mirrors —
+    the mutation follows the rendered geometry, and the round trip restores
+    the baseline."""
+    dialog = _dialog(["چکرمکر"], _RtlSplitHost())
+    state = dialog._phraseStates[0]
+    assert state.initialWords == ["چکر", "مکر"]
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
+    _key(preview, Qt.Key.Key_Left)  # مکر's boundary char (م) crosses to چکر
+    assert state.initialWords == ["چکرم", "کر"]
+    _key(preview, Qt.Key.Key_Right)  # the mirror: چکرم's boundary char (م) crosses back
+    assert state.initialWords == ["چکر", "مکر"]  # the round trip restores the baseline
+
+
+# ******************************************************************************
 def testStepClearsTheAcceptedFlag(app: QApplication) -> None:
     """A boundary step on an accepted phrase clears the acceptance —
     the boundaries changed, so re-acceptance is required (Review Focus 4,
@@ -1782,6 +1817,31 @@ def testStepAtTheCollapseLimitIsRefused(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testRefusedStepKeepsTheAppliedCorrection(app: QApplication) -> None:
+    """A refused step changes nothing (spec §2.2): the early revert is
+    geometry-only — an applied correction and the word index survive it."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    for _ in range(3):  # 'dogs' shrinks to 'd' — the collapse limit
+        _key(preview, Qt.Key.Key_Left)
+    assert state.initialWords[0] == "d"
+    # Apply a correction to the current unknown word ('d'), then refuse a step.
+    _box(dialog).setText("xyz")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert state.words[0] == "xyz"  # the correction landed on 'd's slot
+    assert state.wordIndex == 1  # learn advanced to 'ogsbark'
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)  # re-arm gap 0
+    _key(preview, Qt.Key.Key_Left)  # would collapse 'd' — refused
+    assert state.initialWords == ["d", "ogsbark", "loudly"]  # baseline untouched
+    assert state.words == ["xyz", "ogsbark", "loudly"]  # the correction survived
+    assert state.wordIndex == 1  # the word index survived
+    assert dialog._armedGap == 0  # the arm survives a refusal
+
+
+# ******************************************************************************
 def testStepRevertsTheSpellLayerAndReDerives(app: QApplication) -> None:
     """Every step reverts the spell layer (prior corrections were relative
     to the old structure), resets the word index, and re-derives the
@@ -1801,9 +1861,12 @@ def testStepRevertsTheSpellLayerAndReDerives(app: QApplication) -> None:
 # ******************************************************************************
 def testArmRefusesLockedAndOffMarkers(app: QApplication) -> None:
     """Ctrl+click arms only a visible, rendering INSERTED marker: a LOCKED
-    gap is never armable, and a Ctrl+click that lands on no armable marker
-    (or on empty space) disarms."""
+    gap is never armable, an OFF (snapped-off) gap is not armable, a hidden
+    marker (switch OFF + unaccepted) is not armable even with the gap on,
+    and a Ctrl+click that lands on no armable marker (or on empty space)
+    disarms."""
     dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
     preview = _preview(dialog)
     ctrl = Qt.KeyboardModifier.ControlModifier
     _clickWithMods(preview, preview.gapPos(1).toPoint(), ctrl)  # LOCKED
@@ -1812,10 +1875,25 @@ def testArmRefusesLockedAndOffMarkers(app: QApplication) -> None:
     assert dialog._armedGap == 0
     _clickWithMods(preview, preview.gapPos(1).toPoint(), ctrl)  # LOCKED again
     assert dialog._armedGap is None  # the armed gap dropped
-    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    assert dialog._armedGap == 0
     _clickWithMods(preview, QPoint(5, 5), ctrl)  # empty space
     assert dialog._armedGap is None
+    # An OFF (snapped-off) INSERTED gap: not armable.
+    _click(preview, preview.gapPos(0).toPoint())  # plain click toggles gap 0 off
+    assert state.gaps[0].on is False
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap is None  # an off gap is not armable
+    # A hidden marker (switch OFF + unaccepted): not armable even with the
+    # gap on — the showSuggested gate. The switch's snap couples on=False
+    # with the hidden state, so the on-state is poked to isolate it.
+    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)
+    state.gaps[0].on = True
+    dialog._refreshPreview()
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap is None  # a hidden marker is not armable
+    # Switch back ON: the marker is visible and armable again.
+    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(True)
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
 
 
 # ******************************************************************************
@@ -1839,6 +1917,39 @@ def testStepDropsTheArmWhenTheMarkerWouldHide(app: QApplication) -> None:
     _key(preview, Qt.Key.Key_Left)
     assert state.accepted is False  # the step cleared it ...
     assert dialog._armedGap is None  # ... showSuggested is now False: arm drops
+
+
+# ******************************************************************************
+def testFocusLossDisarmsTheArmedBoundary(app: QApplication) -> None:
+    """Focus loss while armed ends the mode (spec §2.1). Qt delivers FocusOut
+    to ``focusOutEvent`` — never to ``changeEvent`` — so the disarm rides the
+    focus-out hook; a stale arm would otherwise survive navigation and step a
+    boundary in another phrase. The event is sent synthetically: the routing
+    (FocusOut → focusOutEvent) is framework-guaranteed, and offscreen windows
+    are not active, so a real focus move cannot be staged reliably."""
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
+    QApplication.sendEvent(
+        preview, QFocusEvent(QEvent.Type.FocusOut, Qt.FocusReason.TabFocusReason)
+    )
+    assert dialog._armedGap is None  # the focus-out hook disarmed
+
+
+# ******************************************************************************
+def testNavigationDropsTheArm(app: QApplication) -> None:
+    """Phrase navigation drops a pending arm (defense in depth: focus loss
+    disarms in real use, but a programmatic gesture must never leave a stale
+    arm behind)."""
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
+    _child(dialog, QPushButton, "navNext").click()  # phrase 1
+    assert dialog._armedGap is None
 
 
 # ******************************************************************************
@@ -1947,6 +2058,19 @@ def testKnownTargetCoveredTokensReadRenderedCoordinates(app: QApplication) -> No
     assert target is not None
     assert target.covered == (2,)  # only 'loudly' — not ('bark', 'loudly')
     assert target.word == "loudly"
+
+
+# ******************************************************************************
+def testKnownTargetLiveSuggestionRerunFollowsTheBox(app: QApplication) -> None:
+    """While a known target is active, a real box edit re-keys the suggestion
+    row on the box text (the known flow only — the unknown flow keeps its
+    stable-list contract); the target persists through the edit."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")
+    assert [p.option.text for p in _pills(dialog)] == ["loudly", "loud"]
+    _box(dialog).setText("zyx")  # a real edit, not a guarded seed
+    assert [p.option.text for p in _pills(dialog)] == ["zyx!"]  # re-keyed on the box
+    assert dialog._knownTarget is not None  # the target persists
 
 
 # ******************************************************************************
