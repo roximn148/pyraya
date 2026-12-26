@@ -260,7 +260,7 @@ reach the document. Inside, each phrase is reviewed in two steps:
    one. A suggested-space marker can also be moved: Ctrl+left-click it to
    arm it (a badge appears above it), then press Left/Right to shift the
    word boundary one character per press in the direction you see it. A
-   word never collapses to zero characters, and the first step reverts
+   word never collapses to zero characters, and each step reverts
    earlier corrections. Segmentation only inserts — it never removes a
    space. The segmentation is re-derived from the live dictionary each time the phrase
    is entered (unaccepted), reset, or the switch is turned back ON, so a
