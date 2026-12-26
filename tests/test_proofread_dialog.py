@@ -690,6 +690,34 @@ def testDoubleClickInMarkerTerritorySelectsNothing(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testHiddenMarkerIsNotDoubleClickTerritory(app: QApplication) -> None:
+    """A hidden INSERTED marker (``showSuggested`` False — unaccepted + switch
+    OFF) is not painted, hence not marker territory: ``tokenAt`` still reports
+    it by default (the dialog's inertness gate owns hidden boundaries), but
+    ``visibleOnly`` skips it and the word underneath stays double-click-
+    selectable — the hidden marker's hit zone must not swallow word edits.
+    A LOCKED dot is always painted and stays marker territory."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("xyz", [GapSpan(1, 1, SpaceTokenKind.INSERTED)], [], showSuggested=False)
+    pos = preview.gapPos(0).toPoint()
+    assert preview.tokenAt(pos) == 0  # default: every gap reported
+    assert preview.tokenAt(pos, visibleOnly=True) is None  # painted markers only
+    assert preview.wordAt(pos) == (0, 3, "xyz")  # the word covers the point
+    selected: list[tuple] = []
+    preview.wordDoubleClicked.connect(lambda s, e, t: selected.append((s, e, t)))
+    _dblClick(preview, pos)
+    assert selected == [(0, 3, "xyz")]
+    # A LOCKED dot is always painted, so it stays marker territory even here.
+    preview.setRender("x y", [GapSpan(1, 2, SpaceTokenKind.LOCKED)], [], showSuggested=False)
+    lockedPos = preview.gapPos(0).toPoint()
+    assert preview.tokenAt(lockedPos, visibleOnly=True) == 0
+    selected.clear()
+    _dblClick(preview, lockedPos)
+    assert selected == []
+
+
+# ******************************************************************************
 def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     """A word wider than the widget scrolls horizontally instead of wrapping."""
     preview = PhrasePreviewWidget()
@@ -826,6 +854,35 @@ def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
     assert _imageHasColor(image, LightStop.semantic.success.foreground), "inserted (green) missing"
     assert _imageHasColor(image, LightStop.semantic.danger.foreground), "rejected (red) missing"
     assert _imageHasColor(image, LightStop.semantic.warning.foreground), "locked (orange) missing"
+
+
+# ******************************************************************************
+def testArmedMarkerPaintsTheBadge(app: QApplication) -> None:
+    """The armed marker carries the inverted-triangle badge painted in the
+    primary role's foreground (resolved per paint; no new token), and
+    disarming removes it."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    primary = LightStop.semantic.primary.foreground
+    assert not _imageHasColor(preview.grab().toImage(), primary, tolerance=_MARKER_SCAN_TOLERANCE)
+    preview.setArmedGap(0)
+    assert _imageHasColor(preview.grab().toImage(), primary, tolerance=_MARKER_SCAN_TOLERANCE)
+    preview.setArmedGap(None)
+    assert not _imageHasColor(preview.grab().toImage(), primary, tolerance=_MARKER_SCAN_TOLERANCE)
+
+
+# ******************************************************************************
+def testArmedBadgeFollowsTheDarkPalette(app: QApplication) -> None:
+    """The badge re-resolves from the dark stop's primary foreground per paint."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    preview.setPalette(_darkPalette())
+    preview.setArmedGap(0)
+    image = preview.grab().toImage()
+    assert _hasColorNear(image, DarkStop.semantic.primary.foreground)
+    assert not _hasColorNear(image, LightStop.semantic.primary.foreground)
 
 
 # ******************************************************************************
@@ -1054,6 +1111,32 @@ def testCurrentTargetTintPaintsBeneathTheGlyphs(app: QApplication) -> None:
     preview.setCurrentWordSpan((5, 9))
     image = preview.grab().toImage()
     assert _imageHasColor(image, expected, tolerance=8)
+
+
+# ******************************************************************************
+def testCurrentTargetTintDecomposesAcrossWrappedLines(app: QApplication) -> None:
+    """The wash is painted per line: a wrapped span's every line carries its
+    own tint rect (the per-line decomposition of spec §4)."""
+    preview = PhrasePreviewWidget()
+    preview.resize(150, 500)
+    preview.setFont(QFont("Arial", 10))
+    text = "alpha beta gamma delta epsilon zeta eta theta"
+    preview.setRender(text, [], [])
+    layout = preview.document().firstBlock().layout()
+    assert layout.lineCount() > 1  # the phrase wraps at this width
+    preview.setCurrentWordSpan((0, len(text)))
+    base = preview.palette().color(QPalette.ColorRole.Base)
+    expected = _washComposite(LightStop.proofread.currentWordTint, base)
+    image = preview.grab().toImage()
+    for i in range(layout.lineCount()):
+        line = layout.lineAt(i)
+        top = max(0, int(line.position().y()))
+        bottom = min(image.height() - 1, int(line.position().y() + line.height()))
+        assert any(
+            _pixelClose(image, x, y, expected, tolerance=8)
+            for y in range(top, bottom + 1)
+            for x in range(image.width())
+        ), f"line {i} ({top}..{bottom}) lacks the wash"
 
 
 # ******************************************************************************
@@ -1534,6 +1617,20 @@ class _KnownNavHost(MockProofreadHost):
 
 
 # ******************************************************************************
+class _HiddenGapKnownHost(MockProofreadHost):
+    """'xyz' splits into 'x yz' (one INSERTED gap) while the merged run
+    'xyz' is known too — the switch-OFF hidden-marker double-click fixture:
+    the merged word is selectable on a point that also falls inside the
+    hidden marker's hit zone."""
+
+    def splitPhrase(self, text: str) -> str | None:
+        return "x yz" if text == "xyz" else None
+
+    def isKnown(self, word: str) -> bool:
+        return word in ("x", "yz", "xyz")
+
+
+# ******************************************************************************
 class _RtlSplitHost(MockProofreadHost):
     """'چکرمکر' splits into 'چکر مکر' — both words known, one INSERTED gap:
     the RTL end-to-end boundary-shift fixture."""
@@ -1549,6 +1646,15 @@ class _RtlSplitHost(MockProofreadHost):
 def _preview(dialog: ProofreadDialog) -> PhrasePreviewWidget:
     """The dialog's phrase preview widget."""
     return _child(dialog, PhrasePreviewWidget, "phrasePreview")
+
+
+# ******************************************************************************
+def _selectKnownWord(dialog: ProofreadDialog, word: str = "loudly") -> None:
+    """Double-click *word* in the dialog's preview by emitting the hit signal
+    with the word's current rendered span."""
+    preview = _preview(dialog)
+    start = preview.renderedText().index(word)
+    preview.wordDoubleClicked.emit(start, start + len(word), word)
 
 
 # ******************************************************************************
@@ -1795,7 +1901,7 @@ def testStepClearsTheAcceptedFlag(app: QApplication) -> None:
     _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
     assert dialog._armedGap == 0
     _key(preview, Qt.Key.Key_Left)
-    assert state.accepted is False
+    assert not state.accepted
 
 
 # ******************************************************************************
@@ -1956,6 +2062,20 @@ def testNavigationDropsTheArm(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testGapToggleDropsTheArm(app: QApplication) -> None:
+    """A gap toggle is a segmentation change and drops a pending arm
+    (programmatic signal path: the mouse path disarms before toggling)."""
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armed == 0
+    preview.tokenToggled.emit(0)  # gap 0 off -> merged 'dogsbark'
+    assert dialog._armedGap is None
+
+
+# ******************************************************************************
 def testResetAndSwitchToggleDropTheArm(app: QApplication) -> None:
     """The documented defense-in-depth set: phrase navigation, the Reset
     Phrase gesture, and the auto-segmentation switch all drop a pending arm
@@ -2066,6 +2186,77 @@ def testKnownTargetDroppedByPhraseNavigation(app: QApplication) -> None:
     assert dialog._knownTarget is not None
     _child(dialog, QPushButton, "navNext").click()
     assert dialog._knownTarget is None
+
+
+# ******************************************************************************
+def testKnownTargetDroppedByGapToggle(app: QApplication) -> None:
+    """A gap toggle is a segmentation change and drops a pending known target
+    (spec §3.1); the refresh re-marks the unknown word."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _selectKnownWord(dialog)
+    assert dialog._knownTarget is not None
+    _preview(dialog).tokenToggled.emit(0)  # dogs|bark off -> 'dogsbark loudly'
+    assert dialog._knownTarget is None
+    assert _preview(dialog).currentWordSpan() == (0, 8)  # 'dogsbark' (unknown)
+
+
+# ******************************************************************************
+def testKnownTargetDroppedBySwitchToggle(app: QApplication) -> None:
+    """Both auto-seg switch transitions drop a pending known target."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    check = _child(dialog, ToggleSwitch, "autoSegCheck")
+    _selectKnownWord(dialog)
+    assert dialog._knownTarget is not None
+    check.setChecked(False)  # ON -> OFF: segmentation change
+    assert dialog._knownTarget is None
+    _selectKnownWord(dialog)
+    assert dialog._knownTarget is not None
+    check.setChecked(True)  # OFF -> ON: re-derives, drops
+    assert dialog._knownTarget is None
+
+
+# ******************************************************************************
+def testKnownTargetDroppedByReset(app: QApplication) -> None:
+    """Reset Phrase drops a pending known target."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _selectKnownWord(dialog)
+    assert dialog._knownTarget is not None
+    _child(dialog, QPushButton, "resetButton").click()
+    assert dialog._knownTarget is None
+
+
+# ******************************************************************************
+def testKnownTargetDroppedByBoundaryStep(app: QApplication) -> None:
+    """A boundary step is a segmentation change (spec §2.3) and drops a
+    pending known target; the baseline moves and the target clears."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    preview = _preview(dialog)
+    _selectKnownWord(dialog)
+    assert dialog._knownTarget is not None
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armed == 0
+    _key(preview, Qt.Key.Key_Left)
+    assert dialog._phraseStates[0].initialWords[0] == "dog"
+    assert dialog._knownTarget is None
+
+
+# ******************************************************************************
+def testKnownWordUnderHiddenMarkerIsDoubleClickSelectable(app: QApplication) -> None:
+    """F1: with the switch OFF (unaccepted) the hidden INSERTED marker's hit
+    zone must not block double-click selection of the known word underneath —
+    the dialog selects 'xyz' from the gap's own centre point."""
+    dialog = _dialog(["xyz"], _HiddenGapKnownHost())
+    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # gaps off, markers hidden
+    preview = _preview(dialog)
+    pos = preview.gapPos(0).toPoint()
+    assert preview.wordAt(pos) == (0, 3, "xyz")  # the point is also word territory
+    _dblClick(preview, pos)
+    target = dialog._knownTarget
+    assert target is not None
+    assert target.word == "xyz"
+    assert _box(dialog).text() == "xyz"
 
 
 # ******************************************************************************
