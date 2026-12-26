@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QFont,
     QFontMetrics,
     QImage,
+    QKeyEvent,
     QMouseEvent,
     QPainter,
     QPalette,
@@ -374,6 +375,29 @@ def _click(widget: QWidget, pos: QPoint) -> None:
 
 
 # ******************************************************************************
+def _clickWithMods(widget: QWidget, pos: QPoint, modifiers: Qt.KeyboardModifier) -> None:
+    """Send a left-button press with *modifiers* at ``pos`` (widget coordinates)."""
+    event = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        QPointF(pos),
+        widget.mapToGlobal(pos),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        modifiers,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+# ******************************************************************************
+def _key(
+    widget: QWidget, key: int, modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier
+) -> None:
+    """Send a key press to ``widget``."""
+    event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers)
+    QApplication.sendEvent(widget, event)
+
+
+# ******************************************************************************
 def testPreviewHitTestFindsTheGapAndClickTogglesIt(app: QApplication) -> None:
     """A click at a gap's marker hit-tests that gap and emits tokenToggled."""
     preview = PhrasePreviewWidget()
@@ -505,6 +529,102 @@ def testYBandToleranceAroundTheLine(app: QApplication) -> None:
     assert preview.tokenAt(QPoint(x, bottom + 20)) is None
     assert preview.tokenAt(QPoint(x, -4)) == 0  # above the first line
     assert preview.tokenAt(QPoint(x, -20)) is None
+
+
+# ******************************************************************************
+def testCtrlClickRequestsArmAndPlainClickToggles(app: QApplication) -> None:
+    """Ctrl+left-click emits tokenArmRequested with the hit index; a plain click
+    over a marker still toggles (the historic gesture is untouched)."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender(
+        "dogs bark loudly",
+        [GapSpan(4, 5, SpaceTokenKind.INSERTED), GapSpan(9, 10, SpaceTokenKind.LOCKED)],
+        [],
+    )
+    armed: list[object] = []
+    toggled: list[int] = []
+    preview.tokenArmRequested.connect(armed.append)
+    preview.tokenToggled.connect(toggled.append)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    _clickWithMods(preview, preview.gapPos(5).toPoint(), ctrl)  # no marker here
+    assert armed == [0, None]
+    _click(preview, preview.gapPos(0).toPoint())  # plain click still toggles
+    assert toggled == [0]
+
+
+# ******************************************************************************
+def testPlainClickWhileArmedDisarmsOnly(app: QApplication) -> None:
+    """A plain left-click while armed emits tokenDisarmRequested and swallows
+    the toggle."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    preview.setArmedGap(0)
+    disarmed: list[int] = []
+    toggled: list[int] = []
+    preview.tokenDisarmRequested.connect(lambda: disarmed.append(1))
+    preview.tokenToggled.connect(toggled.append)
+    _click(preview, preview.gapPos(0).toPoint())
+    assert disarmed == [1]
+    assert toggled == []  # the toggle was swallowed
+
+
+# ******************************************************************************
+def testStepKeysAndEscWhileArmed(app: QApplication) -> None:
+    """Left/Right emit boundaryStep(∓1); Esc emits tokenDisarmRequested —
+    only while a gap is armed."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    steps: list[int] = []
+    disarmed: list[int] = []
+    preview.boundaryStep.connect(steps.append)
+    preview.tokenDisarmRequested.connect(lambda: disarmed.append(1))
+    # Not armed: keys are inert.
+    _key(preview, Qt.Key.Key_Left)
+    _key(preview, Qt.Key.Key_Escape)
+    assert steps == [] and disarmed == []
+    preview.setArmedGap(0)
+    _key(preview, Qt.Key.Key_Left)
+    _key(preview, Qt.Key.Key_Right)
+    _key(preview, Qt.Key.Key_Escape)
+    assert steps == [-1, 1]
+    assert disarmed == [1]
+
+
+# ******************************************************************************
+def testSetArmedGapManagesFocusPolicy(app: QApplication) -> None:
+    """Arming sets StrongFocus (and focus); disarming restores NoFocus; a
+    no-change call is silent."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    assert preview.focusPolicy() == Qt.FocusPolicy.NoFocus
+    preview.setArmedGap(0)
+    assert preview.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    preview.setArmedGap(None)
+    assert preview.focusPolicy() == Qt.FocusPolicy.NoFocus
+
+
+# ******************************************************************************
+def testStepEdgeCharIsDirectionAgnosticAcrossScripts(app: QApplication) -> None:
+    """stepEdgeChar returns the crossing character's logical position, read
+    off the rendered geometry — LTR and RTL map the visual direction
+    oppositely (probed: LTR x(3)<x(4), RTL x(3)>x(4))."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("abc def", [GapSpan(3, 4, SpaceTokenKind.INSERTED)], [])
+    assert preview.stepEdgeChar(0, -1) == 2  # left crosses the left word's last char
+    assert preview.stepEdgeChar(0, +1) == 4  # right crosses the right word's first char
+    preview.setRender("کام کر", [GapSpan(3, 4, SpaceTokenKind.INSERTED)], [])
+    assert preview.stepEdgeChar(0, -1) == 4  # RTL left crosses the logical-right word's first char
+    assert preview.stepEdgeChar(0, +1) == 2  # RTL right crosses the logical-left word's last char
+    # Off gap and out-of-range: None.
+    preview.setRender("dogsbark", [GapSpan(4, 4, SpaceTokenKind.INSERTED)], [])
+    assert preview.stepEdgeChar(0, -1) is None
+    assert preview.stepEdgeChar(7, -1) is None
 
 
 # ******************************************************************************

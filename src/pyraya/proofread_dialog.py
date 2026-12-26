@@ -29,11 +29,13 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
+    QKeyEvent,
     QMouseEvent,
     QPainter,
     QPaintEvent,
     QPalette,
     QPen,
+    QPolygonF,
     QResizeEvent,
     QTextCharFormat,
     QTextCursor,
@@ -916,6 +918,9 @@ _GOLDEN_RATIO = (1.0 + 5.0**0.5) / 2  # the panel's display height anchors to th
 _GLYPH_V_INSET = 3  # px: the space glyph's inset from the line band's top/bottom
 _GLYPH_MIN_WIDTH = 6  # px: kept for the _drawSpaceGlyph signature; width sizes no shape
 _GLYPH_DOT_RADIUS = 2.5  # px: the locked-space dot's radius
+_BADGE_WIDTH = 8.0  # px: the armed marker's inverted-triangle badge width
+_BADGE_HEIGHT = 6.0  # px: the badge's height (apex down)
+_BADGE_GAP = 2.0  # px: the badge's gap above the marker glyph
 
 
 # ******************************************************************************
@@ -1000,6 +1005,9 @@ class PhrasePreviewWidget(QWidget):
     """
 
     tokenToggled = Signal(int)
+    tokenArmRequested = Signal(object)  # int | None: the hit gap index, or None
+    tokenDisarmRequested = Signal()
+    boundaryStep = Signal(int)  # -1 visual left, +1 visual right
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """Build an empty preview.
@@ -1015,6 +1023,7 @@ class PhrasePreviewWidget(QWidget):
         self._showSuggested = True
         self._acceptedMarker = False
         self._currentSpan: tuple[int, int] | None = None
+        self._armedGap: int | None = None
         self._scrollOffset = 0
         self._doc = QTextDocument(self)
         options = QTextOption(Qt.AlignmentFlag.AlignHCenter)
@@ -1095,6 +1104,27 @@ class PhrasePreviewWidget(QWidget):
         self._currentSpan = span
         self.update()
 
+    def setArmedGap(self, index: int | None) -> None:
+        """Arm (or disarm) the gap whose marker carries the badge.
+
+        Arming gives the preview keyboard focus (StrongFocus) so the step
+        keys reach it; disarming restores NoFocus. The badge is paint-only;
+        a no-change call is silent (it must not re-trigger FocusOut on
+        disarm).
+
+        Args:
+            index: the armed gap's index, or ``None`` to disarm.
+        """
+        if self._armedGap == index:
+            return
+        self._armedGap = index
+        if index is not None:
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            self.setFocus()
+        else:
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.update()
+
     def renderedText(self) -> str:
         """The text last passed to :meth:`setRender`."""
         return self._text
@@ -1168,6 +1198,9 @@ class PhrasePreviewWidget(QWidget):
             self._applyFont()
         elif event.type() == QEvent.Type.PaletteChange:
             self.setRender(self._text, self._gapSpans, self._unknownSpans, self._showSuggested)
+        elif event.type() == QEvent.Type.FocusOut and self._armedGap is not None:
+            # Leaving the armed preview ends the mode (the dialog disarms).
+            self.tokenDisarmRequested.emit()
 
     def _renderFont(self) -> QFont:
         """The document's render font: the widget font scaled up for the preview.
@@ -1225,14 +1258,43 @@ class PhrasePreviewWidget(QWidget):
     # ------------------------------------------------------------ interaction
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Toggle the token under a left press; swallow the press."""
+        """Left press: Ctrl arms the hit marker, a plain click while armed
+        disarms (swallowing the toggle), otherwise it toggles the hit marker."""
         if event.button() == Qt.MouseButton.LeftButton:
+            ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
             index = self.tokenAt(event.position().toPoint())
+            if ctrl:
+                self.tokenArmRequested.emit(index)
+                event.accept()
+                return
+            if self._armedGap is not None:
+                self.tokenDisarmRequested.emit()
+                event.accept()
+                return
             if index is not None:
                 self.tokenToggled.emit(index)
                 event.accept()
                 return
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """While armed: Left/Right step the boundary in the visual direction,
+        Esc disarms. Unmodified keys only; everything else passes through."""
+        if self._armedGap is not None and event.modifiers() == Qt.KeyboardModifier.NoModifier:
+            key = event.key()
+            if key == Qt.Key.Key_Left:
+                self.boundaryStep.emit(-1)
+                event.accept()
+                return
+            if key == Qt.Key.Key_Right:
+                self.boundaryStep.emit(1)
+                event.accept()
+                return
+            if key == Qt.Key.Key_Escape:
+                self.tokenDisarmRequested.emit()
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def tokenAt(self, pos: QPoint) -> int | None:
         """The gap index whose marker covers widget point *pos*.
@@ -1293,6 +1355,50 @@ class PhrasePreviewWidget(QWidget):
                 bestCentreDist = centreDist
                 best = gapIndex
         return best
+
+    def stepEdgeChar(self, gapIndex: int, direction: int) -> int | None:
+        """The logical position in the rendered text of the character the armed
+        boundary swaps with when stepping *direction* (-1 left, +1 right).
+
+        The boundary's visual extent is the gap span's ``min..max`` of the
+        two ends' ``cursorToX`` (RTL-safe). The two flanking characters — the
+        one ending at the gap's start (logical ``start - 1``, touching the
+        boundary at ``x1``) and the one starting at the gap's end (logical
+        ``end``, touching at ``x2``) — are read off the layout; the one whose
+        span touches the edge the boundary moves toward crosses over.
+        ``None`` when the layout cannot answer (no layout, an off gap, an
+        out-of-range index, or the flanking character does not exist).
+
+        Args:
+            gapIndex: the armed gap's index.
+            direction: -1 (visual left) or +1 (visual right).
+
+        Returns:
+            the crossing character's logical position in the rendered text,
+            or ``None`` when no character can cross.
+        """
+        if not 0 <= gapIndex < len(self._gapSpans):
+            return None
+        span = self._gapSpans[gapIndex]
+        if span.start == span.end:
+            return None  # off gap: no whitespace to step
+        layout = self._doc.firstBlock().layout()
+        if layout is None:
+            return None
+        line = layout.lineForTextPosition(span.start)
+        if line is None or not line.isValid():
+            return None
+        x1, _ = cast("tuple[float, float]", line.cursorToX(span.start))
+        x2, _ = cast("tuple[float, float]", line.cursorToX(span.end))
+        # pA touches the boundary at x1, pB at x2; the boundary moves toward lo
+        # (left) or hi (right), and the character touching that edge crosses.
+        if direction < 0:
+            pos = span.start - 1 if x1 <= x2 else span.end
+        else:
+            pos = span.start - 1 if x1 >= x2 else span.end
+        if not 0 <= pos < len(self._text):
+            return None
+        return pos
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         """Scroll the run horizontally when a line overflows the width.
@@ -1429,7 +1535,7 @@ class PhrasePreviewWidget(QWidget):
             offset: the horizontal-scroll shift applied to the run.
         """
         theme = resolveTheme(self.palette())
-        for span in self._gapSpans:
+        for gapIndex, span in enumerate(self._gapSpans):
             if span.kind is SpaceTokenKind.INSERTED and not self._showSuggested:
                 continue
             cursor = layout.lineForTextPosition(span.start)
@@ -1456,6 +1562,23 @@ class PhrasePreviewWidget(QWidget):
                 glyphWidth,
                 theme,
             )
+            if gapIndex == self._armedGap:
+                # The armed marker's badge: an inverted triangle above the
+                # glyph, apex down — the "this boundary is selected" signal.
+                badgeTop = centerY - glyphHeight / 2 - _BADGE_GAP - _BADGE_HEIGHT
+                if badgeTop < 1.0:
+                    badgeTop = 1.0  # clamp inside the widget (a first-line marker)
+                cx = centerX + offset.x()
+                badge = QPolygonF(
+                    [
+                        QPointF(cx - _BADGE_WIDTH / 2, badgeTop),
+                        QPointF(cx + _BADGE_WIDTH / 2, badgeTop),
+                        QPointF(cx, badgeTop + _BADGE_HEIGHT),
+                    ]
+                )
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(theme.semantic.primary.foreground)
+                painter.drawPolygon(badge)
 
 
 # ******************************************************************************
