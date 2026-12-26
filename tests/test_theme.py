@@ -149,6 +149,8 @@ def testLightStopProofreadTokensHoldTheRetunedPalette(app: QApplication) -> None
     assert proofread.originalFieldContextText.lightnessF() > LightStop.ink.lightnessF()
     assert proofread.previewBorder == QColor(0x9E, 0x9E, 0x9E)
     assert proofread.toggleKnob == QColor(0xFF, 0xFF, 0xFF)  # the knob stays white in both stops
+    # The current-target wash: the primary blue at a low alpha.
+    assert proofread.currentWordTint == QColor(0x3B, 0x82, 0xF6, 48)
 
 
 # ******************************************************************************
@@ -164,6 +166,8 @@ def testDarkStopProofreadTokensHoldTheFirstGuesses(app: QApplication) -> None:
     assert proofread.originalFieldContextText.lightnessF() < DarkStop.ink.lightnessF()
     assert proofread.previewBorder == QColor(0x6B, 0x72, 0x80)  # mid grey (gutterText hue)
     assert proofread.toggleKnob == QColor(0xFF, 0xFF, 0xFF)  # the knob stays white in both stops
+    # The current-target wash: the dark stop's brighter primary at a higher alpha.
+    assert proofread.currentWordTint == QColor(0x60, 0xA5, 0xFA, 64)
 
 
 # ******************************************************************************

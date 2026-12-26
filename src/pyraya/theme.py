@@ -46,6 +46,8 @@ class ProofreadTokens:
         previewBorder: The preview surface's border.
         toggleKnob: The toggle switch's sliding knob — white in both stops,
             a component surface.
+        currentWordTint: The current-target wash — the translucent tint
+            painted beneath the word under review in the preview.
     """
 
     tierTintAlpha: int
@@ -54,6 +56,7 @@ class ProofreadTokens:
     originalFieldContextText: QColor
     previewBorder: QColor
     toggleKnob: QColor
+    currentWordTint: QColor
 
 
 # ******************************************************************************
@@ -172,6 +175,7 @@ LightStop: ThemeTokens = ThemeTokens(
         originalFieldContextText=QColor(0xA3, 0xA3, 0xA3),
         previewBorder=QColor(0x9E, 0x9E, 0x9E),
         toggleKnob=QColor(0xFF, 0xFF, 0xFF),
+        currentWordTint=QColor(0x3B, 0x82, 0xF6, 48),
     ),
     semantic=SemanticTokens(
         primary=SemanticRole(foreground=QColor("#3B82F6"), background=QColor("#DBEAFE")),
@@ -213,6 +217,7 @@ DarkStop: ThemeTokens = ThemeTokens(
         originalFieldContextText=QColor(0x6B, 0x72, 0x80),
         previewBorder=QColor(0x6B, 0x72, 0x80),  # mid grey (gutterText hue)
         toggleKnob=QColor(0xFF, 0xFF, 0xFF),
+        currentWordTint=QColor(0x60, 0xA5, 0xFA, 64),
     ),
     semantic=SemanticTokens(
         primary=SemanticRole(foreground=QColor("#60A5FA"), background=QColor("#172554")),
