@@ -1008,6 +1008,7 @@ class PhrasePreviewWidget(QWidget):
     tokenArmRequested = Signal(object)  # int | None: the hit gap index, or None
     tokenDisarmRequested = Signal()
     boundaryStep = Signal(int)  # -1 visual left, +1 visual right
+    wordDoubleClicked = Signal(int, int, str)  # the hit word run's (start, end, text)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         """Build an empty preview.
@@ -1277,6 +1278,24 @@ class PhrasePreviewWidget(QWidget):
                 return
         super().mousePressEvent(event)
 
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        """Double-click: select the word run under the point for known-word
+        editing — unless it lands in a gap marker's hit zone (marker territory
+        stays a marker gesture). Does not call ``super()`` for the left
+        button: the default forwards the ``MouseButtonDblClick`` event into
+        ``mousePressEvent``, which would re-toggle the marker (probed on
+        PySide6 6.12).
+        """
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position().toPoint()
+            if self.tokenAt(pos) is None:  # not marker territory
+                run = self.wordAt(pos)
+                if run is not None:
+                    self.wordDoubleClicked.emit(*run)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         """While armed: Left/Right step the boundary in the visual direction,
         Esc disarms. Unmodified keys only; everything else passes through."""
@@ -1399,6 +1418,46 @@ class PhrasePreviewWidget(QWidget):
         if not 0 <= pos < len(self._text):
             return None
         return pos
+
+    def wordAt(self, pos: QPoint) -> tuple[int, int, str] | None:
+        """The word run whose visual extent covers widget point *pos*.
+
+        Args:
+            pos: the point in widget coordinates.
+
+        Returns:
+            the run's ``(start, end, text)`` in the rendered text, or ``None``
+            when no run covers *pos*. The zone is direction-independent (the
+            ``tokenAt`` idiom): ``min..max`` of the run's two ends' x ± the x
+            tolerance, the line ± the y tolerance; when several zones cover
+            the point, the nearest run centre wins.
+        """
+        layout = self._doc.firstBlock().layout()
+        if layout is None:
+            return None
+        clickX = float(pos.x()) + self._scrollOffset
+        clickY = float(pos.y())
+        best: tuple[int, int, str] | None = None
+        bestCentreDist = float("inf")
+        for start, end, runText in renderedWordRuns(self._text):
+            line = layout.lineForTextPosition(start)
+            if line is None or not line.isValid():
+                continue
+            lineY = line.position().y()
+            if not (
+                lineY - _TOKEN_Y_TOLERANCE <= clickY <= lineY + line.height() + _TOKEN_Y_TOLERANCE
+            ):
+                continue
+            x1, _ = cast("tuple[float, float]", line.cursorToX(start))
+            x2, _ = cast("tuple[float, float]", line.cursorToX(end))
+            lo, hi = min(x1, x2), max(x1, x2)
+            if not lo - _TOKEN_HIT_X_TOLERANCE <= clickX <= hi + _TOKEN_HIT_X_TOLERANCE:
+                continue
+            centreDist = abs(clickX - (lo + hi) / 2.0)
+            if centreDist < bestCentreDist:
+                bestCentreDist = centreDist
+                best = (start, end, runText)
+        return best
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         """Scroll the run horizontally when a line overflows the width.

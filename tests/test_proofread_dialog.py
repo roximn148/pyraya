@@ -9,6 +9,7 @@ suite runs headless via the offscreen Qt platform so no window is opened.
 
 import os
 from collections.abc import Generator, Sequence
+from typing import cast
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
@@ -398,6 +399,30 @@ def _key(
 
 
 # ******************************************************************************
+def _wordCentre(preview: PhrasePreviewWidget, start: int, end: int) -> QPoint:
+    """The widget-space centre point of the word run [*start*, *end*)."""
+    layout = preview.document().firstBlock().layout()
+    line = layout.lineForTextPosition(start)
+    x1 = cast("tuple[float, float]", line.cursorToX(start))[0]
+    x2 = cast("tuple[float, float]", line.cursorToX(end))[0]
+    return QPoint(int((x1 + x2) / 2), int(line.position().y() + line.height() / 2))
+
+
+# ******************************************************************************
+def _dblClick(widget: QWidget, pos: QPoint) -> None:
+    """Send a MouseButtonDblClick event at ``pos`` (widget coordinates)."""
+    event = QMouseEvent(
+        QEvent.Type.MouseButtonDblClick,
+        QPointF(pos),
+        widget.mapToGlobal(pos),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+# ******************************************************************************
 def testPreviewHitTestFindsTheGapAndClickTogglesIt(app: QApplication) -> None:
     """A click at a gap's marker hit-tests that gap and emits tokenToggled."""
     preview = PhrasePreviewWidget()
@@ -625,6 +650,42 @@ def testStepEdgeCharIsDirectionAgnosticAcrossScripts(app: QApplication) -> None:
     preview.setRender("dogsbark", [GapSpan(4, 4, SpaceTokenKind.INSERTED)], [])
     assert preview.stepEdgeChar(0, -1) is None
     assert preview.stepEdgeChar(7, -1) is None
+
+
+# ******************************************************************************
+def testWordAtHitsTheWordRun(app: QApplication) -> None:
+    """wordAt reports the word run covering the point, or None."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    assert preview.wordAt(_wordCentre(preview, 0, 4)) == (0, 4, "dogs")
+    assert preview.wordAt(_wordCentre(preview, 5, 9)) == (5, 9, "bark")
+    assert preview.wordAt(QPoint(5, 500)) is None  # far outside: no run
+
+
+# ******************************************************************************
+def testDoubleClickSelectsTheWordRun(app: QApplication) -> None:
+    """A double-click over a word emits wordDoubleClicked with its run."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    selected: list[tuple] = []
+    preview.wordDoubleClicked.connect(lambda s, e, t: selected.append((s, e, t)))
+    _dblClick(preview, _wordCentre(preview, 5, 9))  # 'bark', away from the marker
+    assert selected == [(5, 9, "bark")]
+
+
+# ******************************************************************************
+def testDoubleClickInMarkerTerritorySelectsNothing(app: QApplication) -> None:
+    """A double-click landing in a gap marker's hit zone selects no word —
+    marker territory stays a marker gesture (Review Focus 5)."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    selected: list[tuple] = []
+    preview.wordDoubleClicked.connect(lambda s, e, t: selected.append((s, e, t)))
+    _dblClick(preview, preview.gapPos(0).toPoint())  # on the marker
+    assert selected == []
 
 
 # ******************************************************************************
