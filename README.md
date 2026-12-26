@@ -293,13 +293,14 @@ two dozen characters a side) and stops at a paragraph edge.
 "Accept Phrase" fixes the current phrase and moves on; "Revert" restores
 the phrase to its original; editing an accepted phrase in a way that changes
 its outcome drops the acceptance and you must accept it again. Prev/Next
-stop at the ends of the list. "Commit All" enables
-as soon as at least one phrase is accepted — an accept whose rendered text
-equals the original is absorbed silently at commit (only real changes are
-written) — and Cancel leaves the document untouched. The "Proofread word" trigger is the
-exception: it reviews a single phrase, so there Accept Phrase commits
-directly (the dialog closes and the change is written) and "Commit All"
-stays disabled as the redundant path.
+stop at the ends of the list. "Commit" enables
+as soon as at least one phrase is accepted, and its label mirrors the
+count — "Commit (N)" with N accepted, "Commit" at rest — an accept whose
+rendered text equals the original is absorbed silently at commit (only
+real changes are written) — and Cancel leaves the document untouched. The
+"Proofread word" trigger is the exception: it reviews a single phrase, so
+there Accept Phrase commits directly (the dialog closes and the change is
+written) and "Commit" stays disabled as the redundant path.
 
 On commit the widget maps the results back onto the candidate spans and
 writes the differences right-to-left in one edit block — one logical undo —

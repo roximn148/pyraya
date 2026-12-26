@@ -15,7 +15,7 @@ into this release version.
 
 - The "Proofread word" trigger now commits through "Accept Phrase": the
   dialog closes Accepted and the reviewed change is written to the
-  document through the unchanged commit path. "Commit All" stays
+  document through the unchanged commit path. "Commit" stays
   disabled for this trigger — over a single phrase it is the redundant
   path.
 - Learn Word in the proofread dialog now advances to the next unknown
@@ -49,7 +49,7 @@ into this release version.
   segmentation: a phrase's token structure re-derives from the live
   dictionary when an unaccepted phrase is entered and on Revert —
   instead of keeping the load-time snapshot.
-- "Commit All" now enables as soon as a phrase is accepted — even an
+- "Commit" now enables as soon as a phrase is accepted — even an
   unchanged one — instead of only while some output differs from its
   original, so accepting a word no longer leaves the button disabled (it
   read as broken). No-op accepts (input == output) are absorbed silently
@@ -74,8 +74,12 @@ into this release version.
   unconditionally.
 - The proofread dialog's controls are regrouped around what they act on
   — Revert and the switch beside the Original field, Clear and
-  Re-segment on the Preview row, Cancel and Commit All in the footer —
+  Re-segment on the Preview row, Cancel and Commit in the footer —
   and the space legend now reads Original,/On,/Off.
+- The commit button is now labelled "Commit" and mirrors the accepted
+  count — "Commit (N)" while N phrases are accepted, "Commit" at rest —
+  instead of the static "Commit All"; the count is the same one the
+  navigation counter reports.
 
 ## [0.1.0a19] - 2026-12-25
 
