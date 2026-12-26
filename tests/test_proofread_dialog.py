@@ -691,6 +691,19 @@ def testDoubleClickInMarkerTerritorySelectsNothing(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testDoubleClickOnOffInsertedMarkerSelectsNothing(app: QApplication) -> None:
+    """A double-click on an off (zero-length) suggested-space marker stays
+    marker territory — the merge boundary does not leak into the word runs."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogsbark loudly", [GapSpan(4, 4, SpaceTokenKind.INSERTED)], [])
+    selected: list[tuple] = []
+    preview.wordDoubleClicked.connect(lambda s, e, t: selected.append((s, e, t)))
+    _dblClick(preview, preview.gapPos(0).toPoint())  # on the off marker
+    assert selected == []
+
+
+# ******************************************************************************
 def testPreviewScrollsOnExtremeOverflow(app: QApplication) -> None:
     """A word wider than the widget scrolls horizontally instead of wrapping."""
     preview = PhrasePreviewWidget()
@@ -2865,6 +2878,23 @@ def testWordRevertOnAcceptedPhraseInvalidatesAcceptance(app: QApplication) -> No
 
 
 # ******************************************************************************
+def testKnownWordRevertOnAcceptedPhraseInvalidatesAcceptance(app: QApplication) -> None:
+    """D1 reaches the known-target revert branch too: a restore that changes
+    the outcome drops the acceptance. The user-gesture path cannot stage this
+    state — accepting navigates, which drops the known target, and any edit
+    that would stale the captured values first invalidates — so acceptance is
+    set directly (the pattern testClearInvalidatesAcceptance uses) to pin the
+    wiring."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _selectKnownWord(dialog, "loudly")  # known target on the word loudly
+    _pills(dialog)[1].click()  # apply loud — the captured values go stale
+    dialog._phraseStates[0].accepted = True  # stage acceptance directly
+    _child(dialog, QPushButton, "wordRevertButton").click()  # Word-revert
+    assert dialog._phraseStates[0].accepted is False  # the restore changed the outcome
+    assert dialog._phraseStates[0].workingWords[2] == "loudly"  # the word is restored
+
+
+# ******************************************************************************
 def testResultsUnaffectedByInvalidation(app: QApplication) -> None:
     """An invalidated phrase's results() entry falls back to its original
     verbatim — the str -> str contract and the commit gate's read stay aligned
@@ -3038,6 +3068,29 @@ def testRevertClearsKnownTargetAndArm(app: QApplication) -> None:
     _child(dialog, QPushButton, "revertButton").click()
     assert dialog._knownTarget is None
     assert dialog._armedGap is None  # the revert ends the boundary mode
+
+
+# ******************************************************************************
+def testClearAndResegmentDropTheArm(app: QApplication) -> None:
+    """Clear and Re-segment end the boundary mode like Revert and navigation
+    do — a pending arm drops when the segmentation change lands."""
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    # Clear drops the arm.
+    dialog = _dialog(SAMPLE)
+    preview = _preview(dialog)
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)  # arm the gap
+    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armed == 0
+    _child(dialog, QPushButton, "clearButton").click()
+    assert dialog._armedGap is None  # Clear ends the boundary mode
+    # Re-segment drops the arm (fresh dialog — Clear collapsed the gaps).
+    other = _dialog(SAMPLE)
+    otherPreview = _preview(other)
+    _clickWithMods(otherPreview, otherPreview.gapPos(0).toPoint(), ctrl)
+    armedOther = other._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armedOther == 0
+    _child(other, QPushButton, "resegmentButton").click()
+    assert other._armedGap is None  # Re-segment ends the boundary mode
 
 
 # ******************************************************************************
