@@ -1744,8 +1744,9 @@ class ProofreadPhrase:
         gaps: the working copy's space tokens (LOCKED / INSERTED, each on/off).
         segmentedWords: the Word-revert restore source — the words as the
             current segmentation last produced them, before corrections applied
-            since; re-derived at every segmentation change (landing, revert,
-            Clear, Re-segment — see ``_rebuildSegmentation``).
+            since; re-derived at every segmentation change — landing and
+            Revert rebuild it (``_rebuildSegmentation``); Clear and
+            Re-segment reshape it in place.
         accepted: whether this phrase's outcome is finalised for the output.
         wordIndex: the current word's index into the unknown-word list.
     """
@@ -1980,23 +1981,18 @@ class ProofreadDialog(QDialog):
         """Re-derive *state*'s token structure from the live dictionary, in place.
 
         The segmentation structure is established — never snapshotted once —
-        at every point that (re-)builds it: phrase entry and reset (both for
-        an **unaccepted** phrase — an accepted phrase is kept intact on
-        entry), and the auto-seg switch's **ON** transition (for the current
-        phrase **accepted or not** — toggling ON is an explicit re-segment
-        gesture, so it re-derives even an accepted phrase; toggling OFF only
-        snaps the gaps and never rebuilds). A word learned during the session
-        mutates the shared dictionary (the engine's index delta keeps
-        segmentation in sync), so the structure built at load can be stale by
-        the time the user touches segmentation again; the rebuild re-runs
-        :meth:`_buildState` over the phrase's unchanged original text and
-        replaces the tokens — the fresh words/gaps become the new baseline
-        (``segmentedWords``), and the working state and the word index reset
-        with them. The ``accepted`` flag is never touched
-        here: this method only re-derives the structure. The auto-seg
-        switch's ON transition is the caller that guards an accepted
-        phrase's acceptance — it clears the flag when the rebuild changes
-        the word boundaries (see :meth:`_onAutoSegToggled`).
+        at every point that (re-)builds it: phrase entry (for an
+        **unaccepted** phrase — an accepted phrase is kept intact on entry)
+        and Revert. A word learned during the session mutates the shared
+        dictionary (the engine's index delta keeps segmentation in sync), so
+        the structure built at load can be stale by the time the user
+        touches segmentation again; the rebuild re-runs :meth:`_buildState`
+        over the phrase's unchanged original text and replaces the tokens —
+        the fresh words/gaps become the new baseline (``segmentedWords``),
+        and the working state and the word index reset with them. The
+        ``accepted`` flag is never touched here: this method only re-derives
+        the structure (Revert clears the flag itself; landing never touches
+        an accepted phrase's flag).
         """
         fresh = self._buildState(state.original)
         state.workingWords = fresh.workingWords
@@ -2078,7 +2074,7 @@ class ProofreadDialog(QDialog):
         previewRow.addWidget(QLabel("Auto-Segmentation:", self._segmentGroup))
         self._autoSegCheck = ToggleSwitch(self._segmentGroup)
         self._autoSegCheck.setObjectName("autoSegCheck")
-        self._autoSegCheck.setChecked(True)  # default on; wired in _buildWordReview
+        self._autoSegCheck.setChecked(True)  # default on; landing-time intent (D4)
         previewRow.addWidget(self._autoSegCheck)
         segLayout.addLayout(previewRow)
 
@@ -2142,13 +2138,22 @@ class ProofreadDialog(QDialog):
         self._unknownGroup.setLayout(formLayout)
         root.addWidget(self._unknownGroup)
 
-        # Footer: Reset Phrase (left) / Cancel / Commit All (right) — Commit
-        # All carries the primary role's tonal tint (_PrimaryActionButton).
+        # Footer: the segmentation ops (left) / Cancel / Commit All (right) —
+        # Commit All carries the primary role's tonal tint
+        # (_PrimaryActionButton).
         footer = QHBoxLayout()
-        self._resetButton = QPushButton("Reset Phrase", self)
-        self._resetButton.setObjectName("resetButton")
-        self._resetButton.clicked.connect(self._resetPhrase)
-        footer.addWidget(self._resetButton)
+        self._revertButton = QPushButton("Revert", self)
+        self._revertButton.setObjectName("revertButton")
+        self._revertButton.clicked.connect(self._revertPhrase)
+        footer.addWidget(self._revertButton)
+        self._clearButton = QPushButton("Clear", self)
+        self._clearButton.setObjectName("clearButton")
+        self._clearButton.clicked.connect(self._clearPhrase)
+        footer.addWidget(self._clearButton)
+        self._resegmentButton = QPushButton("Re-segment", self)
+        self._resegmentButton.setObjectName("resegmentButton")
+        self._resegmentButton.clicked.connect(self._resegmentPhrase)
+        footer.addWidget(self._resegmentButton)
         footer.addStretch()
         self._cancelButton = QPushButton("Cancel", self)
         self._cancelButton.setObjectName("cancelButton")
@@ -2162,8 +2167,8 @@ class ProofreadDialog(QDialog):
         root.addLayout(footer)
 
         # Word-review surface: current-word display + word nav inside
-        # the unknown group, plus the auto-seg / token-toggle wiring. Built last
-        # so the auto-seg checkbox's initial setChecked does not fire its handler.
+        # the unknown group, plus the preview's token/boundary wiring and
+        # the Manual Edit box.
         self._buildWordReview()
 
     # ----------------------------------------------------------- navigation
@@ -2204,15 +2209,32 @@ class ProofreadDialog(QDialog):
                 self._rebuildSegmentation(state)
                 self._applySwitchToGaps(state, self._autoSegCheck.isChecked())
             self._deriveWordList(state)
-            self._phraseCounterLabel.setText(f"Document Phrase {self._currentIndex + 1} of {count}")
             prefix, postfix = self._contexts[self._currentIndex]
             self._originalEdit.setRuns(prefix, state.original, postfix)
         else:
-            self._phraseCounterLabel.setText("Document Phrase 0 of 0")
             self._originalEdit.setRuns("", "", "")
         self._navPrev.setEnabled(self._currentIndex > 0)
         self._navNext.setEnabled(self._currentIndex < count - 1)
         self._rederive()
+
+    def _refreshCounter(self) -> None:
+        """Push the nav counter's text (D5) — recomputed on every surface
+        refresh, so it follows acceptance changes wherever they happen (the
+        Accept gesture, an invalidating edit, the segmentation ops).
+        """
+        self._phraseCounterLabel.setText(self._counterText())
+
+    def _counterText(self) -> str:
+        """The nav counter's text: position, total, and the accepted count
+        (D5 — ``Document Phrase {i} of {n} ({k} accepted)``, shown whenever
+        the dialog holds at least one phrase; the empty dialog keeps the
+        plain ``Document Phrase 0 of 0``).
+        """
+        count = len(self._phraseStates)
+        if not count:
+            return "Document Phrase 0 of 0"
+        accepted = sum(1 for state in self._phraseStates if state.accepted)
+        return f"Document Phrase {self._currentIndex + 1} of {count} ({accepted} accepted)"
 
     # -------------------------------------------------------------- preview
 
@@ -2226,8 +2248,11 @@ class ProofreadDialog(QDialog):
         existing gap draws its marker (spec §2) — there is no visual hiding.
         The panel's border is the phrase's computed outcome state
         (:meth:`PhrasePreviewWidget.setBorderStyle`): accepted, in progress
-        (the outcome differs from the original), or plain.
+        (the outcome differs from the original), or plain. The nav counter
+        (D5) rides along at the top — it is cheap and every acceptance
+        change refreshes the preview.
         """
+        self._refreshCounter()
         if not self._phraseStates:
             self._preview.setRender("", [], [])
             self._preview.setBorderStyle(_PreviewBorderState.PLAIN)
@@ -2338,35 +2363,114 @@ class ProofreadDialog(QDialog):
                     spans.append(GapSpan(pos, pos, gap.kind))  # zero-length boundary
         return spans
 
-    # ---------------------------------------------------------------- reset
+    # ----------------------------------------------------- revert & ops
 
-    def _resetPhrase(self) -> None:
-        """Restore the current phrase and reset the whole review surface.
+    def _revertPhrase(self) -> None:
+        """Re-seed the working copy from the original, honouring the switch.
 
-        Per-phrase: other phrases keep their state. The phrase's segmentation
-        re-derives from the live dictionary (a fresh baseline, not the
-        load-time snapshot — :meth:`_rebuildSegmentation`), its ``accepted``
-        flag clears, the word index resets, and the learn feedback clears.
-        The global auto-seg switch flips back ON (snapping the non-LOCKED
-        gaps; a no-op when already ON), then the word list re-derives over
-        the restored segmentation and everything refreshes — the refresh
-        reseeds the Manual Edit box with the first word and clears the pill
+        Revert is the phrase's undo-everything gesture (it replaces the old
+        Reset Phrase): the segmentation re-derives from the live dictionary
+        over the unchanged original (:meth:`_rebuildSegmentation` — a fresh
+        baseline, not the load-time snapshot), the switch's current state is
+        applied to the gaps (D4 — Revert reads the switch), every correction
+        is discarded with the rebuild, the ``accepted`` flag clears
+        unconditionally (D8 — Revert invalidates; it inherits Reset's
+        flag-clear rather than D1's outcome rule), the word index resets,
+        and the learn feedback clears. The word list re-derives over the
+        restored structure and everything refreshes — the refresh reseeds
+        the Manual Edit box with the first word and clears the pill
         selection.
         """
-        if not self._phraseStates:
+        state = self._currentState()
+        if state is None:
             return
-        state = self._phraseStates[self._currentIndex]
-        self._clearKnownTarget()  # a reset wins (spec §3.1)
-        self._dropArm()  # a reset ends the boundary mode
+        self._clearKnownTarget()  # a revert wins (spec §3.1)
+        self._dropArm()  # a revert ends the boundary mode
         self._rebuildSegmentation(state)
-        state.accepted = False
+        self._applySwitchToGaps(state, self._autoSegCheck.isChecked())
+        state.accepted = False  # D8: Revert invalidates unconditionally
+        state.wordIndex = 0
         self._learnFeedback.setText("")
-        switchWasOn = self._autoSegCheck.isChecked()
-        self._autoSegCheck.setChecked(True)  # OFF → toggled snaps + derives + rederives
-        if switchWasOn:
-            # Already ON: setChecked raises no signal, so the derive rides here.
-            self._deriveWordList(state)
-            self._rederive()
+        self._deriveWordList(state)
+        self._rederive()
+
+    def _collapseInsertedGaps(self, state: ProofreadPhrase) -> None:
+        """Remove every INSERTED gap, merging the word tokens it separated.
+
+        Clear and Re-segment share the collapse: the INSERTED gaps leave the
+        token stream regardless of their on/off state, the words they
+        separated concatenate — the corrections in ``workingWords`` ride
+        along, and ``segmentedWords`` merges the same way so the Word-revert
+        baseline tracks the new structure — while the LOCKED gaps keep their
+        positions and text.
+
+        Args:
+            state: the phrase's state.
+        """
+
+        def merge(words: Sequence[str]) -> list[str]:
+            """Concatenate the words each removed INSERTED gap separated."""
+            merged: list[str] = []
+            for i, word in enumerate(words):
+                if i and state.gaps[i - 1].kind is SpaceTokenKind.INSERTED:
+                    merged[-1] += word
+                else:
+                    merged.append(word)
+            return merged
+
+        state.workingWords = merge(state.workingWords)
+        state.segmentedWords = merge(state.segmentedWords)
+        state.gaps = [g for g in state.gaps if g.kind is SpaceTokenKind.LOCKED]
+
+    def _clearPhrase(self) -> None:
+        """Clear: remove every INSERTED gap from the working copy.
+
+        The suggested spaces leave the token stream regardless of their
+        on/off state and the words they separated merge
+        (:meth:`_collapseInsertedGaps`); the corrections ride along — Clear
+        is not a spell reset (spec §4). The acceptance follows D1's outcome
+        rule: a clear that changes the outcome invalidates, a no-op clear
+        (nothing INSERTED, or only off gaps) leaves it standing. The word
+        list re-derives over the new structure and the surface refreshes.
+        """
+        state = self._currentState()
+        if state is None:
+            return
+        before = previewText(state.workingWords, state.gaps)
+        self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
+        self._dropArm()  # a segmentation change ends the boundary mode
+        self._collapseInsertedGaps(state)
+        self._invalidateAcceptanceIfOutcomeChanged(state, before)
+        self._deriveWordList(state)
+        self._rederive()
+
+    def _resegmentPhrase(self) -> None:
+        """Re-segment: collapse the INSERTED gaps, then re-run the algorithm.
+
+        The collapse (Clear's merge) runs over the working copy first, then
+        the segmentation algorithm re-runs over the cleared text: every
+        space it produces is a new INSERTED gap, on. The algorithm is
+        insert-only over the corrected text, so the corrections stay — and
+        they bake into the baseline (``segmentedWords`` equals
+        ``workingWords`` after the re-run), making the corrected form the
+        Word-revert restore source. The acceptance follows D1's outcome rule
+        like Clear.
+        """
+        state = self._currentState()
+        if state is None:
+            return
+        before = previewText(state.workingWords, state.gaps)
+        self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
+        self._dropArm()  # a segmentation change ends the boundary mode
+        self._collapseInsertedGaps(state)
+        cleared = previewText(state.workingWords, state.gaps)
+        words, gaps = alignTokens(cleared, self.host.splitPhrase(cleared))
+        state.workingWords = words
+        state.segmentedWords = list(words)  # corrections bake into the baseline
+        state.gaps = gaps
+        self._invalidateAcceptanceIfOutcomeChanged(state, before)
+        self._deriveWordList(state)
+        self._rederive()
 
     # -------------------------------------------------------- word review
 
@@ -2386,11 +2490,8 @@ class ProofreadDialog(QDialog):
         'Manual Edit:' row (box + the Learn Word button on its right), and
         the (initially empty) learn-feedback label — the Accept Phrase
         button rides the Segmentation group's legend row (built in
-        :meth:`_buildUi`); then wires the auto-seg toggle, the preview's
-        token toggles, and the Manual Edit box.
-
-        Built at the end of :meth:`_buildUi` so the auto-seg toggle's initial
-        ``setChecked`` (done in :meth:`_buildUi`) does not fire its handler.
+        :meth:`_buildUi`); then wires the preview's token toggles, the
+        boundary-shift signals, and the Manual Edit box.
         """
         groupLayout = self._unknownGroup.layout()
         assert isinstance(groupLayout, QFormLayout)
@@ -2507,7 +2608,6 @@ class ProofreadDialog(QDialog):
         self._learnFeedback.setObjectName("learnFeedback")
         groupLayout.addRow(self._learnFeedback)
 
-        self._autoSegCheck.toggled.connect(self._onAutoSegToggled)
         self._preview.tokenToggled.connect(self._onTokenToggled)
         self._preview.tokenArmRequested.connect(self._onTokenArmRequested)
         self._preview.tokenDisarmRequested.connect(self._onTokenDisarmRequested)
@@ -2519,12 +2619,12 @@ class ProofreadDialog(QDialog):
         """Refresh the whole review surface from the stored word list.
 
         Resets the review inputs, then refreshes the word review, the
-        preview (including its accepted outline), and the Commit gate — in
-        that order.
+        preview (including its border state and the nav counter), and the
+        Commit gate — in that order.
         The unknown-word list is *not* touched here: it is stable across
         spell edits and re-derives only on a segmentation change
-        (:meth:`_deriveWordList`). The auto-seg switch is the source of
-        truth and is never re-derived here.
+        (:meth:`_deriveWordList`). The auto-seg switch is landing-time
+        intent (D4) and is never read or re-derived here.
         """
         self._resetWordReviewInputs()
         self._refreshWordReview()
@@ -2572,54 +2672,11 @@ class ProofreadDialog(QDialog):
         self._invalidateAcceptanceIfOutcomeChanged(state, before)
         self._rederive()
 
-    def _onAutoSegToggled(self, checked: bool) -> None:
-        """The auto-seg switch was toggled: ON re-applies the segmentation,
-        OFF only snaps.
-
-        The **ON** transition is the segmentation event: the current phrase's
-        structure re-derives from the live dictionary
-        (:meth:`_rebuildSegmentation`) — accepted phrase included — so a word
-        learned mid-session reaches the segmentation when the switch comes
-        back ON, and the gaps then snap on. When that re-segmentation changes
-        an **accepted** phrase's word boundaries, the acceptance is stale: the
-        ``accepted`` flag clears so the user must explicitly re-accept the new
-        split (an unchanged split leaves it standing). The **OFF** transition
-        does not re-derive: it only snaps the suggested spaces off (hiding
-        them). Landing on a phrase via navigation is a separate gesture and
-        never re-derives an accepted phrase (see :meth:`_showPhrase`). LOCKED
-        gaps keep their state. The switch is the source of truth — its state
-        is whatever the user set, and nothing re-derives it. Either snap is a
-        segmentation change: the spell layer resets and the word list
-        re-derives over the new boundaries.
-        """
-        state = self._currentState()
-        if state is None:
-            return
-        if checked:
-            # TODO(phase 5): this staleness guard dies with the switch rewrite
-            # — D1's general outcome-based rule
-            # (_invalidateAcceptanceIfOutcomeChanged) replaces it, and the
-            # handler itself is deleted when the switch becomes read-only
-            # intent (plan D4 / Task 5.1).
-            wasAccepted = state.accepted
-            previousWords = list(state.segmentedWords)
-            self._rebuildSegmentation(state)
-            if wasAccepted and state.segmentedWords != previousWords:
-                # Re-segmentation changed the accepted phrase: its outcome is
-                # no longer what the user approved, so drop the acceptance.
-                state.accepted = False
-        self._clearKnownTarget()  # a segmentation change wins (spec §3.1)
-        self._dropArm()  # a segmentation change ends the boundary mode
-        self._applySwitchToGaps(state, checked)
-        self._resetSpellLayer(state)
-        self._deriveWordList(state)
-        self._rederive()
-
     def _applySwitchToGaps(self, state: ProofreadPhrase, checked: bool) -> None:
         """Snap every non-LOCKED gap's ``on`` to *checked*.
 
-        LOCKED gaps keep their state. Shared by the switch's toggle handler
-        and by phrase entry, which applies the switch to unaccepted phrases.
+        LOCKED gaps keep their state. Shared by phrase entry and Revert,
+        which apply the switch's landing-time intent (D4) to the gaps.
         """
         for gap in state.gaps:
             if gap.kind is not SpaceTokenKind.LOCKED:
@@ -2776,7 +2833,7 @@ class ProofreadDialog(QDialog):
         word index resets — the substitutions a pill or Learn applied are
         undone. The gap states are untouched: the caller just changed them
         (a segmentation change is what triggers the reset). Shared by the
-        gap toggle and the switch snap.
+        gap toggle and the boundary shift.
         """
         state.workingWords = list(state.segmentedWords)
         state.wordIndex = 0
@@ -2788,8 +2845,9 @@ class ProofreadDialog(QDialog):
         state.gaps)`` — the segmented state, never the spell-checked one —
         so spell edits never move it. The word index clamps into the new
         list (``min(wordIndex, count - 1)``, 0 when the list is empty).
-        Call it only on a segmentation change: a gap toggle, a switch snap,
-        phrase navigation, or a reset.
+        Call it only on a segmentation change: a gap toggle, the
+        segmentation ops (Revert / Clear / Re-segment), phrase navigation,
+        or a boundary shift.
         """
         text = previewText(state.segmentedWords, state.gaps)
         self._unknownRuns = unknownWordRuns(text, self.host)

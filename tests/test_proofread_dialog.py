@@ -1323,7 +1323,37 @@ def testDialogTitleDefaultsAndCounter(app: QApplication) -> None:
     assert dialog.itemCount() == 3
     assert dialog.currentIndex() == 0
     counter = _child(dialog, QLabel, "phraseCounterLabel")
-    assert counter.text() == "Document Phrase 1 of 3"
+    assert counter.text() == "Document Phrase 1 of 3 (0 accepted)"
+
+
+# ******************************************************************************
+def testCounterCountsAcceptedPhrases(app: QApplication) -> None:
+    """The counter appends the accepted count (D5), recomputed on every
+    surface refresh."""
+    dialog = _dialog(SAMPLE)
+    counter = _child(dialog, QLabel, "phraseCounterLabel")
+    assert counter.text() == "Document Phrase 1 of 3 (0 accepted)"
+    dialog._phraseStates[0].accepted = True
+    dialog._phraseStates[2].accepted = True
+    dialog._rederive()  # acceptance changed outside the gesture paths
+    assert counter.text() == "Document Phrase 1 of 3 (2 accepted)"
+    _child(dialog, QPushButton, "navNext").click()
+    assert counter.text() == "Document Phrase 2 of 3 (2 accepted)"
+
+
+# ******************************************************************************
+def testCounterRefreshesOnAcceptAndInvalidate(app: QApplication) -> None:
+    """The counter follows acceptance on both sides: the Accept gesture
+    raises it; an invalidating edit drops it — the pill path refreshes the
+    counter through the preview refresh."""
+    dialog = _dialog(SAMPLE)
+    counter = _child(dialog, QLabel, "phraseCounterLabel")
+    _child(dialog, QPushButton, "acceptButton").click()  # accept 0, advance to 1
+    assert counter.text() == "Document Phrase 2 of 3 (1 accepted)"
+    dialog._goToPhrase(0)
+    assert counter.text() == "Document Phrase 1 of 3 (1 accepted)"
+    _pills(dialog)[1].click()  # 'barked' — invalidates the acceptance (D1)
+    assert counter.text() == "Document Phrase 1 of 3 (0 accepted)"
 
 
 # ******************************************************************************
@@ -1669,16 +1699,41 @@ def _selectKnownWord(dialog: ProofreadDialog, word: str = "loudly") -> None:
 
 
 # ******************************************************************************
-def testSwitchSnapsAllNonLockedGaps(app: QApplication) -> None:
-    """Unchecking snaps every suggestion token off (original text); checking re-applies."""
-    dialog = _dialog(SAMPLE)  # phrase 1: INSERTED + LOCKED
+def testMidEditSwitchFlipChangesNothingOnScreen(app: QApplication) -> None:
+    """The switch is landing-time intent (D4): a mid-edit flip changes
+    nothing on screen — gaps, preview, word list, and acceptance are
+    untouched until the next landing or revert."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    _pills(dialog)[1].click()  # a correction: 'dogs barked loudly'
+    state.accepted = True
+    gapsBefore = [(g.kind, g.on) for g in state.gaps]
+    textBefore = _preview(dialog).renderedText()
+    countBefore = dialog.unknownWordCount()
     check = _child(dialog, ToggleSwitch, "autoSegCheck")
-    assert check.isChecked() is True
-    check.setChecked(False)
-    assert _preview(dialog).renderedText() == "dogsbark loudly"  # inserted space gone
+    check.setChecked(False)  # mid-edit flip: intent only, no handler
     assert check.isChecked() is False
-    check.setChecked(True)
-    assert _preview(dialog).renderedText() == "dogs bark loudly"
+    assert [(g.kind, g.on) for g in state.gaps] == gapsBefore  # gaps untouched
+    assert _preview(dialog).renderedText() == textBefore  # preview untouched
+    assert dialog.unknownWordCount() == countBefore  # word list untouched
+    assert state.accepted is True  # acceptance untouched
+    check.setChecked(True)  # flip back
+    assert _preview(dialog).renderedText() == textBefore
+    assert state.accepted is True
+
+
+# ******************************************************************************
+def testSwitchReadAtLandingForUnacceptedPhrase(app: QApplication) -> None:
+    """A fresh un-accepted landing applies the switch to its gaps: the
+    mid-edit flip's intent takes effect at the next landing."""
+    dialog = _dialog(SAMPLE)
+    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # intent: OFF
+    assert _preview(dialog).renderedText() == "dogs bark loudly"  # nothing on screen yet
+    dialog._goToPhrase(1)
+    dialog._goToPhrase(0)  # the fresh un-accepted landing reads the switch
+    state = dialog._phraseStates[0]
+    assert all(not g.on for g in state.gaps if g.kind is not SpaceTokenKind.LOCKED)
+    assert _preview(dialog).renderedText() == "dogsbark loudly"
 
 
 # ******************************************************************************
@@ -1748,39 +1803,6 @@ def testSwitchIsNotDerivedFromGaps(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testSwitchToggleOffSnapsAcceptedPhraseGaps(app: QApplication) -> None:
-    """Toggling the switch OFF on an accepted phrase snaps its suggested gaps
-    off (the markers turn red — informative); the flag is unchanged. The OFF
-    transition never re-derives the structure — see
-    ``testSwitchToggleOnAcceptedPhraseClearsFlagWhenSegmentationChanges``
-    for the ON side."""
-    dialog = _dialog(SAMPLE)
-    dialog._phraseStates[0].accepted = True
-    dialog._autoSegCheck.setChecked(False)  # explicit toggle on an accepted phrase
-    gaps = dialog._phraseStates[0].gaps
-    assert all(not g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)
-    assert dialog._phraseStates[0].accepted is True  # the flag is unchanged
-
-
-# ******************************************************************************
-def testLearnedWordReachesSegmentationOnSwitchToggle(app: QApplication) -> None:
-    """A word learned through Learn Word reaches the segmentation: the
-    switch's ON transition re-derives the phrase's structure from the live
-    dictionary instead of re-snapping the load-time snapshot — the engine's
-    index delta keeps segmentation in sync, so the dialog must re-read it."""
-    host = _KnownCoverSplitHost({"dogs"})  # 'bark' unknown: 'dogsbark' stays whole
-    dialog = _dialog(["dogsbark"], host)
-    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]
-    _box(dialog).setText("bark")
-    _child(dialog, QPushButton, "learnButton").click()
-    assert host.learned == ["bark"]
-    dialog._autoSegCheck.setChecked(False)
-    dialog._autoSegCheck.setChecked(True)
-    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]
-    assert _preview(dialog).renderedText() == "dogs bark"
-
-
-# ******************************************************************************
 def testLearnedWordReachesSegmentationOnPhraseReentry(app: QApplication) -> None:
     """Re-entering an unaccepted phrase establishes its segmentation from the
     live dictionary: the structure is re-derived at entry, not snapshotted at
@@ -1796,67 +1818,15 @@ def testLearnedWordReachesSegmentationOnPhraseReentry(app: QApplication) -> None
 
 
 # ******************************************************************************
-def testLearnedWordReachesSegmentationOnReset(app: QApplication) -> None:
-    """Reset re-derives the segmentation from the live dictionary too: the
+def testLearnedWordReachesSegmentationOnRevert(app: QApplication) -> None:
+    """Revert re-derives the segmentation from the live dictionary too: the
     restored baseline is the current dictionary's, not the load-time one."""
     host = _KnownCoverSplitHost({"dogs"})
     dialog = _dialog(["dogsbark"], host)
     _box(dialog).setText("bark")
     _child(dialog, QPushButton, "learnButton").click()
-    _child(dialog, QPushButton, "resetButton").click()
+    _child(dialog, QPushButton, "revertButton").click()
     assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]
-
-
-# ******************************************************************************
-def testSwitchToggleOffDoesNotReDeriveSegmentation(app: QApplication) -> None:
-    """Toggling the switch OFF does not re-derive the segmentation — it only
-    hides the suggested spaces (snaps the gaps off). Re-derivation is the
-    ON transition's job, so a word learned mid-session reaches the structure
-    when the switch comes back ON, not when it goes off."""
-    host = _KnownCoverSplitHost({"dogs"})
-    dialog = _dialog(["dogsbark"], host)
-    _box(dialog).setText("bark")
-    _child(dialog, QPushButton, "learnButton").click()  # learn 'bark'
-    # The structure is still stale: learning never re-derives it.
-    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]
-    dialog._autoSegCheck.setChecked(False)  # OFF: snap only, no re-derivation
-    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]  # still stale
-
-
-# ******************************************************************************
-def testSwitchToggleOnAcceptedPhraseClearsFlagWhenSegmentationChanges(app: QApplication) -> None:
-    """Toggling the switch ON re-segments an accepted phrase; when the split
-    changes, the acceptance is stale — the flag clears so the user must
-    explicitly re-accept, and the original passes through until they do."""
-    host = _KnownCoverSplitHost({"dogs"})
-    dialog = _dialog(["dogsbark"], host)
-    _box(dialog).setText("bark")
-    _child(dialog, QPushButton, "learnButton").click()  # learn 'bark'
-    dialog._phraseStates[0].accepted = True  # accept the stale whole-word split
-    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]  # stale baseline
-    dialog._autoSegCheck.setChecked(False)  # OFF: no re-derivation
-    assert dialog._phraseStates[0].segmentedWords == ["dogsbark"]  # still stale
-    dialog._autoSegCheck.setChecked(True)  # ON: re-segments to ['dogs', 'bark']
-    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]  # changed
-    # The re-segmentation changed the accepted phrase, so its acceptance is
-    # stale: the flag clears and the original passes through until the user
-    # explicitly re-accepts the new split.
-    assert not dialog._phraseStates[0].accepted
-    assert dialog.results() == ["dogsbark"]
-
-
-# ******************************************************************************
-def testSwitchToggleOnAcceptedPhraseKeepsFlagWhenSegmentationUnchanged(app: QApplication) -> None:
-    """Toggling the switch ON re-segments an accepted phrase, but an unchanged
-    split leaves the acceptance standing — only a changed segmentation voids it."""
-    host = _KnownCoverSplitHost({"dogs", "bark"})
-    dialog = _dialog(["dogsbark"], host)
-    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]  # already split
-    dialog._phraseStates[0].accepted = True
-    dialog._autoSegCheck.setChecked(False)  # OFF: snap only
-    dialog._autoSegCheck.setChecked(True)  # ON: re-segments to the same split
-    assert dialog._phraseStates[0].segmentedWords == ["dogs", "bark"]  # unchanged
-    assert dialog.results() == ["dogs bark"]  # accepted: the split still renders
 
 
 # ******************************************************************************
@@ -2049,28 +2019,6 @@ def testGapToggleDropsTheArm(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testResetAndSwitchToggleDropTheArm(app: QApplication) -> None:
-    """The documented defense-in-depth set: phrase navigation, the Reset
-    Phrase gesture, and the auto-segmentation switch all drop a pending arm
-    (focus loss disarms in real use; these pins guard the programmatic
-    paths)."""
-    dialog = _dialog(SAMPLE)
-    preview = _preview(dialog)
-    ctrl = Qt.KeyboardModifier.ControlModifier
-    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
-    assert armed == 0
-    _child(dialog, QPushButton, "resetButton").click()
-    assert dialog._armedGap is None  # the reset ends the boundary mode
-    # Re-arm, then toggle the switch OFF: the arm drops.
-    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
-    armed = dialog._armedGap
-    assert armed == 0
-    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)
-    assert dialog._armedGap is None  # the segmentation change ends the mode
-
-
-# ******************************************************************************
 def testDoubleClickOnKnownWordSeedsTheReviewSurface(app: QApplication) -> None:
     """A known word's double-click makes it the review target: the revert
     pill, the suggestion pills, and the box all seed from it."""
@@ -2174,31 +2122,6 @@ def testKnownTargetDroppedByGapToggle(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testKnownTargetDroppedBySwitchToggle(app: QApplication) -> None:
-    """Both auto-seg switch transitions drop a pending known target."""
-    dialog = _dialog(SAMPLE, _KnownEditHost())
-    check = _child(dialog, ToggleSwitch, "autoSegCheck")
-    _selectKnownWord(dialog)
-    assert dialog._knownTarget is not None
-    check.setChecked(False)  # ON -> OFF: segmentation change
-    assert dialog._knownTarget is None
-    _selectKnownWord(dialog)
-    assert dialog._knownTarget is not None
-    check.setChecked(True)  # OFF -> ON: re-derives, drops
-    assert dialog._knownTarget is None
-
-
-# ******************************************************************************
-def testKnownTargetDroppedByReset(app: QApplication) -> None:
-    """Reset Phrase drops a pending known target."""
-    dialog = _dialog(SAMPLE, _KnownEditHost())
-    _selectKnownWord(dialog)
-    assert dialog._knownTarget is not None
-    _child(dialog, QPushButton, "resetButton").click()
-    assert dialog._knownTarget is None
-
-
-# ******************************************************************************
 def testKnownTargetDroppedByBoundaryStep(app: QApplication) -> None:
     """A boundary step is a segmentation change (spec §2.3) and drops a
     pending known target; the baseline moves and the target clears."""
@@ -2271,12 +2194,15 @@ def testLeavingUnacceptedPhraseDiscardsEdits(app: QApplication) -> None:
 def testEnteringAcceptedPhraseKeepsItUntouched(app: QApplication) -> None:
     """An accepted phrase is shown as-is on entry — no discard, no re-apply."""
     dialog = _dialog(SAMPLE)
-    dialog._autoSegCheck.setChecked(False)  # switch OFF -> snaps phrase 0's gaps off
+    dialog._autoSegCheck.setChecked(False)  # intent: OFF
+    dialog._goToPhrase(1)
+    dialog._goToPhrase(0)  # the un-accepted landing applies the OFF intent
+    gaps = dialog._phraseStates[0].gaps
+    assert all(not g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)
     dialog._phraseStates[0].accepted = True  # ...but phrase 0 is accepted
     dialog._goToPhrase(1)
     dialog._goToPhrase(0)
     assert dialog._autoSegCheck.isChecked() is False  # switch untouched
-    gaps = dialog._phraseStates[0].gaps
     assert all(not g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)  # kept off
 
 
@@ -2309,9 +2235,12 @@ def testEnteringUnacceptedPhraseAppliesTheSwitchState(app: QApplication) -> None
 def testSwitchOffLandingShowsRedDashedMarkers(app: QApplication) -> None:
     """Switch-OFF landing: an off INSERTED gap still draws its marker — red
     dashed, by existence (spec §2) — while the text stays the original (the
-    off gap's whitespace does not render)."""
+    off gap's whitespace does not render). The landing reads the switch's
+    intent (D4): the flip alone changes nothing on screen."""
     dialog = _dialog(SAMPLE)  # phrase 0: INSERTED gap 0 (dogs|bark)
-    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # snaps gaps off
+    _child(dialog, ToggleSwitch, "autoSegCheck").setChecked(False)  # intent: OFF
+    dialog._goToPhrase(1)
+    dialog._goToPhrase(0)  # the un-accepted landing applies the intent
     preview = _preview(dialog)
     assert preview.renderedText() == "dogsbark loudly"  # the inserted space is gone
     image = preview.grab().toImage()
@@ -2896,6 +2825,14 @@ def testSkipButtonIsGone(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testResetButtonIsGone(app: QApplication) -> None:
+    """Reset Phrase is gone — Revert replaces it (D8)."""
+    dialog = _dialog(SAMPLE)
+    assert dialog.findChild(QPushButton, "resetButton") is None
+    assert dialog.findChild(QPushButton, "revertButton") is not None
+
+
+# ******************************************************************************
 def testLearnWordAppliesAndReEvaluates(app: QApplication) -> None:
     """Learn writes the box text into the word; the learned word stays in the list."""
     host = MockProofreadHost()
@@ -2976,31 +2913,198 @@ def testFailedLearnDoesNotAdvance(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testResetPhraseRestoresInitialState(app: QApplication) -> None:
-    """Reset restores the phrase, clears its accepted flag, and resets the review."""
+def testRevertReseedsFromOriginalHonouringSwitch(app: QApplication) -> None:
+    """Revert re-seeds the working copy from the original, applying the
+    switch's current state to the gaps (D4 — Revert reads the switch)."""
     dialog = _dialog(SAMPLE)
-    _preview(dialog).tokenToggled.emit(0)  # merge to 'dogsbark'
-    _box(dialog).setText("barked")
-    _child(dialog, QPushButton, "learnButton").click()  # learn + apply 'barked'
-    assert _preview(dialog).renderedText() == "barked loudly"
-    dialog._phraseStates[0].accepted = True  # finalise it
-    _child(dialog, QPushButton, "resetButton").click()  # reset phrase 0
-    assert _preview(dialog).renderedText() == "dogs bark loudly"  # tokens restored
-    assert dialog.currentWord() == "bark"  # word index reset
-    assert _box(dialog).text() == "bark"  # re-seeded with the reset word
-    assert dialog._phraseStates[0].accepted is False
-    assert _child(dialog, ToggleSwitch, "autoSegCheck").isChecked() is True
+    state = dialog._phraseStates[0]
+    _preview(dialog).tokenToggled.emit(0)  # gap 0 off -> merged 'dogsbark'
+    assert _preview(dialog).renderedText() == "dogsbark loudly"
+    dialog._autoSegCheck.setChecked(False)  # intent: OFF
+    _child(dialog, QPushButton, "revertButton").click()
+    # The rebuild starts from the unchanged original; the OFF intent lands.
+    assert state.workingWords == ["dogs", "bark", "loudly"]
+    assert state.gaps[0].kind is SpaceTokenKind.INSERTED
+    assert state.gaps[0].on is False
+    assert _preview(dialog).renderedText() == "dogsbark loudly"
+    dialog._autoSegCheck.setChecked(True)  # intent: ON
+    _child(dialog, QPushButton, "revertButton").click()
+    assert state.gaps[0].on is True
+    assert _preview(dialog).renderedText() == "dogs bark loudly"
 
 
 # ******************************************************************************
-def testResetPhraseFlipsAnOffSwitchBackOn(app: QApplication) -> None:
-    """Reset flips a globally-OFF switch back ON and snaps the gaps with it."""
+def testRevertDiscardsCorrections(app: QApplication) -> None:
+    """Revert discards the spell layer: the corrections are gone, the
+    working copy is the fresh baseline, and the review inputs reset."""
     dialog = _dialog(SAMPLE)
-    dialog._autoSegCheck.setChecked(False)  # switch OFF
-    _child(dialog, QPushButton, "resetButton").click()
-    assert dialog._autoSegCheck.isChecked() is True  # reset flips it back ON
-    gaps = dialog._phraseStates[0].gaps
-    assert all(g.on for g in gaps if g.kind is not SpaceTokenKind.LOCKED)
+    state = dialog._phraseStates[0]
+    _pills(dialog)[1].click()  # apply 'barked'
+    assert _preview(dialog).renderedText() == "dogs barked loudly"
+    _child(dialog, QPushButton, "revertButton").click()
+    assert state.workingWords == ["dogs", "bark", "loudly"]  # correction discarded
+    assert _preview(dialog).renderedText() == "dogs bark loudly"
+    assert dialog.currentWord() == "bark"  # the list re-derived; the index reset
+    assert _box(dialog).text() == "bark"  # the box re-seeds the word
+
+
+# ******************************************************************************
+def testRevertInvalidatesAcceptance(app: QApplication) -> None:
+    """Revert invalidates unconditionally (D8 — it replaces Reset Phrase and
+    inherits its flag-clear): even a revert that re-seeds the identical
+    outcome drops the flag."""
+    dialog = _dialog(SAMPLE)
+    dialog._phraseStates[0].accepted = True  # outcome 'dogs bark loudly'
+    _child(dialog, QPushButton, "revertButton").click()  # re-seeds the same structure
+    assert dialog._phraseStates[0].accepted is False
+    assert _preview(dialog).renderedText() == "dogs bark loudly"  # outcome unchanged
+
+
+# ******************************************************************************
+def testRevertClearsKnownTargetAndArm(app: QApplication) -> None:
+    """Revert drops a pending known target and a pending arm — the reset-half
+    of the old defense-in-depth set (the navigation arm drop is pinned by
+    ``testNavigationDropsTheArm``)."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    armed = dialog._armedGap  # local: keep pyrefly from narrowing the attribute
+    assert armed == 0
+    _selectKnownWord(dialog)
+    assert dialog._knownTarget is not None
+    _child(dialog, QPushButton, "revertButton").click()
+    assert dialog._knownTarget is None
+    assert dialog._armedGap is None  # the revert ends the boundary mode
+
+
+# ******************************************************************************
+def testClearRemovesAllInsertedGapsKeepingCorrections(app: QApplication) -> None:
+    """Clear removes every INSERTED gap regardless of on/off and merges the
+    words it separated; the corrections ride along (spec §4 — Clear is not a
+    spell reset)."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    _pills(dialog)[1].click()  # 'barked' -> working [dogs, barked, loudly]
+    _child(dialog, QPushButton, "clearButton").click()
+    assert state.workingWords == ["dogsbarked", "loudly"]  # merged, correction kept
+    assert state.segmentedWords == ["dogsbark", "loudly"]  # baseline merged the same way
+    assert [g.kind for g in state.gaps] == [SpaceTokenKind.LOCKED]
+    assert _preview(dialog).renderedText() == "dogsbarked loudly"
+    assert dialog.currentWord() == "dogsbark"  # the list re-derived over the merge
+
+
+# ******************************************************************************
+def testClearInvalidatesAcceptance(app: QApplication) -> None:
+    """Clear changes the outcome (the ON suggested spaces vanish): D1's
+    outcome rule drops the acceptance."""
+    dialog = _dialog(SAMPLE)
+    dialog._phraseStates[0].accepted = True  # outcome 'dogs bark loudly'
+    _child(dialog, QPushButton, "clearButton").click()
+    assert dialog._phraseStates[0].accepted is False
+    assert _preview(dialog).renderedText() == "dogsbark loudly"
+    assert dialog.results()[0] == "dogsbark loudly"  # unaccepted: the original passes through
+
+
+# ******************************************************************************
+def testClearOnNoInsertedGapIsANoop(app: QApplication) -> None:
+    """D1: a clear with nothing to clear (all-LOCKED gaps) changes no
+    outcome — the acceptance stands."""
+    dialog = _dialog(SAMPLE)
+    dialog._phraseStates[1].accepted = True  # 'e mail': no split, all-LOCKED
+    dialog._goToPhrase(1)
+    _child(dialog, QPushButton, "clearButton").click()
+    assert dialog._phraseStates[1].accepted is True  # no-op: the flag stands
+    assert _preview(dialog).renderedText() == "e mail"
+
+
+# ******************************************************************************
+def testResegmentReRunsAlgorithmAfterClear(app: QApplication) -> None:
+    """Re-segment collapses the INSERTED gaps, then re-runs the algorithm
+    over the cleared text: the suggested space comes back as a new ON
+    INSERTED gap; the LOCKED gap keeps its place."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    _preview(dialog).tokenToggled.emit(0)  # gap 0 off -> merged 'dogsbark'
+    assert _preview(dialog).renderedText() == "dogsbark loudly"
+    _child(dialog, QPushButton, "resegmentButton").click()
+    assert state.workingWords == ["dogs", "bark", "loudly"]  # re-split over the cleared text
+    assert state.segmentedWords == ["dogs", "bark", "loudly"]
+    assert state.gaps[0].kind is SpaceTokenKind.INSERTED
+    assert state.gaps[0].on is True  # the new gap starts on
+    assert state.gaps[1].kind is SpaceTokenKind.LOCKED
+    assert _preview(dialog).renderedText() == "dogs bark loudly"
+
+
+# ******************************************************************************
+def testResegmentGapsAreAllNewAndOn(app: QApplication) -> None:
+    """Every space the re-run produces is a new INSERTED gap, on: over text
+    with no original whitespace, the collapsed structure starts fresh from
+    the algorithm."""
+    host = _KnownCoverSplitHost({"dogs", "bark"})
+    dialog = _dialog(["dogsbark"], host)
+    state = dialog._phraseStates[0]
+    assert [g.kind for g in state.gaps] == [SpaceTokenKind.INSERTED]  # landing split
+    _preview(dialog).tokenToggled.emit(0)  # off -> 'dogsbark'
+    _child(dialog, QPushButton, "resegmentButton").click()
+    assert state.workingWords == ["dogs", "bark"]
+    assert len(state.gaps) == 1
+    assert state.gaps[0].kind is SpaceTokenKind.INSERTED
+    assert state.gaps[0].on is True  # new and on
+    assert _preview(dialog).renderedText() == "dogs bark"
+
+
+# ******************************************************************************
+def testResegmentBakesCorrectionsIntoBaseline(app: QApplication) -> None:
+    """The algorithm is insert-only over the corrected text: the corrections
+    stay and bake into the baseline — Word-revert after Re-segment restores
+    the corrected form, never the pre-correction one."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    _pills(dialog)[1].click()  # 'barked' -> 'dogs barked loudly'
+    _child(dialog, QPushButton, "resegmentButton").click()
+    # The collapse merges the corrected words; the re-run over 'dogsbarked
+    # loudly' finds no split (the fixture knows no such run): the corrected
+    # form IS the new structure, baseline included.
+    assert state.workingWords == ["dogsbarked", "loudly"]
+    assert state.segmentedWords == ["dogsbarked", "loudly"]  # corrections baked in
+    assert _preview(dialog).renderedText() == "dogsbarked loudly"
+    # A correction applied after the re-segment reverts to the baked form.
+    _box(dialog).setText("zzz")
+    _child(dialog, QPushButton, "learnButton").click()
+    assert _preview(dialog).renderedText() == "zzz loudly"
+    _child(dialog, QPushButton, "wordRevertButton").click()
+    assert _preview(dialog).renderedText() == "dogsbarked loudly"  # baked, not 'dogsbark'
+    assert _box(dialog).text() == "dogsbarked"
+
+
+# ******************************************************************************
+def testResegmentInvalidatesAcceptance(app: QApplication) -> None:
+    """Re-segment changes the outcome (the corrected words merge across the
+    removed gap): D1's outcome rule drops the acceptance."""
+    dialog = _dialog(SAMPLE)
+    _pills(dialog)[1].click()  # 'barked' -> 'dogs barked loudly'
+    dialog._phraseStates[0].accepted = True  # accept the corrected outcome
+    _child(dialog, QPushButton, "resegmentButton").click()
+    assert dialog._phraseStates[0].accepted is False
+    assert _preview(dialog).renderedText() == "dogsbarked loudly"
+    assert dialog.results()[0] == "dogsbark loudly"  # unaccepted: the original passes through
+
+
+# ******************************************************************************
+def testWordRevertUndoesOnlyCorrectionsSinceLastSegmentation(app: QApplication) -> None:
+    """Word-revert is scoped to the current word's covered tokens: it undoes
+    the corrections applied since the last segmentation for THIS word —
+    another word's correction stands (the list never moves on a spell edit)."""
+    dialog = _dialog(["ab cd"], _UnknownHeavyHost())  # words ab, cd; both unknown
+    _pills(dialog)[0].click()  # apply 'ab!' to word 0
+    _child(dialog, QPushButton, "wordNext").click()  # word 1 ('cd')
+    _pills(dialog)[0].click()  # apply 'cd!' to word 1
+    assert _preview(dialog).renderedText() == "ab! cd!"
+    _child(dialog, QPushButton, "wordRevertButton").click()  # revert word 1 only
+    assert _preview(dialog).renderedText() == "ab! cd"  # word 0's correction stands
+    assert _box(dialog).text() == "cd"  # the baseline word seeded
+    assert dialog.unknownWordCount() == 2  # the list is stable across the revert
 
 
 # ******************************************************************************
@@ -3052,12 +3156,12 @@ def testCommitGateStaysDisabledForUnchangedAccept(app: QApplication) -> None:
 
 # ******************************************************************************
 def testCommitGateEnablesOnAnyDifference(app: QApplication) -> None:
-    """A differing accepted output enables Commit; resetting it disables again."""
+    """A differing accepted output enables Commit; reverting it disables again."""
     dialog = _dialog(SAMPLE)
     dialog._acceptButton.click()
     assert _child(dialog, QPushButton, "commitButton").isEnabled()
     _child(dialog, QPushButton, "navPrev").click()  # back to accepted phrase 0
-    _child(dialog, QPushButton, "resetButton").click()  # clears accepted, re-derives
+    _child(dialog, QPushButton, "revertButton").click()  # clears accepted, re-derives
     assert not _child(dialog, QPushButton, "commitButton").isEnabled()
 
 
