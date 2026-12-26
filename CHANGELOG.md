@@ -13,15 +13,6 @@ into this release version.
 
 ### Added
 
-- The "Proofread word" trigger now commits through "Accept Phrase": the
-  dialog closes Accepted and the reviewed change is written to the
-  document through the unchanged commit path. "Commit" stays
-  disabled for this trigger — over a single phrase it is the redundant
-  path.
-- Learn Word in the proofread dialog now advances to the next unknown
-  word in the phrase (the box reseeds with it); on the last unknown word
-  it stays put with the learned text in the box. A refused learn still
-  changes nothing.
 - The proofread dialog's segmentation is now manually adjustable:
   Ctrl+left-click a suggested-space marker that is on to arm it (a
   badge appears above it), then Left/Right shift the word boundary
@@ -29,19 +20,28 @@ into this release version.
   collapses to zero characters. Each step reverts earlier
   corrections, re-derives the unknown list, and clears the phrase's
   acceptance — a boundary move is an edit.
-- Known words are editable: double-click one in the preview to select
-  it — its covered run becomes the review target (suggestion pills,
-  Word-revert, and Learn all operate on it). The current review target
-  is marked with a translucent tint over its run in the preview.
-- The proofread dialog carries explicit segmentation ops: **Revert**
-  re-seeds the phrase from its original text (honouring the
-  auto-segmentation switch) and discards corrections; **Clear** removes
-  all suggested spaces — merging the words they separated — while
-  keeping corrections; **Re-segment** clears first and then re-runs the
-  engine over the corrected text, so every suggested space is new. The
-  preview panel's border reports the phrase's state (plain, amber while
-  in progress, green once accepted), and the navigation counter shows
-  how many phrases are accepted.
+- The dialog carries explicit segmentation ops: **Revert** (replacing
+  Reset Phrase) re-seeds the phrase from its original text, honouring
+  the auto-segmentation switch, and discards corrections; **Clear**
+  removes all suggested spaces — merging the words they separated —
+  while keeping corrections; **Re-segment** clears first and then
+  re-runs the engine over the corrected text, so every suggested space
+  is new. The preview panel's border reports the phrase's state (plain,
+  amber while in progress, green once accepted), and the navigation
+  counter shows how many phrases are accepted.
+- Known words are editable: double-click one in the preview to make it
+  the review target — the suggestion pills, Word-revert, and Learn all
+  operate on it — and a translucent tint marks the current review
+  target over its run.
+- Learn Word in the proofread dialog now advances to the next unknown
+  word in the phrase (the box reseeds with it); on the last unknown word
+  it stays put with the learned text in the box. A refused learn still
+  changes nothing.
+- The "Proofread word" trigger now commits through "Accept Phrase": the
+  dialog closes Accepted and the reviewed change is written to the
+  document through the unchanged commit path. "Commit" stays
+  disabled for this trigger — over a single phrase it is the redundant
+  path.
 
 ### Fixed
 
@@ -57,29 +57,25 @@ into this release version.
 
 ### Changed
 
-- The proofread dialog's state model is now a working copy: the phrase
-  renders and the spell checker reads `workingWords` — seeded from the
-  original verbatim, with corrections applied over it — and the unknown
-  word list derives from it, re-deriving only on a segmentation change
-  (a corrected word stays reachable until then through Word-revert and
-  the known-word double-click).
-- The auto-segmentation switch is now a landing-time preference: it has
-  no handler, and flipping it mid-edit records intent only — nothing on
-  screen changes. It is read when an unaccepted phrase is entered and by
-  Revert (which replaces Reset Phrase and restores the phrase from its
-  original).
-- Acceptance invalidation is outcome-based: an accepted phrase loses
-  its acceptance only when an edit changes the phrase's outcome (a
-  no-op edit leaves it standing); Revert and a boundary move clear it
-  unconditionally.
-- The proofread dialog's controls are regrouped around what they act on
-  — Revert and the switch beside the Original field, Clear and
-  Re-segment on the Preview row, Cancel and Commit in the footer —
-  and the space legend now reads Original,/On,/Off.
-- The commit button is now labelled "Commit" and mirrors the accepted
-  count — "Commit (N)" while N phrases are accepted, "Commit" at rest —
-  instead of the static "Commit All"; the count is the same one the
-  navigation counter reports.
+- The dialog's state model is now a working copy: the phrase renders and
+  the spell checker reads `workingWords` — seeded from the original
+  verbatim, with corrections applied over it — and the unknown word list
+  derives from it, re-deriving only on a segmentation change (a
+  corrected word stays reachable until then through Word-revert and the
+  known-word double-click). Acceptance is outcome-based: an accepted
+  phrase loses its acceptance only when an edit changes the phrase's
+  outcome (a no-op edit leaves it standing); Revert and a boundary move
+  clear it unconditionally.
+- The auto-segmentation switch is now a landing-time preference:
+  flipping it mid-edit records intent only — nothing on screen changes —
+  and it is read when an unaccepted phrase is entered and by Revert.
+- The controls are regrouped around what they act on — Revert and the
+  switch beside the Original field, Clear and Re-segment on the Preview
+  row, Cancel and Commit in the footer — the space legend now reads
+  Original,/On,/Off, and the commit button is now labelled "Commit" and
+  mirrors the accepted count ("Commit (N)" while N phrases are accepted,
+  "Commit" at rest) instead of the static "Commit All". The count is the
+  same one the navigation counter reports.
 
 ## [0.1.0a19] - 2026-12-25
 

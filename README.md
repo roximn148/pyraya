@@ -20,7 +20,7 @@ a list, and the page stays in Urdu the whole time.
 
 ![Typing a Roman-Urdu sentence; each word converts to Arabic script from a live suggestion list](./docs/demo-roman-input.gif)
 
-*Interacitve realtime conversion of each typed Urdu word from Roman-script input to Arabic-script.*
+*Interactive realtime conversion of each typed Urdu word from Roman-script input to Arabic-script.*
 
 ## Install
 
@@ -212,7 +212,7 @@ editor.setAssistEnabled(False)  # the overlay stops opening on its own
 ## Spell check
 
 The underline is on by default. Any Arabic-script word inside a Roman Urdu
-region that the romanalfaz dictionary does not know gets a wavy brick-red
+region that the romanalfaz dictionary does not know gets a wavy red
 underline, so unknown words are visible without interrupting the flow. It is
 display only: nothing corrects, nothing suggests, nothing enters the undo
 stack, and Native-region text is never underlined. A *word* is a maximal run
@@ -247,74 +247,50 @@ one sweep:
 Both entries are offered only while spell check is enabled, and the document
 entry only while `hasErrors` is true.
 
-The dialog is `ProofreadDialog`: a pure text transformer that takes
-the candidate phrases — never document positions — and answers `results()`
-with one output per input phrase, in the same order. An accepted phrase
-renders its reviewed text; a skipped phrase, or one accepted without
-changes, comes back verbatim, so only phrases you actually changed ever
-reach the document. Inside, each phrase is reviewed in two steps:
+The dialog reviews one phrase at a time, in two steps:
 
-1. **Segmentation** — the preview shows the phrase as one shaped run over a
-   **working copy** of it, marking the spaces the engine suggests inserting;
-   clicking a marker toggles a single suggested space. A suggested-space
-   marker can also be moved: Ctrl+left-click it to arm it (a badge appears
-   above it), then press Left/Right to shift the word boundary one character
-   per press in the direction you see it. A word never collapses to zero
-   characters, and each step reverts earlier corrections. Segmentation only
-   inserts — it never removes a space. The auto-segmentation switch beside
-   the Original field records your preference — whether the suggested spaces
-   land ON or OFF when you enter a phrase — and **Revert** below it
-   re-seeds the phrase from its original text, honouring that switch. On the
-   preview row, **Clear** removes all suggested spaces (merging the words
-   they separated) while keeping your corrections, and **Re-segment** clears
-   first and then re-runs the engine over the corrected text, so every
-   suggested space is new. The preview's border reports the phrase's state:
-   plain while unchanged, amber while you have edits but have not accepted,
-   green once accepted — and the counter up top keeps track of how many
-   phrases you have accepted.
-2. **Spell check** — the unknown words of the working copy, one at a
-   time, each arriving in all three places at once: the Word pill, the
-   suggestion pills, and the Manual Edit box (seeded with the word
-   itself). Pick a suggestion pill (it applies immediately), put the
-   current word back with the Word pill, or edit the box and press
-   **+ Learn Word**, which teaches the word straight to the dictionary —
-   no dialog opens — and substitutes it into the phrase; the dialog then
-   moves to the next unknown word, staying put (with the learned text in
-   the box) on the last one. Known words are editable too: double-click
-   one in the preview to select it, and the row and the box operate on it
-   — the tinted word under review shows what you are editing.
+1. **Segmentation.** Run-together Urdu words are split where the engine
+   suggests a space. The preview marks each suggested space; click a marker
+   to turn that space on or off. Segmentation only inserts spaces — it never
+   removes one. You can also move a boundary: Ctrl+left-click a
+   suggested-space marker to arm it (a badge appears above it), then press
+   Left/Right to shift the word boundary one character at a time in the
+   direction you see it. A word never shrinks to nothing. Three buttons
+   help: **Revert** puts the phrase back to its original text, **Clear**
+   removes all suggested spaces (merging the words), and **Re-segment**
+   re-runs the engine over your corrected text. The switch beside the
+   Original field sets whether new suggestions start on or off. The
+   preview's border shows the phrase's state: plain, amber while you have
+   edits, green once accepted.
+2. **Spell check.** The phrase's unknown words are corrected one at a
+   time. Pick a suggestion pill and it applies at once, put the word back
+   with the Word pill, or type a word in the Manual Edit box and press
+   **+ Learn Word** to teach it to the dictionary and drop it into the
+   phrase — the dialog then moves to the next unknown word, and stays put
+   on the last one. A word the dictionary already knows is editable too:
+   double-click it in the preview and the pills and the box work on it.
 
-Throughout the review the **Original Text** field keeps the phrase in view
-inside a short snippet of its document surroundings — the neighbouring words
-around it, greyed out, with the phrase in darker ink — because the modal
-dialog hides the document. The snippet snaps to word boundaries (up to about
-two dozen characters a side) and stops at a paragraph edge.
+Throughout the review the **Original Text** field shows the phrase inside a
+short snippet of its document surroundings — the neighbouring words greyed
+out — because the modal dialog hides the document.
 
-"Accept Phrase" fixes the current phrase and moves on; "Revert" restores
-the phrase to its original; editing an accepted phrase in a way that changes
-its outcome drops the acceptance and you must accept it again. Prev/Next
-stop at the ends of the list. "Commit" enables
-as soon as at least one phrase is accepted, and its label mirrors the
-count — "Commit (N)" with N accepted, "Commit" at rest — an accept whose
-rendered text equals the original is absorbed silently at commit (only
-real changes are written) — and Cancel leaves the document untouched. The
-"Proofread word" trigger is the exception: it reviews a single phrase, so
-there Accept Phrase commits directly (the dialog closes and the change is
-written) and "Commit" stays disabled as the redundant path.
+**Accept Phrase** fixes the current phrase and moves on; **Revert** restores
+it. Editing an accepted phrase changes its outcome, so you must accept it
+again. Prev/Next stop at the ends of the list. Once at least one phrase is
+accepted, **Commit** enables and its label shows the count — "Commit (2)"
+with two accepted. Accepting a phrase whose text you did not change is
+absorbed silently, so only real changes are written. **Cancel** leaves the
+document untouched. The "Proofread word" trigger is the exception: it
+reviews a single phrase, so there Accept Phrase commits directly and Commit
+stays disabled.
 
-On commit the widget maps the results back onto the candidate spans and
-writes the differences right-to-left in one edit block — one logical undo —
-keeping the stored region tags. Engine access runs through
-`EngineProofreadHost`, which forwards segmentation, dictionary membership,
-and Arabic-script suggestions to the shared engine; any `ProofreadHost`
-implementation works. The dialog's visuals come entirely from the theme's
-proofread tokens — no stylesheet is set on any of its widgets — its colours
-follow the widget's palette (light or dark), and its fonts are split: the
-content surfaces (the preview, the Original field, the pills, the Manual
-Edit box) carry the editor font, while the chrome keeps the app/UI font.
-The editor's roman-input overlay stays
-inert while the dialog is open, so a learn commit's re-highlight never pops
-it over the word the menu parked the cursor on.
+On commit the widget writes the accepted changes back into the document as
+one logical undo, keeping the stored region tags. The dialog takes its
+colours from the theme and its content font from the editor, and the
+roman-input overlay stays quiet while it is open. For hosts, `ProofreadDialog`
+is a pure text transformer — it answers `results()` with one output per
+input phrase, in order — and engine access runs through `EngineProofreadHost`;
+any `ProofreadHost` implementation works.
 
 ## Word runs
 
@@ -404,9 +380,8 @@ the curly quote forms (`" "`, `' '`) are never triggers — they pass
 through as ordinary typing.
 
 The feature is on by default; one undo step restores the pre-wrap text
-(the write is one logical edit, though Qt counts its two inserts plus
-compound bookkeeping in `availableUndoSteps`), and it emits no signal —
-it is a typing-like write. The active pair set is configurable at
+(the write is one logical edit, though Qt counts its two inserts in
+`availableUndoSteps`), and it emits no signal — it is a typing-like write. The active pair set is configurable at
 runtime:
 
 ```python
