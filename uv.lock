@@ -90,7 +90,7 @@ wheels = [
 
 [[package]]
 name = "pyraya"
-version = "0.1.0a19"
+version = "0.1.0a20"
 source = { editable = "." }
 dependencies = [
     { name = "pyside6-essentials" },

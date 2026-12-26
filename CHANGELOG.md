@@ -11,6 +11,8 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a20] - 2026-12-26
+
 ### Added
 
 - The proofread dialog's segmentation is now manually adjustable:
