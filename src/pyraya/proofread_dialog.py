@@ -1134,6 +1134,11 @@ class PhrasePreviewWidget(QWidget):
         """The unknown-word spans last passed to :meth:`setRender`."""
         return list(self._unknownSpans)
 
+    def currentWordSpan(self) -> tuple[int, int] | None:
+        """The current review target's span last passed to :meth:`setCurrentWordSpan`
+        (test surface)."""
+        return self._currentSpan
+
     def gapSpans(self) -> list[GapSpan]:
         """The gap spans last passed to :meth:`setRender`."""
         return list(self._gapSpans)
@@ -2191,6 +2196,7 @@ class ProofreadDialog(QDialog):
         if not self._phraseStates:
             self._preview.setRender("", [], [])
             self._preview.setAcceptedMarker(False)
+            self._refreshTint()
             return
         state = self._phraseStates[self._currentIndex]
         text = previewText(state.words, state.gaps)
@@ -2198,6 +2204,72 @@ class ProofreadDialog(QDialog):
         showSuggested = state.accepted or self._autoSegCheck.isChecked()
         self._preview.setRender(text, self._gapSpans(state), unknownSpans, showSuggested)
         self._preview.setAcceptedMarker(state.accepted)
+        self._refreshTint()
+
+    def _renderedSpanOfTokens(
+        self, state: ProofreadPhrase, covered: Sequence[int]
+    ) -> tuple[int, int] | None:
+        """The rendered-text span the word tokens *covered* occupy.
+
+        The span accumulates over the working ``words`` plus each rendering
+        gap's text — the rendered text's own coordinates — so the tint rides
+        the slot through corrections that shift word lengths (Review Focus 3).
+        Covered tokens are contiguous in the rendered text (a word run never
+        spans a rendering gap), so the span runs from the first covered
+        token's start to the last covered token's end. ``None`` when
+        *covered* is empty.
+
+        Args:
+            state: the phrase's state.
+            covered: the covered word-token indices.
+
+        Returns:
+            the rendered-text ``(start, end)`` span, or ``None``.
+        """
+        if not covered:
+            return None
+        coveredSet = set(covered)
+        pos = 0
+        start: int | None = None
+        end: int | None = None
+        for i, word in enumerate(state.words):
+            if i in coveredSet:
+                if start is None:
+                    start = pos
+                end = pos + len(word)
+            pos += len(word)
+            if i < len(state.gaps) and gapRenders(state.gaps[i]):
+                pos += len(state.gaps[i].text)
+        if start is None or end is None:
+            return None
+        return start, end
+
+    def _refreshTint(self) -> None:
+        """Mark the current review target with the focus tint (spec §4).
+
+        One target at a time: a known target marks its covered tokens'
+        current rendered span; otherwise the current unknown word's covered
+        tokens mark theirs; no target means no tint. The span is read off
+        the working ``words`` (rendered coordinates), so the tint rides the
+        slot through corrections that shift word lengths (Review Focus 3).
+        Paint-only — it runs at the end of every surface refresh.
+        """
+        state = self._currentState()
+        if state is None:
+            self._preview.setCurrentWordSpan(None)
+            return
+        if self._knownTarget is not None:
+            self._preview.setCurrentWordSpan(
+                self._renderedSpanOfTokens(state, self._knownTarget.covered)
+            )
+            return
+        run = self._currentRun()
+        if run is None:
+            self._preview.setCurrentWordSpan(None)
+            return
+        self._preview.setCurrentWordSpan(
+            self._renderedSpanOfTokens(state, self._coveredTokens(state, run))
+        )
 
     def _gapSpans(self, state: ProofreadPhrase) -> list[GapSpan]:
         """One :class:`GapSpan` per gap in the rendered text.
@@ -2430,6 +2502,7 @@ class ProofreadDialog(QDialog):
         """
         self._resetWordReviewInputs()
         self._refreshWordReview()
+        self._refreshTint()  # the tint is host-free string arithmetic: it rides along
 
     def _onTokenToggled(self, index: int) -> None:
         """A preview token was clicked: flip it and reset the spell layer.
@@ -2980,6 +3053,7 @@ class ProofreadDialog(QDialog):
         self._knownTarget = _KnownTarget(
             tuple(covered), text, tuple(state.words[i] for i in covered)
         )
+        self._refreshTint()  # the tint marks the new target
         self._refreshWordDisplay()  # the Word pill shows the target's word
         self._rebuildSuggestions(text)
         self._settingBox = True

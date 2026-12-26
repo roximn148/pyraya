@@ -1086,6 +1086,70 @@ def testCurrentTargetTintNoneClearsIt(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testCurrentWordSpanAccessorTracksTheTint(app: QApplication) -> None:
+    """The preview exposes the tint span it was last given (test surface)."""
+    preview = PhrasePreviewWidget()
+    assert preview.currentWordSpan() is None
+    preview.setCurrentWordSpan((2, 5))
+    assert preview.currentWordSpan() == (2, 5)
+    preview.setCurrentWordSpan(None)
+    assert preview.currentWordSpan() is None
+
+
+# ******************************************************************************
+def testTintMarksTheCurrentUnknownWordOnEntry(app: QApplication) -> None:
+    """Phrase entry re-derives and marks the first unknown word."""
+    dialog = _dialog(SAMPLE)
+    assert _preview(dialog).currentWordSpan() == (5, 9)  # 'bark'
+
+
+# ******************************************************************************
+def testTintMovesWithWordNavigation(app: QApplication) -> None:
+    """Word Prev/Next move the tint to the next unknown word."""
+    dialog = _dialog(["x y z"], _KnownNavHost())  # unknowns: 'x' (0,1), 'z' (4,5)
+    assert _preview(dialog).currentWordSpan() == (0, 1)
+    _child(dialog, QPushButton, "wordNext").click()
+    assert _preview(dialog).currentWordSpan() == (4, 5)
+
+
+# ******************************************************************************
+def testTintMovesToTheKnownWordOnDoubleClick(app: QApplication) -> None:
+    """A known word's double-click moves the tint onto its run."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")
+    assert _preview(dialog).currentWordSpan() == (10, 16)
+
+
+# ******************************************************************************
+def testTintRidesTheSlotThroughACorrection(app: QApplication) -> None:
+    """Review Focus 3: a correction that shifts word lengths moves the tint
+    with the slot — the span is read off the rendered text, never the stale
+    segmented one."""
+    dialog = _dialog(SAMPLE)
+    assert _preview(dialog).currentWordSpan() == (5, 9)  # 'bark'
+    _pills(dialog)[1].click()  # 'barked' (tier 1) applied over the slot
+    assert _preview(dialog).currentWordSpan() == (5, 11)  # the slot, now 'barked'
+
+
+# ******************************************************************************
+def testTintClearsWhenNoTarget(app: QApplication) -> None:
+    """A phrase with no unknown words and no known target carries no tint."""
+    dialog = _dialog(["run fox"])  # both known
+    assert _preview(dialog).currentWordSpan() is None
+
+
+# ******************************************************************************
+def testTintDropsWithTheKnownTargetOnNavigation(app: QApplication) -> None:
+    """Phrase navigation drops the known target; the tint resumes marking
+    the new phrase's unknown word."""
+    dialog = _dialog(SAMPLE, _KnownEditHost())
+    _preview(dialog).wordDoubleClicked.emit(10, 16, "loudly")
+    assert _preview(dialog).currentWordSpan() == (10, 16)
+    _child(dialog, QPushButton, "navNext").click()  # phrase 1: 'e mail'
+    assert _preview(dialog).currentWordSpan() == (0, 1)  # 'e' — phrase 1's unknown
+
+
+# ******************************************************************************
 def testDialogPassesGapKindsToThePreview(app: QApplication) -> None:
     """The dialog's space-token kinds reach the preview's gap spans."""
     dialog = _dialog(SAMPLE)  # phrase 0: INSERTED (dogs|bark) + LOCKED (bark|loudly)
