@@ -2239,6 +2239,11 @@ class ProofreadDialog(QDialog):
         """
         self._phraseCounterLabel.setText(self._counterText())
 
+    def _acceptedCount(self) -> int:
+        """The number of accepted phrases — the single source behind both the
+        nav counter (D5) and the Commit All gate, so the two cannot drift."""
+        return sum(1 for state in self._phraseStates if state.accepted)
+
     def _counterText(self) -> str:
         """The nav counter's text: position, total, and the accepted count
         (D5 — ``Document Phrase {i} of {n} ({k} accepted)``, shown whenever
@@ -2248,7 +2253,7 @@ class ProofreadDialog(QDialog):
         count = len(self._phraseStates)
         if not count:
             return "Document Phrase 0 of 0"
-        accepted = sum(1 for state in self._phraseStates if state.accepted)
+        accepted = self._acceptedCount()
         return f"Document Phrase {self._currentIndex + 1} of {count} ({accepted} accepted)"
 
     # -------------------------------------------------------------- preview
@@ -3407,7 +3412,7 @@ class ProofreadDialog(QDialog):
         """Accept Phrase: commit the current phrase's outcome and advance.
 
         Sets the phrase's ``accepted`` flag — the Commit gate recomputes from
-        its rendered text on the next refresh — and advances to the next
+        the accepted count on the next refresh — and advances to the next
         phrase, end-stop at the last (the clamp stays). It does not write any
         text: the phrase's rendered outcome *is* its change.
 
@@ -3498,7 +3503,15 @@ class ProofreadDialog(QDialog):
         ]
 
     def _refreshCommitGate(self) -> None:
-        """Enable Commit All only while some output differs from its original.
+        """Enable Commit All while at least one phrase is accepted.
+
+        The gate keys on the accepted-phrase count — the same count the nav
+        counter reports (:meth:`_acceptedCount`) — not on a text difference:
+        accepting a phrase marks it for commit even if its rendered text
+        equals the original. The no-op accepts (input == output) are absorbed
+        silently at commit time (the widget's difference-filter drops them),
+        so the button means "you have accepted phrases", never "a write is
+        guaranteed".
 
         Commit-on-accept mode (the word trigger) keeps the button disabled:
         Accept Phrase is the commit path there, and a redundant commit
@@ -3506,11 +3519,4 @@ class ProofreadDialog(QDialog):
         """
         if self._commitOnAccept:
             return
-        self._commitButton.setEnabled(
-            any(
-                out != orig
-                for out, orig in zip(
-                    self.results(), (s.original for s in self._phraseStates), strict=True
-                )
-            )
-        )
+        self._commitButton.setEnabled(self._acceptedCount() > 0)

@@ -510,7 +510,8 @@ def testProofreadWordTriggerAcceptPhraseCommitsTheChange(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The word trigger's dialog commits through Accept Phrase: Commit All
-    stays disabled even with a diff, and the accept click writes the change."""
+    stays disabled in this mode even though the accept would enable the
+    document-mode gate, and the accept click writes the change."""
     widget = PyRaya()
     widget.setPlainText("کےمیں")
     _moveCursor(widget, 2)  # inside کےمیں — the word trigger's candidate gate
@@ -519,9 +520,9 @@ def testProofreadWordTriggerAcceptPhraseCommitsTheChange(
     def fakeExec(self: ProofreadDialog) -> int:
         captured.append(self)
         _child(self, QPushButton, "acceptButton").click()
-        # Commit-on-accept mode: the diff exists (the accept rendered the
-        # split), so the historic gate would have enabled Commit All — this
-        # mode keeps it disabled; Accept Phrase is the commit path.
+        # Commit-on-accept mode: the accept set the flag (and rendered the
+        # split), so the document-mode gate would be enabled — this mode
+        # keeps Commit All disabled; Accept Phrase is the commit path.
         assert not _child(self, QPushButton, "commitButton").isEnabled()
         return QDialog.DialogCode.Accepted
 
@@ -537,8 +538,8 @@ def testProofreadWordTriggerAcceptPhraseCommitsTheChange(
 def testProofreadDocumentTriggerKeepsCommitAllGated(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The document trigger keeps the historic commit flow: an accept with a
-    diff enables Commit All (the gate runs); rejecting writes nothing."""
+    """The document trigger keeps the commit flow: an accepted phrase enables
+    Commit All (the gate runs); rejecting writes nothing."""
     widget = PyRaya()
     widget.setPlainText("کےمیں")
     captured: list[ProofreadDialog] = []
@@ -546,7 +547,7 @@ def testProofreadDocumentTriggerKeepsCommitAllGated(
     def fakeExec(self: ProofreadDialog) -> int:
         captured.append(self)
         _child(self, QPushButton, "acceptButton").click()  # accept the split
-        assert _child(self, QPushButton, "commitButton").isEnabled()  # a diff exists
+        assert _child(self, QPushButton, "commitButton").isEnabled()  # accepted -> on
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)

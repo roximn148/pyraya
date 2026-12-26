@@ -3260,18 +3260,21 @@ def testResultsAreParallelAndPassThroughSkippedPhrases(app: QApplication) -> Non
 
 
 # ******************************************************************************
-def testCommitGateStaysDisabledForUnchangedAccept(app: QApplication) -> None:
-    """Accepting 'e mail' (no split, no edits) changes nothing: gate stays off."""
+def testCommitGateEnablesOnUnchangedAccept(app: QApplication) -> None:
+    """Accepting 'e mail' (no split, no edits) still enables Commit All: the
+    gate keys on the accepted count, not on a text difference. The unchanged
+    accept is absorbed at commit time (results pass it through verbatim)."""
     dialog = _dialog(SAMPLE)
     _child(dialog, QPushButton, "navNext").click()  # phrase 1
     _child(dialog, QPushButton, "acceptButton").click()
-    assert dialog.results() == ["dogsbark loudly", "e mail", "run fox"]
-    assert not _child(dialog, QPushButton, "commitButton").isEnabled()
+    assert dialog.results() == ["dogsbark loudly", "e mail", "run fox"]  # unchanged
+    assert _child(dialog, QPushButton, "commitButton").isEnabled()  # accepted -> gate on
 
 
 # ******************************************************************************
-def testCommitGateEnablesOnAnyDifference(app: QApplication) -> None:
-    """A differing accepted output enables Commit; reverting it disables again."""
+def testCommitGateFollowsAcceptance(app: QApplication) -> None:
+    """An accepted phrase enables Commit All; reverting it clears acceptance,
+    dropping the count and disabling the gate again."""
     dialog = _dialog(SAMPLE)
     dialog._acceptButton.click()
     assert _child(dialog, QPushButton, "commitButton").isEnabled()
@@ -3281,16 +3284,22 @@ def testCommitGateEnablesOnAnyDifference(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testCommitEnabledOnlyWhenAnOutputDiffers(app: QApplication) -> None:
-    """Commit gates on any accepted output differing from its original."""
-    dialog = _dialog(["run fox"])  # renders unchanged: no difference
-    assert _child(dialog, QPushButton, "commitButton").isEnabled() is False
-    assert dialog.results() == ["run fox"]
-    dialog2 = _dialog(SAMPLE)
-    assert _child(dialog2, QPushButton, "commitButton").isEnabled() is False  # none accepted
-    dialog2._phraseStates[0].accepted = True
-    dialog2._rederive()  # the gate refreshes there
-    assert _child(dialog2, QPushButton, "commitButton").isEnabled() is True
+def testCommitGateSharesTheCounterAcceptedCount(app: QApplication) -> None:
+    """The Commit gate and the nav counter read the same accepted count: the
+    gate is on exactly while the counter reports a nonzero accepted count. An
+    unchanged accept turns it on (the old difference-based gate stayed off)."""
+    dialog = _dialog(SAMPLE)
+    counter = _child(dialog, QLabel, "phraseCounterLabel")
+    assert not _child(dialog, QPushButton, "commitButton").isEnabled()  # none accepted
+    assert "(0 accepted)" in counter.text()
+    dialog._phraseStates[1].accepted = True  # 'e mail': unchanged accept
+    dialog._rederive()  # both surfaces refresh there
+    assert _child(dialog, QPushButton, "commitButton").isEnabled()  # accepted -> on
+    assert "(1 accepted)" in counter.text()
+    dialog._phraseStates[1].accepted = False  # the count drops back to zero
+    dialog._rederive()
+    assert not _child(dialog, QPushButton, "commitButton").isEnabled()
+    assert "(0 accepted)" in counter.text()
 
 
 # ******************************************************************************
@@ -3299,8 +3308,8 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     host = MockProofreadHost()
     dialog = _dialog(SAMPLE, host)
     assert _child(dialog, QPushButton, "commitButton").isEnabled() is False  # none accepted
-    _child(dialog, QPushButton, "acceptButton").click()  # accept phrase 1, advance
-    assert _child(dialog, QPushButton, "commitButton").isEnabled() is True  # so an output differs
+    _child(dialog, QPushButton, "acceptButton").click()  # accept phrase 0, advance
+    assert _child(dialog, QPushButton, "commitButton").isEnabled() is True  # accepted -> on
     _child(dialog, QPushButton, "commitButton").click()
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert host.learned == []  # nothing learned en route
@@ -3310,7 +3319,7 @@ def testCommitAcceptsAndCancelRejects(app: QApplication) -> None:
     _box(other).setText("bark")
     _child(other, QPushButton, "learnButton").click()
     assert otherHost.learned == ["bark"]
-    _child(other, QPushButton, "acceptButton").click()  # so an output differs
+    _child(other, QPushButton, "acceptButton").click()  # accepted
     _child(other, QPushButton, "cancelButton").click()
     assert other.result() == QDialog.DialogCode.Rejected
     # discarding means no further state changes: the output is still derivable,
