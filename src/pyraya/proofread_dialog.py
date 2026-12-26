@@ -1883,6 +1883,12 @@ class ProofreadDialog(QDialog):
         ]
         self._currentIndex = 0
         self._unknownRuns: list[tuple[int, int, str]] = []
+        # The covered word-token indices per unknown run, captured at
+        # derivation (parallel to ``_unknownRuns``): spell edits never change
+        # the token count, order, or gaps, so the indices stay valid across
+        # them — re-walking at use time would read a stale span (a correction
+        # shifts the tokens it precedes).
+        self._unknownRunTokens: list[list[int]] = []
         self._settingBox = False
         self._wordPillSelected = False
         self._armedGap: int | None = None
@@ -2197,7 +2203,7 @@ class ProofreadDialog(QDialog):
         the auto-seg switch's current state to its gaps; entering an
         **accepted** phrase keeps it untouched (words, gaps, and word index)
         but still resets its review inputs and re-derives its word list over
-        the kept segmented structure. Navigation never moves the switch
+        the kept working copy. Navigation never moves the switch
         widget itself — its state carries globally.
         """
         self._clearKnownTarget()  # navigation wins (spec §3.1)
@@ -2333,7 +2339,7 @@ class ProofreadDialog(QDialog):
             self._preview.setCurrentWordSpan(None)
             return
         self._preview.setCurrentWordSpan(
-            self._renderedSpanOfTokens(state, self._coveredTokens(state, run))
+            self._renderedSpanOfTokens(state, self._coveredTokens(run))
         )
 
     def _gapSpans(self, state: ProofreadPhrase) -> list[GapSpan]:
@@ -2839,18 +2845,31 @@ class ProofreadDialog(QDialog):
         state.wordIndex = 0
 
     def _deriveWordList(self, state: ProofreadPhrase) -> None:
-        """Re-derive the unknown-word list from the phrase's SEGMENTED text.
+        """Re-derive the unknown-word list from the phrase's WORKING COPY.
 
-        The list is the unknown runs of ``previewText(state.segmentedWords,
-        state.gaps)`` — the segmented state, never the spell-checked one —
-        so spell edits never move it. The word index clamps into the new
-        list (``min(wordIndex, count - 1)``, 0 when the list is empty).
-        Call it only on a segmentation change: a gap toggle, the
-        segmentation ops (Revert / Clear / Re-segment), phrase navigation,
-        or a boundary shift.
+        The list is the unknown runs of ``previewText(state.workingWords,
+        state.gaps)`` — the working copy the preview renders and the spell
+        checker edits (spec §7, D3) — so a corrected word leaves the list at
+        the next segmentation change and stays reachable meanwhile through
+        Word-revert and the known-word double-click. Spell edits never
+        re-derive the list, so navigation does not shift mid-review. Each
+        run's covered token indices are captured with it (the walk is exact
+        against the derivation-time working copy; see :meth:`_coveredTokens`).
+        The word index clamps into the new list (``min(wordIndex, count -
+        1)``, 0 when the list is empty). Call it only on a segmentation
+        change: a gap toggle, the segmentation ops (Revert / Clear /
+        Re-segment), phrase navigation, or a boundary shift.
         """
-        text = previewText(state.segmentedWords, state.gaps)
+        text = previewText(state.workingWords, state.gaps)
         self._unknownRuns = unknownWordRuns(text, self.host)
+        # The covered token indices are captured HERE, while the runs' spans
+        # are fresh: the walk below is exact against the derivation-time
+        # working copy. Spell edits never change the token count, order, or
+        # gaps, so the indices stay valid across them (D3); re-walking at use
+        # time would read a stale span against shifted tokens.
+        self._unknownRunTokens = [
+            self._coveredTokensIn(state, run, state.workingWords) for run in self._unknownRuns
+        ]
         count = len(self._unknownRuns)
         state.wordIndex = min(state.wordIndex, count - 1) if count else 0
 
@@ -2893,6 +2912,7 @@ class ProofreadDialog(QDialog):
             return
         if state is None:
             self._unknownRuns = []
+            self._unknownRunTokens = []
             self._wordRevertButton.setText("No unknown words")
             self._wordRevertButton.setEnabled(False)
             self._wordCounterLabel.setText("")
@@ -2935,11 +2955,12 @@ class ProofreadDialog(QDialog):
     def currentWord(self) -> str | None:
         """The current unknown word's text, or `None` when there are none.
 
-        The list entry's text is the **original** (segmented) word — never a
-        substituted one. A ``wordIndex`` past the list's end reads as `None`.
-        The clamp in :meth:`_deriveWordList` keeps the index in range, so
-        this is a defensive guard against a read inside a rebuild window
-        indexing a stale, shorter list.
+        The list entry's text is the word as the working copy held it at the
+        last derivation — never a substitution applied since (the Word row
+        holds it stable under pill applies). A ``wordIndex`` past the list's
+        end reads as `None`. The clamp in :meth:`_deriveWordList` keeps the
+        index in range, so this is a defensive guard against a read inside a
+        rebuild window indexing a stale, shorter list.
         """
         state = self._currentState()
         if state is None or not self._unknownRuns:
@@ -2949,7 +2970,7 @@ class ProofreadDialog(QDialog):
         return self._unknownRuns[state.wordIndex][2]
 
     def unknownWordCount(self) -> int:
-        """The number of unknown words in the current phrase's segmented list (spell-stable)."""
+        """The number of unknown words in the current phrase's working-copy list (spell-stable)."""
         return len(self._unknownRuns)
 
     def _resetWordReviewInputs(self) -> None:
@@ -3074,13 +3095,14 @@ class ProofreadDialog(QDialog):
             self._settingBox = False
 
     def _onWordRevert(self) -> None:
-        """Revert the current word to its initial (pre-correction) tokens.
+        """Revert the current word to its baseline (pre-correction) tokens.
 
         The revert group is the run's covered tokens: the spans intersect
-        over the segmented structure, so the remnants a prior correction
-        collapsed — emptied covered tokens of this same run — are already
-        in the group, and a multi-token merged run reverts as a unit.
-        The click always seeds the
+        over the working structure (rendered coordinates), so the remnants
+        a prior correction collapsed — emptied covered tokens of this same
+        run — are already in the group, and a multi-token merged run reverts
+        as a unit. Each covered token is restored from the baseline
+        (``segmentedWords``). The click always seeds the
         box (:meth:`_revertSeed` — under the current rendering gaps, so a
         merged run seeds the merged form (Reading A), never the split form):
         an uncorrected word has nothing to restore, but the seed still
@@ -3118,7 +3140,7 @@ class ProofreadDialog(QDialog):
         run = self._currentRun()
         if run is None:
             return
-        covered = self._coveredTokens(state, run)
+        covered = self._coveredTokens(run)
         if not covered:
             return
         if not all(state.workingWords[i] == state.segmentedWords[i] for i in covered):
@@ -3245,8 +3267,9 @@ class ProofreadDialog(QDialog):
     def _currentRun(self) -> tuple[int, int, str] | None:
         """The current unknown word's ``(start, end, text)`` run, or `None`.
 
-        The span is in the SEGMENTED text's character coordinates — the reason
-        :meth:`_coveredTokens` walks ``segmentedWords``; `None` when there is no
+        The span is in the WORKING copy's character coordinates at derivation
+        time — :meth:`_coveredTokens` answers with the token indices captured
+        for the run then; `None` when there is no
         current word (including a transient index past the list's end during
         re-derivation — see :meth:`currentWord`).
         """
@@ -3264,9 +3287,9 @@ class ProofreadDialog(QDialog):
 
         The run's span is in *tokens*' rendered coordinates (the same token
         list, plus each rendering gap's text, builds the rendered text), so
-        the accumulation walks *tokens*. The known-target selection walks
-        the working ``workingWords`` (rendered coordinates — Review Focus 3); the
-        unknown-word flow walks the segmented ``segmentedWords``. Each word
+        the accumulation walks *tokens*. Both flows walk the working
+        ``workingWords`` (rendered coordinates — Review Focus 3, D3): the
+        known-target selection and the unknown-word run alike. Each word
         token's ``(start, end)`` span is computed by accumulating the word
         length plus each rendering gap's length; a token is covered when
         its span intersects the run's span; covered tokens are contiguous
@@ -3293,17 +3316,21 @@ class ProofreadDialog(QDialog):
                 pos += len(state.gaps[i].text)
         return covered
 
-    def _coveredTokens(self, state: ProofreadPhrase, run: tuple[int, int, str]) -> list[int]:
-        """The word-token indices the unknown run's span intersects, in token
-        order (segmented coordinates — walks ``segmentedWords``).
+    def _coveredTokens(self, run: tuple[int, int, str]) -> list[int]:
+        """The word-token indices the unknown run covers, in token order.
 
-        The spans accumulate over the SEGMENTED structure —
-        ``state.segmentedWords`` plus each rendering gap's length — so the
-        run's segmented-coordinate span intersects the right tokens
-        regardless of substitutions already applied. Shared by the apply
-        and revert paths. See :meth:`_coveredTokensIn` for the walk itself.
+        The indices were captured at derivation time (:meth:`_deriveWordList`
+        walks ``workingWords`` over the run's span while it is fresh) and stay
+        valid across spell edits: those edits never change the token count,
+        order, or gaps, so a list entry's covered tokens never move (D3 — the
+        list and its covered tokens are the working copy's, exactly as the
+        known-word double-click captures its target's covered tokens at
+        selection). Re-walking at use time would instead intersect the run's
+        stale derivation-time span against tokens a correction has shifted —
+        a shortened word drags the span's end into its neighbour. Shared by
+        the apply and revert paths.
         """
-        return self._coveredTokensIn(state, run, state.segmentedWords)
+        return list(self._unknownRunTokens[self._unknownRuns.index(run)])
 
     def _invalidateAcceptanceIfOutcomeChanged(self, state: ProofreadPhrase, before: str) -> None:
         """Drop *state*'s acceptance iff the edit changed its outcome (D1).
@@ -3356,7 +3383,7 @@ class ProofreadDialog(QDialog):
         The box text lands in the first covered token and the rest are emptied
         (the tokens a correction collapses).
         """
-        self._applyBoxTextToTokens(state, self._coveredTokens(state, run), boxText)
+        self._applyBoxTextToTokens(state, self._coveredTokens(run), boxText)
 
     def _acceptPhrase(self) -> None:
         """Accept Phrase: commit the current phrase's outcome and advance.

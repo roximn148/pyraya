@@ -2216,7 +2216,10 @@ def testAcceptedPhraseKeepsAllFourStatesOnReentry(app: QApplication) -> None:
     dialog._goToPhrase(0)  # re-enter the accepted phrase
     assert dialog._phraseStates[0].accepted is True
     assert _preview(dialog).renderedText() == "dogs barked loudly"  # substitution kept
-    assert dialog.currentWord() == "bark"  # the Word row holds the original
+    # D3: the list re-derives over the kept WORKING COPY on entry, so the Word
+    # row points at the corrected word ('barked') — the baseline 'bark' stays
+    # one Word-revert away (segmentedWords is untouched by the spell edit).
+    assert dialog.currentWord() == "barked"
 
 
 # ******************************************************************************
@@ -2507,13 +2510,48 @@ def testPillAppliesImmediatelySeedsBoxAndTicks(app: QApplication) -> None:
 
 # ******************************************************************************
 def testCorrectingAWordDoesNotDropItFromTheList(app: QApplication) -> None:
-    """Review Focus 2: a known-ifying correction keeps the word in the list."""
+    """Review Focus 2: a known-ifying correction keeps the word in the list
+    between segmentation changes — the list is stable across spell edits."""
     dialog = _dialog(["xy zz"], _PillMakesKnownHost())  # 'xy' -> the known 'run'
     assert dialog.unknownWordCount() == 2  # 'xy', 'zz'
     _pills(dialog)[0].click()  # apply 'run' (known) to 'xy'
     assert dialog.unknownWordCount() == 2  # 'xy' stays — no drop-out
     assert dialog.currentWord() == "xy"  # the Word row holds the original
     assert len(_preview(dialog).unknownSpans()) == 1  # only 'zz' underlined ('run' known)
+
+
+# ******************************************************************************
+def testCorrectedWordLeavesTheListAtTheNextSegmentationChange(app: QApplication) -> None:
+    """D3 / spec §7: the list derives from the WORKING COPY — a corrected
+    word stays in the list between segmentation changes (the test above) but
+    leaves it at the next one: Clear re-derives over the corrected working
+    copy, where 'run' is known, and the list drops it."""
+    dialog = _dialog(["xy zz"], _PillMakesKnownHost())  # 'xy' -> the known 'run'
+    assert dialog.unknownWordCount() == 2  # 'xy', 'zz'
+    _pills(dialog)[0].click()  # apply 'run' (known) to 'xy'
+    assert dialog.unknownWordCount() == 2  # stable between changes: no drop-out
+    _child(dialog, QPushButton, "clearButton").click()  # a segmentation change
+    assert dialog.unknownWordCount() == 1  # 'run' is known: the corrected word leaves
+    assert dialog.currentWord() == "zz"  # the list re-derived over the working copy
+
+
+# ******************************************************************************
+def testWordListIsStableAcrossSpellEdits(app: QApplication) -> None:
+    """Spec §7: the list re-derives only on a segmentation change — pill
+    applies, Learn, and navigation never move it (no drop-out, no addition,
+    no mid-review shift)."""
+    dialog = _dialog(["ab cd"], _UnknownHeavyHost())  # 'ab', 'cd' both unknown
+    assert dialog.unknownWordCount() == 2
+    assert dialog.currentWord() == "ab"
+    _pills(dialog)[0].click()  # apply 'ab!' to word 0
+    assert dialog.unknownWordCount() == 2  # no drop-out under the edit
+    assert dialog.currentWord() == "ab"  # the Word row holds the original
+    _child(dialog, QPushButton, "wordNext").click()
+    assert dialog.currentWord() == "cd"
+    _box(dialog).setText("qqq")
+    _child(dialog, QPushButton, "learnButton").click()  # learn 'qqq' into 'cd'
+    assert dialog.unknownWordCount() == 2  # 'cd' stays; 'qqq' is not added
+    assert dialog.currentWord() == "cd"  # end-stop: the word stays current
 
 
 # ******************************************************************************
@@ -2991,7 +3029,7 @@ def testClearRemovesAllInsertedGapsKeepingCorrections(app: QApplication) -> None
     assert state.segmentedWords == ["dogsbark", "loudly"]  # baseline merged the same way
     assert [g.kind for g in state.gaps] == [SpaceTokenKind.LOCKED]
     assert _preview(dialog).renderedText() == "dogsbarked loudly"
-    assert dialog.currentWord() == "dogsbark"  # the list re-derived over the merge
+    assert dialog.currentWord() == "dogsbarked"  # the list re-derived over the merged WORKING copy
 
 
 # ******************************************************************************
