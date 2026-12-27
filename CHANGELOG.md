@@ -15,6 +15,13 @@ into this release version.
 
 - The demo application cycles through the fixed editor styles with
   `Ctrl+T` (`Plain` → `Notebook` → `Plain`).
+
+### Fixed
+
+- Notebook horizontal rules now align exactly across the viewport and the
+  gutter: both use the same unrounded line baseline, and the gutter maps
+  the viewport's pixel grid through Qt's widget geometry instead of an
+  assumed offset.
 - Fixed design-time editor styles selected by the exported `EditorStyle`
   enum: `Plain` (the default, today's simple themed implementation) and
   `Notebook`. Select with `setEditorStyle(...)` and read with

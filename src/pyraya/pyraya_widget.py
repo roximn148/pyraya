@@ -68,7 +68,7 @@ from PySide6.QtWidgets import (
 from romanalfaz.engine import Suggestion, Vocabulary
 
 from .gutter import DigitSet, GutterArea
-from .notebook import paintPaper
+from .notebook import lineBaseline, paintPaper
 from .proofread_dialog import ProofreadDialog
 from .proofread_host import EngineProofreadHost
 from .regions import (
@@ -1267,7 +1267,7 @@ class PyRaya(QPlainTextEdit):
                     break
                 if lineTop + line.height() < rect.top():
                     continue
-                y = int(round(top + line.y() + line.ascent()))
+                y = int(round(lineBaseline(self, block, line)))
                 painter.drawLine(rect.left(), y, rect.right(), y)
             if block == last:
                 break

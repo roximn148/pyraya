@@ -11,11 +11,15 @@ ratio so repaints never re-read the image files.
 """
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, QRect
-from PySide6.QtGui import QBrush, QPainter, QPixmap
+from PySide6.QtGui import QBrush, QPainter, QPixmap, QTextBlock, QTextLine
 
 from .theme import ThemeTokens
+
+if TYPE_CHECKING:
+    from .pyraya_widget import PyRaya
 
 #: Loaded texture tiles, keyed by ``(file name, device pixel ratio)``.
 _TextureCache: dict[tuple[str, float], QPixmap | None] = {}
@@ -44,6 +48,28 @@ def paperPixmap(name: str | None, devicePixelRatio: float) -> QPixmap | None:
             pixmap.setDevicePixelRatio(devicePixelRatio)
         _TextureCache[key] = pixmap
     return _TextureCache[key]
+
+
+# ******************************************************************************
+def lineBaseline(editor: "PyRaya", block: QTextBlock, line: QTextLine) -> float:
+    """The baseline of a visual line in viewport coordinates.
+
+    The single source of the Notebook rule row: both the viewport paint
+    and the gutter paint call this helper and round only after their
+    coordinate conversion, so the two halves always land on the same
+    screen row (no per-widget truncation or hard-coded shift).
+
+    Args:
+        editor: The PyRaya widget (a QPlainTextEdit).
+        block: The block owning the line.
+        line: The visual line within the block's layout.
+
+    Returns:
+        The baseline y in viewport coordinates (unrounded).
+    """
+    offset = editor.contentOffset()
+    top = editor.blockBoundingGeometry(block).translated(offset).top()
+    return float(top + line.y() + line.ascent())
 
 
 # ******************************************************************************

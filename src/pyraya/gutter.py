@@ -14,7 +14,7 @@ The digit conversion reuses :func:`~pyraya.regions.substituteText` from
 from enum import IntEnum
 from typing import TYPE_CHECKING, cast
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QFont,
     QPainter,
@@ -24,7 +24,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
-from .notebook import paintPaper
+from .notebook import lineBaseline, paintPaper
 from .regions import RegionType, substituteText
 from .theme import EditorStyle, resolveTheme
 
@@ -182,11 +182,16 @@ class GutterArea(QWidget):
             # restored for the numbers below.
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
             painter.setPen(QPen(tokens.notebook.rule, 1))
-            for block, top, _height in visible:
+            # Map the viewport's pixel grid onto this widget's own: the
+            # baseline comes from the same helper the viewport uses and
+            # is shifted by the actual viewport origin in gutter-local
+            # coordinates, never by an assumed offset.
+            viewportOrigin = editor.viewport().mapTo(self, QPoint(0, 0)).y()
+            for block, _top, _height in visible:
                 layout = block.layout()
                 for index in range(layout.lineCount()):
                     line = layout.lineAt(index)
-                    y = int(round(top - self.y() + line.y() + line.ascent()))
+                    y = int(round(lineBaseline(editor, block, line) + viewportOrigin))
                     painter.drawLine(0, y, self.width(), y)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 

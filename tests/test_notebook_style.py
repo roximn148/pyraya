@@ -137,6 +137,13 @@ def _baseline_y(widget: PyRaya, block: object, line: object) -> int:
 
 
 # ******************************************************************************
+def _gutter_baseline_y(widget: PyRaya, gutter: GutterArea, block: object, line: object) -> int:
+    """The gutter-local row of a layout line's baseline (mapped via geometry)."""
+    viewport_origin = widget.viewport().mapTo(gutter, QPoint(0, 0)).y()
+    return _baseline_y(widget, block, line) + viewport_origin
+
+
+# ******************************************************************************
 def _blend(first: QColor, second: QColor) -> QColor:
     """The 50/50 blend of two colours (the antialiased 1 px edge pixel)."""
     return QColor(
@@ -416,13 +423,13 @@ def testGutterInNotebookSharesPaperRulesAndMarginBorder(app: QApplication) -> No
     # Paper-ish background in an empty row band (not a rule row).
     block = widget.document().firstBlock()
     line = block.layout().lineAt(0)
-    y0 = _baseline_y(widget, block, line) - gutter.y()
+    y0 = _gutter_baseline_y(widget, gutter, block, line)
     # Rule row present across the gutter at the viewport's baseline.
     x = image.width() // 2
     for offset in range(0, widget.document().blockCount()):
         b = widget.document().findBlockByNumber(offset)
         line = b.layout().lineAt(0)
-        y = _baseline_y(widget, b, line) - gutter.y()
+        y = _gutter_baseline_y(widget, gutter, b, line)
         assert QColor(image.pixel(x, y)) == rule, f"gutter rule missing for block {offset}"
     # Background away from numbers/rules is paper-toned, not the plain gutter colour.
     assert _near(QColor(image.pixel(image.width() - 1, y0 - 6)), paper, tolerance=30)
@@ -447,7 +454,7 @@ def testPlainGutterKeepsItsExistingColours(app: QApplication) -> None:
     image = _render_gutter(gutter)
     block = widget.document().firstBlock()
     line = block.layout().lineAt(0)
-    y = _baseline_y(widget, block, line) - gutter.y() - 6
+    y = _gutter_baseline_y(widget, gutter, block, line) - 6
     assert QColor(image.pixel(image.width() - 1, y)) == LightStop.gutterBackground
     expectedBorder = _blend(LightStop.gutterBackground, LightStop.gutterBorder)
     assert _near(QColor(image.pixel(0, y)), expectedBorder, tolerance=3)
@@ -487,7 +494,7 @@ def testPaletteFlipWhileNotebookIsActiveRethemesEverything(app: QApplication) ->
             assert _near(QColor(sample.pixel(xx, yy)), DarkStop.notebook.paper, tolerance=30)
     gutterImage = _render_gutter(gutter)
     block = widget.document().firstBlock()
-    y = _baseline_y(widget, block, block.layout().lineAt(0)) - gutter.y()
+    y = _gutter_baseline_y(widget, gutter, block, block.layout().lineAt(0))
     border = QColor(gutterImage.pixel(0, y - 6))
     assert _near(border, _blend(DarkStop.notebook.paper, DarkStop.notebook.marginRule), tolerance=8)
 
