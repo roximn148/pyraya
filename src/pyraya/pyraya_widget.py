@@ -53,6 +53,7 @@ from PySide6.QtGui import (
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
+    QTextFormat,
     QTextLayout,
     QTextLine,
     QTextOption,
@@ -63,6 +64,7 @@ from PySide6.QtWidgets import (
     QLayout,
     QMenu,
     QPlainTextEdit,
+    QTextEdit,
     QWidget,
 )
 from romanalfaz.engine import Suggestion, Vocabulary
@@ -1222,6 +1224,12 @@ class PyRaya(QPlainTextEdit):
         # at all by cursor moves, hence the widget-level signal.
         self.cursorPositionChanged.connect(self._syncOverlay)
         document.contentsChanged.connect(self._syncOverlay)
+        # The current-line wash is Qt's own full-width extra selection: it
+        # rides over Plain/Notebook paper and beneath the glyphs, with no
+        # custom paint layer. The stored cursor is a copy, so every caret
+        # move rebuilds the one-item selection.
+        self.cursorPositionChanged.connect(self._updateCurrentLineHighlight)
+        document.contentsChanged.connect(self._updateCurrentLineHighlight)
         # The overlay is a viewport child and does not scroll by itself:
         # its position is re-derived from the document's geometry after
         # every scroll so it stays over the word it edits (argument-free
@@ -1232,6 +1240,7 @@ class PyRaya(QPlainTextEdit):
         # The width recompute runs in the same handler, before the gutter
         # repaints, so the strip tracks the largest visible line number.
         self.updateRequest.connect(self._onGutterUpdateRequest)
+        self._updateCurrentLineHighlight()
 
     # ==========================================================================
     @property
@@ -1295,6 +1304,7 @@ class PyRaya(QPlainTextEdit):
         gutter = self._findGutter()
         if gutter is not None:
             gutter.update()
+        self._updateCurrentLineHighlight()
 
     # ==========================================================================
     def editorStyle(self) -> EditorStyle:
@@ -1355,6 +1365,31 @@ class PyRaya(QPlainTextEdit):
         if self._style is EditorStyle.Notebook:
             self._paintNotebookDecorations(event.rect())
         super().paintEvent(event)
+
+    # ==========================================================================
+    def _updateCurrentLineHighlight(self) -> None:
+        """Rebuild the current-line full-width extra selection.
+
+        The selection uses a collapsed copy of the widget cursor, so an
+        active text selection does not turn the current-line wash into a
+        selection highlight. Qt paints the full-width selection over the
+        active style's paper and beneath the glyphs; the colour is the
+        active theme stop's fixed ``currentLineTint``. The update is
+        display-only: no document format, revision, undo step, modified
+        flag or region signal changes.
+        """
+        cursor = self.textCursor()
+        cursor.clearSelection()
+        charFormat = QTextCharFormat()
+        charFormat.setBackground(resolveTheme(self.palette()).currentLineTint)
+        charFormat.setProperty(QTextFormat.Property.FullWidthSelection, True)
+        selection = QTextEdit.ExtraSelection()
+        # The bundled stubs type ExtraSelection's attributes as ``...``
+        # (the same gap as QTextLayout.FormatRange): assignments carry the
+        # ignore, reads would need casts — the fresh format avoids the read.
+        selection.cursor = cursor  # pyrefly: ignore [bad-assignment]
+        selection.format = charFormat  # pyrefly: ignore [bad-assignment]
+        self.setExtraSelections([selection])
 
     # ==========================================================================
     def _paintNotebookDecorations(self, rect: QRect) -> None:

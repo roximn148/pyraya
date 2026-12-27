@@ -380,6 +380,10 @@ def testHorizontalRulesSitAtEveryVisualLineBaseline(app: QApplication) -> None:
     widget.setPlainText("کلام کلام کلام کلام کلام کلام کلام کلام\nدوسرا")
     widget.setEditorStyle(EditorStyle.Notebook)
     _show(widget, 220, 500)
+    # Isolate the rule layer: the current-line wash tints the caret's line
+    # over the rule (its own contract is pinned in the extra-selection
+    # tests), so clear it here to check pure rule geometry and colour.
+    widget.setExtraSelections([])
     image = _render(widget)
     rule = LightStop.notebook.rule
 
@@ -552,6 +556,33 @@ def testRegionWashOffSurvivesStyleSwitchAndReturns(app: QApplication) -> None:
                 assert rformat.background().color() == tint
         block = block.next()
     assert found
+
+
+# ******************************************************************************
+def testCurrentLineHighlightRendersAcrossStyles(app: QApplication) -> None:
+    """The extra selection visibly changes the viewport in Plain and Notebook."""
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setPlainText("کلام\nسلام\nدنیا")
+    _show(widget)
+    cursor = widget.textCursor()
+    cursor.setPosition(6)
+    widget.setTextCursor(cursor)
+    _processEvents()
+    highlighted = _render(widget)
+
+    for style in (EditorStyle.Plain, EditorStyle.Notebook):
+        widget.setEditorStyle(style)
+        _processEvents()
+        withHighlight = _render(widget)
+        saved = widget.extraSelections()
+        widget.setExtraSelections([])
+        _processEvents()
+        withoutHighlight = _render(widget)
+        widget.setExtraSelections(saved)
+        _processEvents()
+        assert withHighlight != withoutHighlight
+        assert withHighlight != highlighted or style is EditorStyle.Plain
 
 
 # ******************************************************************************

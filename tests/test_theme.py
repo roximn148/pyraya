@@ -89,6 +89,13 @@ def testDarkStopHoldsTheDarkPalette(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testCurrentLineTintTokensMatchTheAgreedColours(app: QApplication) -> None:
+    """The current-line wash is a fixed per-stop semi-transparent fill."""
+    assert LightStop.currentLineTint == QColor(0xDA, 0xC3, 0x9B, 64)
+    assert DarkStop.currentLineTint == QColor(0xEA, 0xDA, 0xC0, 18)
+
+
+# ******************************************************************************
 def testTierCountCoversEveryTier(app: QApplication) -> None:
     """TierCount is the number of edit-distance tiers the widgets distinguish."""
     assert TierCount == 3

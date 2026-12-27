@@ -219,6 +219,28 @@ def testRegionWashSwitchDoesNotPinTheTint(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testCurrentLineTintFollowsAPaletteChange(app: QApplication) -> None:
+    """The current-line extra selection resolves the new stop's fixed tint."""
+    widget = PyRaya()
+    widget.setRomanInputEnabled(False)
+    widget.setPlainText("first\nsecond")
+    widget.show()
+    app.processEvents()
+    # The stubs type ExtraSelection's attributes as ``...``: cast the reads,
+    # and hold the selection wrapper — dropping it deletes the C++ object
+    # the format borrows from (the FormatRange use-after-free pattern).
+    selection = widget.extraSelections()[0]
+    light = cast(QTextCharFormat, selection.format)
+    assert light.background().color() == LightStop.currentLineTint
+
+    widget.setPalette(_darkPalette())
+    app.processEvents()
+    selection = widget.extraSelections()[0]
+    dark = cast(QTextCharFormat, selection.format)
+    assert dark.background().color() == DarkStop.currentLineTint
+
+
+# ******************************************************************************
 def testHostRulesStayPutOnAPaletteChange(app: QApplication) -> None:
     """Host-installed rules survive a palette change; the tint still follows.
 

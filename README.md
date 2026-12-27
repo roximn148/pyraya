@@ -120,6 +120,9 @@ it follows the editor font again. `gutterFont()` returns the effective font
 - Fixed editor styles selected by `EditorStyle`: `Plain` (the simple theme,
   default) or `Notebook` — parchment paper, ruled lines, notebook ink, and
   an optional margin rule. See [Editor styles](#editor-styles).
+- The caret's line is washed with a fixed translucent tint — warm amber on
+  the light stop, warm sepia on the dark one — painted full-width beneath
+  the glyphs in every style. See [Theming](#theming).
 - Word offsets for analysis: `wordRuns(text)` and `editor.wordRuns()`.
   See [Word runs](#word-runs).
 - A line-number gutter on the right edge, in Eastern or Western digits,
@@ -540,6 +543,11 @@ by the palette's `Base` role's lightness — below 0.5 the dark stop, at or
 above the light stop. The suggestion panel's background is resolved from the
 palette's own `Base` at paint time, so the opaque panel matches the document
 it floats over under either theme.
+
+The current-line wash is a fixed per-stop token too (`currentLineTint`):
+Qt paints the caret's visual line full-width — over the Plain/Notebook paper
+and beneath the glyphs — as one extra selection, so it follows a palette
+change with no configuration and has no runtime colour setter.
 
 `setRegionColor(kind, color)` pins that kind's tint: a later palette change
 no longer repoints it. The region wash switch never pins it: with the wash

@@ -21,9 +21,15 @@ from PySide6.QtGui import (
     QShortcut,
     QTextCharFormat,
     QTextCursor,
+    QTextFormat,
     QTextOption,
 )
-from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QMenu,
+    QPlainTextEdit,
+    QPushButton,
+)
 
 from pyraya import (
     EditorStyle,
@@ -37,6 +43,7 @@ from pyraya import (
     TextRegion,
     _buildDemoWindow,
 )
+from pyraya.theme import LightStop
 
 
 # ******************************************************************************
@@ -1248,6 +1255,38 @@ def testDemoStyleShortcutCyclesThroughStyles(app: QApplication) -> None:
     assert editor.editorStyle() is EditorStyle.Notebook
     shortcuts[0].activated.emit()
     assert editor.editorStyle() is EditorStyle.Plain
+
+
+# ******************************************************************************
+def testCurrentLineHighlightIsAFullWidthExtraSelection(app: QApplication) -> None:
+    """The caret's visual line is one full-width, collapsed-cursor extra selection."""
+    widget = PyRaya()
+    widget.setRomanInputEnabled(False)
+    widget.setPlainText("first\nsecond\nthird")
+    widget.show()
+    QCoreApplication.processEvents()
+    cursor = widget.textCursor()
+    cursor.setPosition(7)
+    widget.setTextCursor(cursor)
+    QCoreApplication.processEvents()
+
+    selections = widget.extraSelections()
+    assert len(selections) == 1
+    selection = selections[0]
+    # The stubs type ExtraSelection's attributes as ``...``: cast the reads.
+    selectionFormat = cast(QTextCharFormat, selection.format)
+    selectionCursor = cast(QTextCursor, selection.cursor)
+    assert selectionFormat.background().color() == LightStop.currentLineTint
+    assert selectionFormat.property(QTextFormat.Property.FullWidthSelection) is True
+    assert selectionCursor.selectionStart() == selectionCursor.selectionEnd()
+    assert selectionCursor.position() == 7
+
+    cursor.setPosition(12)
+    widget.setTextCursor(cursor)
+    QCoreApplication.processEvents()
+    selections = widget.extraSelections()
+    assert len(selections) == 1
+    assert cast(QTextCursor, selections[0].cursor).position() == 12
 
 
 # ******************************************************************************

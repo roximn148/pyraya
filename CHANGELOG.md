@@ -13,6 +13,13 @@ into this release version.
 
 ### Added
 
+- Current-line highlight: the caret's visual line is washed with a fixed
+  translucent fill — warm amber `rgba(218, 195, 155, 0.25)` on the light
+  stop, warm sepia `rgba(234, 218, 192, 0.07)` on the dark one — painted
+  full-width beneath the glyphs across every editor style, as Qt's own
+  full-width extra selection. View-only: no document edit, undo step,
+  modified flag, or signal; the colour is a fixed per-stop token with no
+  runtime setter.
 - Region background wash on/off switch: `setRegionWashEnabled(bool)` /
   `isRegionWashEnabled()` (on by default) and the change-only
   `regionWashChanged(bool)` signal. Turning the wash off clears the painted

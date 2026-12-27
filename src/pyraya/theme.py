@@ -152,6 +152,9 @@ class ThemeTokens:
         whitespace: The whitespace rule's colour (the visible-space dot).
         regionTint: The RomanUrdu region tint (the Native kind is
             colourless).
+        currentLineTint: The caret's current-line wash — a translucent
+            full-width fill painted beneath the glyphs in every editor
+            style.
         selectedAlpha: The selected suggestion row's highlight alpha.
         rowTintAlpha: The alpha the suggestion rows' tier tints are painted
             at.
@@ -175,6 +178,7 @@ class ThemeTokens:
     punctuation: QColor
     whitespace: QColor
     regionTint: QColor
+    currentLineTint: QColor
     selectedAlpha: int
     rowTintAlpha: int
     accentBorder: QColor
@@ -203,6 +207,7 @@ LightStop: ThemeTokens = ThemeTokens(
     punctuation=QColor("#2E6B2E"),
     whitespace=QColor("#D9D9D9"),
     regionTint=QColor(0x3B, 0x82, 0xF6, 30),
+    currentLineTint=QColor(0xDA, 0xC3, 0x9B, 64),  # rgba(218, 195, 155, 0.25)
     selectedAlpha=90,
     rowTintAlpha=30,
     accentBorder=QColor(0x1D, 0x4E, 0x89),
@@ -252,6 +257,7 @@ DarkStop: ThemeTokens = ThemeTokens(
     punctuation=QColor("#4ADE80"),
     whitespace=QColor("#3A4159"),
     regionTint=QColor(0x60, 0xA5, 0xFA, 30),
+    currentLineTint=QColor(0xEA, 0xDA, 0xC0, 18),  # rgba(234, 218, 192, 0.07)
     selectedAlpha=90,
     rowTintAlpha=30,
     accentBorder=QColor(0x30, 0x8C, 0xC6),
