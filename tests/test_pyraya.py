@@ -16,7 +16,9 @@ from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
     QKeyEvent,
+    QKeySequence,
     QMouseEvent,
+    QShortcut,
     QTextCharFormat,
     QTextCursor,
     QTextOption,
@@ -24,6 +26,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QMenu, QPlainTextEdit, QPushButton
 
 from pyraya import (
+    EditorStyle,
     PyRaya,
     PyRayaFonts,
     PyRayaHighlighter,
@@ -1124,3 +1127,20 @@ def testDemoFontButtonsApplyTheirFonts(app: QApplication) -> None:
         matches[0].click()
         assert editor.font().family() == family
         assert editor.font().pointSize() == size
+
+
+# ******************************************************************************
+def testDemoStyleShortcutCyclesThroughStyles(app: QApplication) -> None:
+    """Ctrl+T cycles Plain -> Notebook -> Plain in the demo window."""
+    _window, editor = _buildDemoWindow(app)
+    shortcuts = [
+        shortcut
+        for shortcut in editor.findChildren(QShortcut)
+        if shortcut.key() == QKeySequence("Ctrl+T")
+    ]
+    assert len(shortcuts) == 1
+    assert editor.editorStyle() is EditorStyle.Plain
+    shortcuts[0].activated.emit()
+    assert editor.editorStyle() is EditorStyle.Notebook
+    shortcuts[0].activated.emit()
+    assert editor.editorStyle() is EditorStyle.Plain

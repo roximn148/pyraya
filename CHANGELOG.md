@@ -13,6 +13,8 @@ into this release version.
 
 ### Added
 
+- The demo application cycles through the fixed editor styles with
+  `Ctrl+T` (`Plain` → `Notebook` → `Plain`).
 - Fixed design-time editor styles selected by the exported `EditorStyle`
   enum: `Plain` (the default, today's simple themed implementation) and
   `Notebook`. Select with `setEditorStyle(...)` and read with

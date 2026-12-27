@@ -146,7 +146,8 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
 
     The window also carries the demo shortcuts: Ctrl+D toggles the light and
     dark palettes (the widget's document and overlay colours follow the
-    effective palette), Ctrl+L toggles the line-number gutter.
+    effective palette), Ctrl+L toggles the line-number gutter, and Ctrl+T
+    cycles through the fixed editor styles.
 
     Args:
         app: The running :class:`QApplication`; the theme toggle swaps its
@@ -174,6 +175,13 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
         editor.setGutterEnabled(not editor.isGutterEnabled())
 
     gutterToggle.activated.connect(_toggleGutter)
+    styleCycle = QShortcut(QKeySequence("Ctrl+T"), editor)
+
+    def _cycleStyle() -> None:
+        styles = list(EditorStyle)
+        editor.setEditorStyle(styles[(styles.index(editor.editorStyle()) + 1) % len(styles)])
+
+    styleCycle.activated.connect(_cycleStyle)
 
     def _fontButton(family: str, size: int) -> QPushButton:
         button = QPushButton(f"{family} {size}")
@@ -204,7 +212,8 @@ def main() -> None:
     overlay metrics and placement, gutter — can be exercised live. Ctrl+D
     toggles the light and dark palettes: the widget's document and overlay
     colours follow the effective palette, so the toggle repaints them live.
-    Ctrl+L toggles the line-number gutter.
+    Ctrl+L toggles the line-number gutter; Ctrl+T cycles through the fixed
+    editor styles.
     """
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
