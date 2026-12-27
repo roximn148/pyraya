@@ -16,6 +16,7 @@ a light theme renders as the stop defines.
 """
 
 from dataclasses import dataclass
+from enum import Enum
 
 from PySide6.QtGui import QColor, QPalette
 
@@ -23,6 +24,46 @@ from PySide6.QtGui import QColor, QPalette
 #: The number of edit-distance tiers the suggestion tiers distinguish:
 #: exact (0), edit distance 1, and edit distance 2.
 TierCount: int = 3
+
+
+# ******************************************************************************
+class EditorStyle(Enum):
+    """The named editor styles PyRaya ships.
+
+    Styles are fixed at PyRaya design time: the host selects one, and
+    cannot change a style's colours, ink or texture at runtime.
+
+    Members:
+        Plain: The existing simple themed implementation; the default.
+        Notebook: Homogenized parchment paper over the text area, a 1 px
+            rule per visual line, notebook ink on the primary rule, and
+            the gutter border as the vertical margin rule.
+    """
+
+    Plain = "plain"
+    Notebook = "notebook"
+
+
+# ******************************************************************************
+@dataclass(frozen=True, slots=True)
+class NotebookTokens:
+    """The fixed Notebook style's colours and texture, one bundle per stop.
+
+    Args:
+        paper: The page background — the flat fill when no texture is
+            named (or the texture is missing).
+        ink: The notebook primary text ink.
+        rule: The horizontal line colour.
+        marginRule: The vertical margin rule colour (the gutter border).
+        paperTexture: The packaged texture file name, or ``None`` for a
+            blank stop that falls back to :attr:`paper`.
+    """
+
+    paper: QColor
+    ink: QColor
+    rule: QColor
+    marginRule: QColor
+    paperTexture: str | None
 
 
 # ******************************************************************************
@@ -123,6 +164,7 @@ class ThemeTokens:
         proofread: The proofread dialog's colour bundle.
         semantic: The semantic role palette — six roles, each a
             foreground/background pair.
+        notebook: The fixed Notebook style's colours and texture.
     """
 
     ink: QColor
@@ -143,6 +185,7 @@ class ThemeTokens:
     gutterBorder: QColor
     proofread: ProofreadTokens
     semantic: SemanticTokens
+    notebook: NotebookTokens
 
 
 # ******************************************************************************
@@ -185,6 +228,13 @@ LightStop: ThemeTokens = ThemeTokens(
         warning=SemanticRole(foreground=QColor("#E88A1A"), background=QColor("#FEF3C7")),
         danger=SemanticRole(foreground=QColor("#C43B3B"), background=QColor("#FEE2E2")),
     ),
+    notebook=NotebookTokens(
+        paper=QColor("#F5F1E8"),
+        ink=QColor("#2C2825"),
+        rule=QColor("#DFD8C8"),
+        marginRule=QColor("#D97E75"),
+        paperTexture="parchment-light.jpeg",
+    ),
 )
 
 
@@ -226,6 +276,13 @@ DarkStop: ThemeTokens = ThemeTokens(
         info=SemanticRole(foreground=QColor("#22D3EE"), background=QColor("#164E63")),
         warning=SemanticRole(foreground=QColor("#FB923C"), background=QColor("#451A03")),
         danger=SemanticRole(foreground=QColor("#F87171"), background=QColor("#450A0A")),
+    ),
+    notebook=NotebookTokens(
+        paper=QColor("#1E1B18"),
+        ink=QColor("#EAE4D7"),
+        rule=QColor("#322D28"),
+        marginRule=QColor("#8C4743"),
+        paperTexture="parchment-dark.jpeg",
     ),
 )
 

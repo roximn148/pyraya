@@ -14,7 +14,7 @@ The digit conversion reuses :func:`~pyraya.regions.substituteText` from
 from enum import IntEnum
 from typing import TYPE_CHECKING, cast
 
-from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QFont,
     QPainter,
@@ -24,8 +24,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from .notebook import paintPaper
 from .regions import RegionType, substituteText
-from .theme import resolveTheme
+from .theme import EditorStyle, resolveTheme
 
 if TYPE_CHECKING:
     from .pyraya_widget import PyRaya
@@ -160,27 +161,49 @@ class GutterArea(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         tokens = resolveTheme(self.palette())
-        painter.fillRect(self.rect(), tokens.gutterBackground)
-
-        # 1 px border on the text-facing (left) edge
-        pen = QPen(tokens.gutterBorder)
-        painter.setPen(pen)
-        painter.drawLine(0, self.rect().top(), 0, self.rect().bottom())
+        notebook = editor.editorStyle() is EditorStyle.Notebook
+        if notebook:
+            paintPaper(painter, self.rect(), tokens, QPointF(editor.contentOffset()))
+        else:
+            painter.fillRect(self.rect(), tokens.gutterBackground)
 
         # Walk visible blocks only: the first visible block bounds the
         # walk below, the document's last block bounds it above.
         first = editor.firstVisibleBlock()
+        visible: list[tuple[QTextBlock, int, int]] = []
+        if first.isValid():
+            last = editor.document().lastBlock()
+            visible = self._iterVisibleBlocks(editor, first, last, event.rect())
+
+        if notebook:
+            # One rule per visual line at the same content baseline as the
+            # viewport's rules, across the gutter's full width. The rules
+            # are crisp 1 px lines, so antialiasing is off for them and
+            # restored for the numbers below.
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            painter.setPen(QPen(tokens.notebook.rule, 1))
+            for block, top, _height in visible:
+                layout = block.layout()
+                for index in range(layout.lineCount()):
+                    line = layout.lineAt(index)
+                    y = int(round(top - self.y() + line.y() + line.ascent()))
+                    painter.drawLine(0, y, self.width(), y)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        # 1 px border on the text-facing (left) edge; in Notebook style
+        # this border is the vertical margin rule.
+        borderColor = tokens.notebook.marginRule if notebook else tokens.gutterBorder
+        pen = QPen(borderColor)
+        painter.setPen(pen)
+        painter.drawLine(0, self.rect().top(), 0, self.rect().bottom())
+
         if not first.isValid():
             painter.end()
             return
-        last = editor.document().lastBlock()
-
-        # The dirty rect bounds the paint
-        dirty = event.rect()
 
         painter.setFont(self._gutterFont)
         painter.setPen(tokens.gutterText)
-        for block, top, _height in self._iterVisibleBlocks(editor, first, last, dirty):
+        for block, top, _height in visible:
             line = block.layout().lineAt(0)
             if not line.isValid():
                 continue

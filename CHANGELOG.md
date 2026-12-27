@@ -11,6 +11,22 @@ into this release version.
 
 ## [Unreleased]
 
+### Added
+
+- Fixed design-time editor styles selected by the exported `EditorStyle`
+  enum: `Plain` (the default, today's simple themed implementation) and
+  `Notebook`. Select with `setEditorStyle(...)` and read with
+  `editorStyle()` — named to avoid colliding with `QWidget.style()` and
+  `QWidget.setStyle(QStyle)`. `Notebook` paints the approved homogenized
+  parchment tiles (`parchment-light.jpeg` / `parchment-dark.jpeg`, shipped
+  in the package) across the viewport and gutter, flat page colour when a
+  stop names no texture, one 1 px rule per visual line (wrapped lines
+  included), notebook primary ink on the highlighter's primary rule, and —
+  only with the gutter shown — the gutter border as the vertical margin
+  rule. Styles are fixed and not runtime-configurable; the light/dark stop
+  follows the palette. Switching styles is view-only (no undo step,
+  modified flag or `regionsChanged`); a no-op call changes nothing.
+
 ## [0.1.0a20] - 2026-12-26
 
 ### Added

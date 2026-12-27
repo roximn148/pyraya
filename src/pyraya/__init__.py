@@ -54,6 +54,7 @@ from .roman_input import (
     SuggestionList,
     SuggestionListMargin,
 )
+from .theme import EditorStyle
 from .wrapping import (
     DefaultWrapPairs,
     WrapPair,
@@ -65,6 +66,7 @@ __all__ = [
     "PyRayaHighlighter",
     "PyRayaFonts",
     "DefaultFontSize",
+    "EditorStyle",
     "EscDoubleTapInterval",
     "RegionColors",
     "RegionType",

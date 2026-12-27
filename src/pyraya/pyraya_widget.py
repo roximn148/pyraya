@@ -42,7 +42,10 @@ from PySide6.QtGui import (
     QFontMetrics,
     QKeyEvent,
     QMouseEvent,
+    QPainter,
+    QPaintEvent,
     QPalette,
+    QPen,
     QResizeEvent,
     QSyntaxHighlighter,
     QTextBlock,
@@ -65,6 +68,7 @@ from PySide6.QtWidgets import (
 from romanalfaz.engine import Suggestion, Vocabulary
 
 from .gutter import DigitSet, GutterArea
+from .notebook import paintPaper
 from .proofread_dialog import ProofreadDialog
 from .proofread_host import EngineProofreadHost
 from .regions import (
@@ -86,7 +90,7 @@ from .roman_input import (
     RomanOverlay,
     _sharedEngine,
 )
-from .theme import SpellCheckUnderlineColor, ThemeTokens, resolveTheme
+from .theme import EditorStyle, SpellCheckUnderlineColor, ThemeTokens, resolveTheme
 from .wrapping import DefaultWrapPairs, WrapPair, WrapPairs
 
 logger = logging.getLogger(__name__)
@@ -97,6 +101,7 @@ __all__ = [
     "PyRayaFonts",
     "DefaultFontSize",
     "SpellCheckUnderlineColor",
+    "EditorStyle",
 ]
 
 # ******************************************************************************
@@ -475,10 +480,12 @@ class PyRayaHighlighter(QSyntaxHighlighter):
         seed: RegionType | None = None,
         palette: QPalette | None = None,
         onErrorFound: Callable[[], None] | None = None,
+        style: EditorStyle = EditorStyle.Plain,
     ) -> None:
         super().__init__(document)
         self._engineProvider = engineProvider
         self._onErrorFound = onErrorFound
+        self._style = style
         self._spellCheckEnabled = True
         self._regionColors: dict[RegionType, QColor] = (
             {kind: QColor(color) for kind, color in RegionColors.items()}
@@ -551,31 +558,35 @@ class PyRayaHighlighter(QSyntaxHighlighter):
         return self._tokens
 
     # ==========================================================================
-    def retheme(self, palette: QPalette) -> bool:
-        """Re-resolve the theme tokens from a palette.
+    def retheme(self, palette: QPalette, style: EditorStyle | None = None) -> bool:
+        """Re-resolve the theme tokens and active style.
 
-        A no-op retheme — one that resolves to the tokens the highlighter
-        already paints — returns ``False`` and re-highlights nothing, so
-        it never bumps the document's revision. The comparison is direct
-        token equality: ``resolveTheme`` is a pure stop selector, so two
-        palettes resolving to the same stop produce identical bundles —
-        a palette change that only moves the ``Base`` within the same
-        stop is a no-op for the document. A real change updates the
-        tokens, rebuilds the default rules from the new stop while every
-        rule a host appended after them stays put, re-highlights the
-        document, and returns ``True``.
+        A no-op retheme — one that resolves to the tokens and style the
+        highlighter already paints — returns ``False`` and re-highlights
+        nothing, so it never bumps the document's revision. The comparison
+        is direct token equality: ``resolveTheme`` is a pure stop selector,
+        so two palettes resolving to the same stop produce identical
+        bundles — a palette change that only moves the ``Base`` within the
+        same stop is a no-op for the document. A real change updates the
+        tokens (and style, when supplied), rebuilds the default rules from
+        the new stop/style while every rule a host appended after them
+        stays put, re-highlights the document, and returns ``True``.
 
         Args:
             palette: The palette to resolve.
+            style: The active editor style, or None to keep the current
+                one.
 
         Returns:
-            Whether the tokens changed (and the document was
+            Whether the tokens or style changed (and the document was
             re-highlighted).
         """
         tokens = resolveTheme(palette)
-        if tokens == self._tokens:
+        newStyle = self._style if style is None else style
+        if tokens == self._tokens and newStyle is self._style:
             return False
         self._tokens = tokens
+        self._style = newStyle
         if self._defaultsInstalled:
             defaultRules = self._defaultRules()
             self._rules = defaultRules + self._rules[len(defaultRules) :]
@@ -791,10 +802,15 @@ class PyRayaHighlighter(QSyntaxHighlighter):
         """The default formatting rules for Urdu-mixed text.
 
         Built from the current :data:`tokens`' foregrounds, so a theme
-        change rebuilding them takes the new stop's colours.
+        change rebuilding them takes the new stop's colours; the primary
+        ink rule reads the Notebook ink while the Notebook style is
+        active, else the stop's standard ink.
         """
+        primaryInk = (
+            self._tokens.notebook.ink if self._style is EditorStyle.Notebook else self._tokens.ink
+        )
         return [
-            (QRegularExpression(_ArabicScriptPattern), self._charFormat(self._tokens.ink)),
+            (QRegularExpression(_ArabicScriptPattern), self._charFormat(primaryInk)),
             # (
             #     QRegularExpression("[\u064b-\u065f]"),
             #     self._charFormat(self._tokens.diacritics),
@@ -1046,6 +1062,10 @@ class PyRaya(QPlainTextEdit):
         # re-highlights (even the empty) document and may report through
         # :meth:`_setHasErrors`.
         self._hasErrors: bool = False
+        # The active fixed design-time style: Plain (the existing simple
+        # themed implementation) is the default, so current behaviour is
+        # unchanged. Only selecting a style is runtime state.
+        self._style: EditorStyle = EditorStyle.Plain
         # Apply the one initial editor font (the host-supplied one, or the
         # default PyRaya stack) through the single propagation path. The
         # constructor never applies the default first and then replaces it.
@@ -1058,6 +1078,7 @@ class PyRaya(QPlainTextEdit):
             seed=self._seedRegionKind,
             palette=self.palette(),
             onErrorFound=self._reportErrorsFound,
+            style=self._style,
         )
         # Aligning the initial (empty) document records an undo command and
         # marks the document modified; disable undo/redo around it and reset
@@ -1154,8 +1175,104 @@ class PyRaya(QPlainTextEdit):
             new = QColor(resolveTheme(self.palette()).regionTint)
             if self._regionColors[RegionType.RomanUrdu] != new:
                 self._regionColors[RegionType.RomanUrdu] = new
-        self._highlighter.retheme(self.palette())
+        self._highlighter.retheme(self.palette(), self._style)
         self.viewport().update()
+        gutter = self._findGutter()
+        if gutter is not None:
+            gutter.update()
+
+    # ==========================================================================
+    def editorStyle(self) -> EditorStyle:
+        """The active fixed editor style.
+
+        Named ``editorStyle`` rather than ``style`` so it does not collide
+        with ``QWidget.style()``.
+
+        Returns:
+            The current :class:`EditorStyle` member; ``Plain`` by default.
+        """
+        return self._style
+
+    # ==========================================================================
+    def setEditorStyle(self, style: EditorStyle) -> None:
+        """Select the active fixed editor style.
+
+        Styles are fixed at PyRaya design time: only the selection is
+        runtime state. Switching to :attr:`EditorStyle.Notebook` turns on
+        the notebook paper, rules, margin rule and notebook primary ink;
+        :attr:`EditorStyle.Plain` restores the existing simple themed
+        implementation. A no-op call changes nothing. The switch is
+        view-only: it records no undo step, leaves the modified flag and
+        region tags alone, and emits no region signal; the ink-affecting
+        switch re-highlights like a real retheme.
+
+        Args:
+            style: The :class:`EditorStyle` member to activate.
+
+        Raises:
+            TypeError: If ``style`` is not an :class:`EditorStyle` member.
+        """
+        if not isinstance(style, EditorStyle):
+            raise TypeError("style must be an EditorStyle member")
+        if style is self._style:
+            return
+        self._style = style
+        self._highlighter.retheme(self.palette(), self._style)
+        self.viewport().update()
+        gutter = self._findGutter()
+        if gutter is not None:
+            gutter.update()
+
+    # ==========================================================================
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Paint the viewport, preceded by Notebook paper and rules.
+
+        In :attr:`EditorStyle.Plain` this is the base implementation,
+        untouched. In :attr:`EditorStyle.Notebook` the paper (tiled stop
+        texture, or flat page colour when blank/missing) and the 1 px
+        horizontal rule at every visible visual line's baseline paint
+        first, anchored to the document's content offset, and the base
+        paint then draws glyphs, selection and highlighter ink on top.
+
+        Args:
+            event: The paint event.
+        """
+        if self._style is EditorStyle.Notebook:
+            self._paintNotebookDecorations(event.rect())
+        super().paintEvent(event)
+
+    # ==========================================================================
+    def _paintNotebookDecorations(self, rect: QRect) -> None:
+        """Paint the Notebook paper and per-visual-line rules into the viewport.
+
+        Args:
+            rect: The dirty rectangle in viewport coordinates.
+        """
+        tokens = resolveTheme(self.palette())
+        offset = self.contentOffset()
+        painter = QPainter(self.viewport())
+        paintPaper(painter, rect, tokens, QPointF(offset))
+        painter.setPen(QPen(tokens.notebook.rule, 1))
+        block = self.firstVisibleBlock()
+        last = self.document().lastBlock()
+        while block.isValid():
+            top = self.blockBoundingGeometry(block).translated(offset).top()
+            if top > rect.bottom():
+                break
+            layout = block.layout()
+            for index in range(layout.lineCount()):
+                line = layout.lineAt(index)
+                lineTop = top + line.y()
+                if lineTop > rect.bottom():
+                    break
+                if lineTop + line.height() < rect.top():
+                    continue
+                y = int(round(top + line.y() + line.ascent()))
+                painter.drawLine(rect.left(), y, rect.right(), y)
+            if block == last:
+                break
+            block = block.next()
+        painter.end()
 
     # ==========================================================================
     def availableFonts(self) -> list[str]:

@@ -116,6 +116,9 @@ it follows the editor font again. `gutterFont()` returns the effective font
 - Light and dark themes: the document and the suggestion list follow your
   application's palette, recolouring live on a palette change. See
   [Theming](#theming).
+- Fixed editor styles selected by `EditorStyle`: `Plain` (the simple theme,
+  default) or `Notebook` — parchment paper, ruled lines, notebook ink, and
+  an optional margin rule. See [Editor styles](#editor-styles).
 - Word offsets for analysis: `wordRuns(text)` and `editor.wordRuns()`.
   See [Word runs](#word-runs).
 - A line-number gutter on the right edge, in Eastern or Western digits,
@@ -529,6 +532,52 @@ three font buttons — `Arial 12`, `Jalebi Mono 14`, `Calibri 10` — and each
 click calls `setFont` with its font, so the dynamic font path (reflow,
 overlay metrics and placement, gutter) can be exercised live.
 
+## Editor styles
+
+The editor's look is a fixed style chosen from `EditorStyle`:
+
+```python
+from pyraya import EditorStyle
+
+editor.setEditorStyle(EditorStyle.Notebook)  # parchment notebook look
+editor.editorStyle()  # EditorStyle.Notebook
+editor.setEditorStyle(EditorStyle.Plain)  # the simple theme (default)
+```
+
+A style is always active: `Plain` is the default and the existing simple
+themed implementation, unchanged. Styles are defined at PyRaya design time —
+colours, ink, rules, and textures are not configurable at runtime; the only
+choice is which named style to set. The palette's light/dark stop picks the
+matching Notebook palette and texture automatically.
+
+`Notebook` paints the following, light and dark:
+
+| Element | Light | Dark |
+| --- | --- | --- |
+| Page (paper, fallback fill) | `#F5F1E8` | `#1E1B18` |
+| Primary text ink | `#2C2825` | `#EAE4D7` |
+| Horizontal rules | `#DFD8C8` | `#322D28` |
+| Vertical margin rule | `#D97E75` | `#8C4743` |
+
+The paper is a packaged parchment texture tiled across the whole text area
+(viewport and gutter, including the empty space below the last line),
+anchored to the document so it scrolls with the text. A stop without a
+texture falls back to the flat page colour. One 1 px rule sits at each
+visual line's baseline — wrapped lines included — and never below the last
+line. The highlighter's primary ink rule uses the notebook ink; other syntax
+colours keep the stop's values. With the gutter shown, the gutter takes the
+same paper and rules and its 1 px left border becomes the vertical margin
+rule; with the gutter off there is no vertical rule. Overlays and dialogs are
+untouched.
+
+The two methods are named `editorStyle()` and `setEditorStyle(...)` so they do
+not shadow `QWidget.style()` and `QWidget.setStyle(QStyle)`. Switching styles
+is view-only: no undo step, no modified flag, no `regionsChanged`; a no-op
+call changes nothing. The style's primary ink is highlighter content, so an
+ink-affecting switch re-highlights like a theme change; background-only
+palette changes repaint without a document edit. No public colour or texture
+setter exists — the fixed style tables live in `pyraya/theme.py`.
+
 ## Repository layout
 
 ```text
@@ -545,8 +594,12 @@ pyraya/
 │       ├── roman_input.py    # roman-input engine and overlay widgets
 │       ├── proofread_dialog.py # the proofread dialog: two-step phrase correction
 │       ├── proofread_host.py   # the engine-backed proofread host adapter
-│       ├── theme.py          # palette-derived theme tokens
+│       ├── theme.py          # palette-derived theme tokens and EditorStyle
+│       ├── notebook.py       # Notebook paper/texture painting helpers
 │       ├── wrapping.py       # bracket and quote pairs for auto-wrap
+│       ├── parchment-light.jpeg # Notebook paper texture (light stop)
+│       ├── parchment-dark.jpeg  # Notebook paper texture (dark stop)
+│       ├── qamoos.sym        # shipped Urdu dictionary
 │       ├── __init__.py       # public API and the demo entry point
 │       └── py.typed          # typing marker
 ├── tests/
