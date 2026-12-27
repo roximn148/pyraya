@@ -1377,7 +1377,16 @@ class PyRaya(QPlainTextEdit):
         active theme stop's fixed ``currentLineTint``. The update is
         display-only: no document format, revision, undo step, modified
         flag or region signal changes.
+
+        The slot is inert while a whole-document replacement is in flight
+        (``_replacingText``): :meth:`setPlainText` and :meth:`clear` fire
+        ``contentsChanged`` synchronously mid-swap, when the widget cursor is
+        transiently invalid, and re-entering ``setExtraSelections`` in that
+        window corrupts the heap. Both callers re-arm the wash once the
+        replacement finishes.
         """
+        if self._replacingText:
+            return
         cursor = self.textCursor()
         cursor.clearSelection()
         charFormat = QTextCharFormat()
@@ -1610,8 +1619,28 @@ class PyRaya(QPlainTextEdit):
         self._replacingText = True
         super().setPlainText(text)
         self._replacingText = False
+        # The replacement's signals fired inside the guarded window, so the
+        # wash was skipped; re-arm it once on the new document — the stored
+        # cursor copy would otherwise point into the previous text.
+        self._updateCurrentLineHighlight()
         if self.document().characterCount() > 1:
             self.regionsChanged.emit()
+
+    # ==========================================================================
+    def clear(self) -> None:
+        """Remove all document text, guarding the current-line wash.
+
+        ``QPlainTextEdit::clear`` does not route through :meth:`setPlainText`,
+        so it would otherwise leave ``_replacingText`` unset while its
+        ``contentsChanged`` fires mid-clear — the same reentrant window the
+        guard closes for :meth:`setPlainText`. The wash is re-armed once the
+        document is empty. No ``regionsChanged`` is emitted: an empty document
+        resolves entirely to the seed, matching the empty-replacement case.
+        """
+        self._replacingText = True
+        super().clear()
+        self._replacingText = False
+        self._updateCurrentLineHighlight()
 
     # ==========================================================================
     def undo(self) -> None:

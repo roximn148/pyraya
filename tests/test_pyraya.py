@@ -7,7 +7,7 @@ Runs headless via the offscreen Qt platform so no window is opened.
 """
 
 import os
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from typing import cast
 
 import pytest
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QTextEdit,
 )
 
 from pyraya import (
@@ -1287,6 +1288,72 @@ def testCurrentLineHighlightIsAFullWidthExtraSelection(app: QApplication) -> Non
     selections = widget.extraSelections()
     assert len(selections) == 1
     assert cast(QTextCursor, selections[0].cursor).position() == 12
+
+
+# ******************************************************************************
+class _WashSpy(PyRaya):
+    """A :class:`PyRaya` recording the ``_replacingText`` state at every write.
+
+    Each ``setExtraSelections`` call appends the guard's value, so a test can
+    assert the current-line wash never writes while a document replacement is
+    in flight. ``clear()`` bypasses the ``setPlainText`` override, so its own
+    guard has to arm ``_replacingText`` for the same protection to apply.
+    """
+
+    def __init__(self) -> None:
+        self._wash_writes: list[bool] = []
+        super().__init__()
+        self.setSpellCheckEnabled(False)
+
+    def setExtraSelections(self, selections: Sequence[QTextEdit.ExtraSelection], /) -> None:
+        self._wash_writes.append(self._replacingText)
+        super().setExtraSelections(selections)
+
+
+# ******************************************************************************
+def testCurrentLineWashSkipsTheReplacementWindow(app: QApplication) -> None:
+    """The wash never writes an extra selection while the document is replaced.
+
+    Regression pin for the a21 heap corruption: the wash slot was connected to
+    ``contentsChanged`` / ``cursorPositionChanged`` without the ``_replacingText``
+    guard :meth:`PyRaya._syncOverlay` carries, so during ``setPlainText`` it
+    re-entered ``setExtraSelections`` while the widget cursor was transiently
+    invalid. Both replacement paths are pinned — ``setPlainText`` (through the
+    override) and ``clear()`` (which bypasses the override, so its guard must
+    arm separately).
+    """
+    widget = _WashSpy()
+    # setPlainText: no write may carry the replacement guard set.
+    widget.setPlainText("first line")
+    widget._wash_writes.clear()
+    widget.setPlainText("second line, longer than the first")
+    assert all(state is False for state in widget._wash_writes), widget._wash_writes
+    # clear(): with the guard plus a re-arm, the only write is the re-arm after
+    # the cleared document; unguarded, clear()'s document signals rebuild the
+    # wash in-window (two writes) instead.
+    widget._wash_writes.clear()
+    widget.clear()
+    assert len(widget._wash_writes) == 1, widget._wash_writes
+
+
+# ******************************************************************************
+def testCurrentLineWashRearmsAfterReplacement(app: QApplication) -> None:
+    """After a replacement the wash re-arms on the new document, not the old caret."""
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setPlainText("the old document has plenty of text in it")
+    cursor = widget.textCursor()
+    cursor.setPosition(30)
+    widget.setTextCursor(cursor)
+    QCoreApplication.processEvents()
+    widget.setPlainText("new")
+    QCoreApplication.processEvents()
+    selections = widget.extraSelections()
+    assert len(selections) == 1
+    wash_cursor = cast(QTextCursor, selections[0].cursor)
+    # Re-armed at the new document's start, not the stale position 30 (which is
+    # past the end of the three-character replacement).
+    assert wash_cursor.position() == 0
 
 
 # ******************************************************************************

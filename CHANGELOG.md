@@ -11,6 +11,14 @@ into this release version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Current-line highlight heap corruption during document replacement: the
+  wash slot now skips the replacement window (the `_replacingText` guard
+  `_syncOverlay` already carries), and `setPlainText` / `clear` re-arm it
+  once the new document settles. `clear` is overridden to arm the guard
+  itself, since `QPlainTextEdit::clear` bypasses `setPlainText`.
+
 ## [0.1.0a21] - 2026-12-28
 
 ### Added
