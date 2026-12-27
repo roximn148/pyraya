@@ -185,8 +185,10 @@ class GutterArea(QWidget):
             # Map the viewport's pixel grid onto this widget's own: the
             # baseline comes from the same helper the viewport uses and
             # is shifted by the actual viewport origin in gutter-local
-            # coordinates, never by an assumed offset.
-            viewportOrigin = editor.viewport().mapTo(self, QPoint(0, 0)).y()
+            # coordinates, never by an assumed offset. Both widgets are
+            # children of the editor, so the mapping goes through the
+            # shared ancestor (QWidget.mapTo maps to ancestors only).
+            viewportOrigin = self.mapFrom(editor, editor.viewport().mapTo(editor, QPoint(0, 0))).y()
             for block, _top, _height in visible:
                 layout = block.layout()
                 for index in range(layout.lineCount()):

@@ -139,7 +139,7 @@ def _baseline_y(widget: PyRaya, block: object, line: object) -> int:
 # ******************************************************************************
 def _gutter_baseline_y(widget: PyRaya, gutter: GutterArea, block: object, line: object) -> int:
     """The gutter-local row of a layout line's baseline (mapped via geometry)."""
-    viewport_origin = widget.viewport().mapTo(gutter, QPoint(0, 0)).y()
+    viewport_origin = gutter.mapFrom(widget, widget.viewport().mapTo(widget, QPoint(0, 0))).y()
     return _baseline_y(widget, block, line) + viewport_origin
 
 
