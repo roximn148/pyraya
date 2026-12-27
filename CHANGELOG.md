@@ -11,6 +11,8 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a22] - 2026-12-28
+
 ### Fixed
 
 - Current-line highlight heap corruption during document replacement: the
