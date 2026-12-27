@@ -29,8 +29,8 @@ into this release version.
   `regionsChanged`) and independent of `setRegionColor`, palette changes,
   and editor styles.
 - The demo application cycles through the fixed editor styles with
-  `Ctrl+T` (`Plain` → `Notebook` → `Plain`) and toggles the region
-  background wash with `Ctrl+W`.
+  `Ctrl+T` (`Plain` → `Notebook` → `Plain`), toggles the region background
+  wash with `Ctrl+W`, and toggles word wrap with `F6`.
 
 ### Fixed
 

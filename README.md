@@ -561,8 +561,8 @@ three font buttons — `Arial 12`, `Jalebi Mono 14`, `Calibri 10` — and each
 click calls `setFont` with its font, so the dynamic font path (reflow,
 overlay metrics and placement, gutter) can be exercised live. `Ctrl+L`
 toggles the gutter, `Ctrl+T` cycles through the editor styles
-(`Plain` → `Notebook` → `Plain`), and `Ctrl+W` toggles the region
-background wash.
+(`Plain` → `Notebook` → `Plain`), `Ctrl+W` toggles the region background
+wash, and `F6` toggles word wrap.
 
 ## Editor styles
 

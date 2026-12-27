@@ -1304,3 +1304,20 @@ def testDemoWShortcutTogglesRegionWash(app: QApplication) -> None:
     assert editor.isRegionWashEnabled() is False
     shortcuts[0].activated.emit()
     assert editor.isRegionWashEnabled() is True
+
+
+# ******************************************************************************
+def testDemoF6ShortcutTogglesWordWrap(app: QApplication) -> None:
+    """F6 toggles the demo window's line-wrap mode."""
+    _window, editor = _buildDemoWindow(app)
+    shortcuts = [
+        shortcut
+        for shortcut in editor.findChildren(QShortcut)
+        if shortcut.key() == QKeySequence("F6")
+    ]
+    assert len(shortcuts) == 1
+    assert editor.lineWrapMode() is QPlainTextEdit.LineWrapMode.WidgetWidth
+    shortcuts[0].activated.emit()
+    assert editor.lineWrapMode() is QPlainTextEdit.LineWrapMode.NoWrap
+    shortcuts[0].activated.emit()
+    assert editor.lineWrapMode() is QPlainTextEdit.LineWrapMode.WidgetWidth

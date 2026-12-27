@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
+    QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -147,8 +148,8 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
     The window also carries the demo shortcuts: Ctrl+D toggles the light and
     dark palettes (the widget's document and overlay colours follow the
     effective palette), Ctrl+L toggles the line-number gutter, Ctrl+T cycles
-    through the fixed editor styles, and Ctrl+W toggles the region
-    background wash.
+    through the fixed editor styles, Ctrl+W toggles the region background
+    wash, and F6 toggles word wrap (``WidgetWidth`` <-> ``NoWrap``).
 
     Args:
         app: The running :class:`QApplication`; the theme toggle swaps its
@@ -189,6 +190,15 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
         editor.setRegionWashEnabled(not editor.isRegionWashEnabled())
 
     washToggle.activated.connect(_toggleWash)
+    wrapToggle = QShortcut(QKeySequence("F6"), editor)
+
+    def _toggleWrap() -> None:
+        modes = QPlainTextEdit.LineWrapMode
+        editor.setLineWrapMode(
+            modes.NoWrap if editor.lineWrapMode() is modes.WidgetWidth else modes.WidgetWidth
+        )
+
+    wrapToggle.activated.connect(_toggleWrap)
 
     def _fontButton(family: str, size: int) -> QPushButton:
         button = QPushButton(f"{family} {size}")
@@ -220,7 +230,8 @@ def main() -> None:
     toggles the light and dark palettes: the widget's document and overlay
     colours follow the effective palette, so the toggle repaints them live.
     Ctrl+L toggles the line-number gutter; Ctrl+T cycles through the fixed
-    editor styles; Ctrl+W toggles the region background wash.
+    editor styles; Ctrl+W toggles the region background wash; F6 toggles
+    word wrap.
     """
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
