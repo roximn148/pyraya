@@ -29,7 +29,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication
 
 import pyraya
-from pyraya import EditorStyle, GutterArea, PyRaya, PyRayaHighlighter
+from pyraya import EditorStyle, GutterArea, PyRaya, PyRayaHighlighter, RegionType
 from pyraya.theme import DarkStop, LightStop
 
 
@@ -523,6 +523,35 @@ def testStyleSwitchIsViewOnlyAndNoOpDoesNothing(app: QApplication) -> None:
     assert document.availableUndoSteps() == 0
     assert not document.isModified()
     assert not fired
+
+
+# ******************************************************************************
+def testRegionWashOffSurvivesStyleSwitchAndReturns(app: QApplication) -> None:
+    """A style re-highlight while the wash is off paints no backgrounds;
+    enabling it afterwards restores the current tint."""
+    widget = PyRaya()
+    widget.setPlainText("کلام")
+    widget.setRegionWashEnabled(False)
+    widget.setEditorStyle(EditorStyle.Notebook)
+    block = widget.document().begin()
+    while block.isValid():
+        for r in block.layout().formats():
+            rformat = cast(QTextCharFormat, r.format)
+            assert not rformat.hasProperty(QTextCharFormat.Property.BackgroundBrush)
+        block = block.next()
+
+    widget.setRegionWashEnabled(True)
+    tint = widget.regionColors()[RegionType.RomanUrdu]
+    block = widget.document().begin()
+    found = False
+    while block.isValid():
+        for r in block.layout().formats():
+            rformat = cast(QTextCharFormat, r.format)
+            if rformat.hasProperty(QTextCharFormat.Property.BackgroundBrush):
+                found = True
+                assert rformat.background().color() == tint
+        block = block.next()
+    assert found
 
 
 # ******************************************************************************

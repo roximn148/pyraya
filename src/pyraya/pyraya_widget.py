@@ -487,6 +487,7 @@ class PyRayaHighlighter(QSyntaxHighlighter):
         self._onErrorFound = onErrorFound
         self._style = style
         self._spellCheckEnabled = True
+        self._regionWashEnabled = True
         self._regionColors: dict[RegionType, QColor] = (
             {kind: QColor(color) for kind, color in RegionColors.items()}
             if colors is None
@@ -682,7 +683,11 @@ class PyRayaHighlighter(QSyntaxHighlighter):
             fragment = it.fragment()
             start = fragment.position() - base
             end = min(start + fragment.length(), limit)
-            tint = self._regionColors.get(resolveRegionKind(fragment.charFormat(), self._seed))
+            tint = (
+                self._regionColors.get(resolveRegionKind(fragment.charFormat(), self._seed))
+                if self._regionWashEnabled
+                else None
+            )
             for runStart, runLength, runFormat in self._uniformRuns(max(start, 0), end):
                 if tint is None:
                     runFormat.clearProperty(QTextCharFormat.Property.BackgroundBrush)
@@ -712,6 +717,111 @@ class PyRayaHighlighter(QSyntaxHighlighter):
     def isSpellCheckEnabled(self) -> bool:
         """Whether the spell-check underline is active."""
         return self._spellCheckEnabled
+
+    # ==========================================================================
+    def setRegionWashEnabled(self, enabled: bool) -> None:
+        """Enable or disable painting the region background wash.
+
+        The wash is display-only and on by default. Disabling clears every
+        layout ``BackgroundBrush`` while preserving foreground inks,
+        underlines and all other layout properties; enabling repaints the
+        current per-kind tints. The rewrite is revision-free and records
+        no undo step (the stored region tags are untouched).
+
+        Args:
+            enabled: Whether region backgrounds are painted.
+        """
+        if self._regionWashEnabled == enabled:
+            return
+        self._regionWashEnabled = enabled
+        self._repaintRegionWashLayouts()
+
+    # ==========================================================================
+    def isRegionWashEnabled(self) -> bool:
+        """Whether the region background wash is painted."""
+        return self._regionWashEnabled
+
+    # ==========================================================================
+    def _repaintRegionWashLayouts(self) -> None:
+        """Rewrite layout backgrounds to match the current wash state.
+
+        Each block's current layout format ranges are split at the
+        document-format region runs, and each piece's background is set
+        to its kind's current tint (wash on) or cleared (wash off) while
+        every other layout property is preserved. A direct
+        ``QTextLayout.setFormats`` write is display-only: no document
+        revision change, no undo command and no signals.
+        """
+        document = self.document()
+        block = document.firstBlock()
+        while block.isValid():
+            self._rewriteBlockWash(block)
+            block = block.next()
+
+    # ==========================================================================
+    def _rewriteBlockWash(self, block: QTextBlock) -> None:
+        """Rewrite one block's layout background brushes in place."""
+        layout = block.layout()
+        existing = layout.formats()
+        if not existing:
+            return
+        base = block.position()
+        limit = len(block.text())
+        regionRuns: list[tuple[int, int, RegionType]] = []
+        for it in cast("Iterable[QTextBlock.iterator]", block):
+            fragment = it.fragment()
+            start = max(fragment.position() - base, 0)
+            end = min(start + fragment.length(), limit)
+            if start < end:
+                regionRuns.append(
+                    (
+                        start,
+                        end,
+                        resolveRegionKind(fragment.charFormat(), self._seed),
+                    )
+                )
+        rebuilt: list[QTextLayout.FormatRange] = []
+        for r in existing:
+            rStart = cast(int, r.start)
+            rEnd = rStart + cast(int, r.length)
+            rFormat = cast(QTextCharFormat, r.format)
+            matched = False
+            for regStart, regEnd, kind in regionRuns:
+                start = max(rStart, regStart)
+                end = min(rEnd, regEnd)
+                if start >= end:
+                    continue
+                matched = True
+                replacement = QTextCharFormat(rFormat)
+                tint = self._regionColors.get(kind) if self._regionWashEnabled else None
+                if tint is None:
+                    replacement.clearProperty(QTextCharFormat.Property.BackgroundBrush)
+                else:
+                    replacement.setBackground(QBrush(tint))
+                rebuilt.append(self._copyFormatRange(r, start, end - start, replacement))
+            if not matched:
+                replacement = QTextCharFormat(rFormat)
+                if not self._regionWashEnabled:
+                    replacement.clearProperty(QTextCharFormat.Property.BackgroundBrush)
+                rebuilt.append(self._copyFormatRange(r, rStart, rEnd - rStart, replacement))
+        layout.setFormats(rebuilt)
+
+    # ==========================================================================
+    @staticmethod
+    def _copyFormatRange(
+        r: QTextLayout.FormatRange, start: int, length: int, fmt: QTextCharFormat
+    ) -> QTextLayout.FormatRange:  # noqa: E501
+        """Copy a format range with a new start, length and format.
+
+        The range wrapper borrows its C++ object, so values are copied out
+        while the wrapper lives. The bundled stubs declare the attributes
+        as ``...``, so the assignments carry a local suppression.
+        """
+        copy = QTextLayout.FormatRange()
+        copy.start = start  # pyrefly: ignore [bad-assignment]
+        copy.length = length  # pyrefly: ignore [bad-assignment]
+        copy.format = fmt  # pyrefly: ignore [bad-assignment]
+        return copy
 
     # ==========================================================================
     def _underlineUnknownWords(self, block: str) -> None:
@@ -892,6 +1002,11 @@ class PyRaya(QPlainTextEdit):
     #: the new value. A repeated :meth:`setSpellCheckEnabled` call emits
     #: nothing.
     spellCheckChanged = Signal(bool)
+
+    #: Emitted when the region background wash switch actually changes,
+    #: with the new value. A repeated :meth:`setRegionWashEnabled` call
+    #: emits nothing.
+    regionWashChanged = Signal(bool)
 
     #: Emitted when this widget's dictionary is replaced
     #: (:meth:`setLocalDictionary`) or learns a word, carrying the
@@ -1979,6 +2094,32 @@ class PyRaya(QPlainTextEdit):
     def isSpellCheckEnabled(self) -> bool:
         """Whether the spell-check underline is active."""
         return self._highlighter.isSpellCheckEnabled()
+
+    # ==========================================================================
+    def setRegionWashEnabled(self, enabled: bool) -> None:
+        """Enable or disable painting the region background wash.
+
+        On by default and independent of :meth:`setSpellCheckEnabled` and
+        the palette: turning it off clears the layout backgrounds without
+        touching stored region tags or foreground inks, while
+        :meth:`setRegionColor` and palette changes still keep the current
+        tint ready to show when the wash is enabled again. The switch is
+        view-only — no undo step, modified flag, revision bump or
+        ``regionsChanged``.
+
+        Args:
+            enabled: Whether region backgrounds are painted.
+        """
+        if self._highlighter.isRegionWashEnabled() == enabled:
+            return
+        self._highlighter.setRegionWashEnabled(enabled)
+        self.viewport().update()
+        self.regionWashChanged.emit(enabled)
+
+    # ==========================================================================
+    def isRegionWashEnabled(self) -> bool:
+        """Whether the region background wash is painted."""
+        return self._highlighter.isRegionWashEnabled()
 
     # ==========================================================================
     def _reportErrorsFound(self) -> None:

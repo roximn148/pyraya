@@ -3,7 +3,8 @@
 # ******************************************************************************
 """Tests for the widget's public state-change signals.
 
-``assistModeChanged``, ``spellCheckChanged`` and ``dictionaryChanged`` tell a
+``assistModeChanged``, ``spellCheckChanged``, ``regionWashChanged`` and
+``dictionaryChanged`` tell a
 host about *this* widget's own state changes — the dictionary is
 process-wide, but notifying other instances is the host's job. Every
 signal fires on an actual change only: a call that leaves the state as it
@@ -227,6 +228,30 @@ def testSpellCheckChangedSilentOnUnchangedSetter(app: QApplication) -> None:
     widget.setSpellCheckEnabled(True)
     widget.setSpellCheckEnabled(False)
     widget.setSpellCheckEnabled(False)
+    assert events == [False]
+
+
+# ******************************************************************************
+def testRegionWashChangedFiresOnFlip(app: QApplication) -> None:
+    """Each region-wash switch flip emits its new value once."""
+    widget = PyRaya()
+    events: list[Any] = []
+    widget.regionWashChanged.connect(events.append)
+    widget.setRegionWashEnabled(False)
+    assert events == [False]
+    widget.setRegionWashEnabled(True)
+    assert events == [False, True]
+
+
+# ******************************************************************************
+def testRegionWashChangedSilentOnUnchangedSetter(app: QApplication) -> None:
+    """A region-wash switch call that changes nothing emits nothing."""
+    widget = PyRaya()
+    events: list[Any] = []
+    widget.regionWashChanged.connect(events.append)
+    widget.setRegionWashEnabled(True)
+    widget.setRegionWashEnabled(False)
+    widget.setRegionWashEnabled(False)
     assert events == [False]
 
 

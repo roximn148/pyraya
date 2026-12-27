@@ -97,7 +97,8 @@ it follows the editor font again. `gutterFont()` returns the effective font
   global locale; PyRaya does not set or modify it.
 - Spaces and tabs drawn as visible marks.
 - Spans tagged Native or Roman Urdu; Roman-Urdu text gets a faint
-  tint, Native text carries no tint. See [Regions](#regions).
+  tint, Native text carries no tint. The wash can be turned off without
+  affecting the regions. See [Regions](#regions).
 - Typed Latin marks and digits land in their Urdu forms inside a
   Roman-Urdu span; digits commit a roman-input word like punctuation.
   See [Character substitution](#character-substitution).
@@ -153,6 +154,22 @@ method that changes regions emits `regionsChanged` once when it finishes.
 read-only. `setRegionColor(kind, color)` recolors one kind's tint, inside
 this widget only — it touches no document state and repaints the tint
 immediately.
+
+The region background wash has its own view-only switch, on by default:
+
+```python
+editor.setRegionWashEnabled(False)  # stop painting region backgrounds
+editor.isRegionWashEnabled()  # False
+editor.setRegionWashEnabled(True)  # paint the current tints again
+```
+
+Turning the wash off clears the painted backgrounds while keeping text
+colours, selection, spell-check underlines, and stored region tags intact —
+regions still exist and behave as before, they are simply not tinted.
+`setRegionColor` and palette changes still update the stored tint while the
+wash is off, and enabling it again reveals that current colour. Toggling
+never records an undo step, marks the document modified, bumps its revision,
+or emits `regionsChanged`.
 
 ## Character substitution
 
@@ -454,6 +471,7 @@ without polling: `assistModeChanged(bool)` whenever assist mode actually
 flips — the setter, `Ctrl+Space`, `Ctrl+Esc`, the double `Esc`, and
 re-enabling roman input, which resets the mode to on —
 `spellCheckChanged(bool)` when the underline switch flips,
+`regionWashChanged(bool)` when the region background wash switch flips,
 `dictionaryChanged(vocabulary)` when `setLocalDictionary` installs a
 dictionary or a learned word changes the shared one, carrying the Vocabulary
 now in effect, and `hasErrorsChanged(bool)` when the `hasErrors` property
@@ -467,6 +485,7 @@ that emitted it: a host running several editors forwards
 ```python
 editor.assistModeChanged.connect(assistAction.setChecked)
 editor.spellCheckChanged.connect(spellAction.setChecked)
+editor.regionWashChanged.connect(washAction.setChecked)
 editor.hasErrorsChanged.connect(proofreadAction.setEnabled)
 editor.dictionaryChanged.connect(lambda vocabulary: vocabulary.save("dictionary.sym"))
 ```
@@ -522,9 +541,10 @@ palette's own `Base` at paint time, so the opaque panel matches the document
 it floats over under either theme.
 
 `setRegionColor(kind, color)` pins that kind's tint: a later palette change
-no longer repoints it. Host-installed highlighter rules (`setRules`,
-`addRule`) survive a theme change; only the default rules follow the new
-stop.
+no longer repoints it. The region wash switch never pins it: with the wash
+off, a palette change still updates the stored tint shown when the wash is
+re-enabled. Host-installed highlighter rules (`setRules`, `addRule`) survive
+a theme change; only the default rules follow the new stop.
 
 The demo app uses the Fusion style and toggles between the light and dark
 palettes with `Ctrl+D`. Its window stacks the editor above a bottom row of

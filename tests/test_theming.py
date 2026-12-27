@@ -81,6 +81,31 @@ def _layoutForegrounds(widget: PyRaya) -> list[tuple[int, int, QColor | None]]:
 
 
 # ******************************************************************************
+def _layoutBackgrounds(widget: PyRaya) -> list[tuple[int, int, QColor | None]]:
+    """Per-character layout background colors as ``(start, end, bg)`` ranges."""
+    ranges: list[tuple[int, int, QColor | None]] = []
+    block = widget.document().begin()
+    while block.isValid():
+        base = block.position()
+        for r in block.layout().formats():
+            rformat = cast(QTextCharFormat, r.format)
+            bg = (
+                rformat.background().color()
+                if rformat.hasProperty(QTextCharFormat.Property.BackgroundBrush)
+                else None
+            )
+            ranges.append(
+                (
+                    base + cast(int, r.start),
+                    base + cast(int, r.start) + cast(int, r.length),
+                    bg,
+                )
+            )
+        block = block.next()
+    return ranges
+
+
+# ******************************************************************************
 def _underlinedColor(widget: PyRaya) -> list[tuple[int, int, QColor]]:
     """Underlined runs of the document layout as ``(start, end, color)``.
 
@@ -157,6 +182,40 @@ def testPinnedRegionColorSurvivesAPaletteChange(app: QApplication) -> None:
             if rformat.hasProperty(QTextCharFormat.Property.BackgroundBrush):
                 assert rformat.background().color() == pinned
         block = block.next()
+
+
+# ******************************************************************************
+def testRegionWashOffPersistsAcrossPaletteChangeAndEnableShowsDarkTint(
+    app: QApplication,
+) -> None:
+    """A palette change while the wash is off stores the new stop tint but
+    paints nothing; enabling reveals that current dark tint."""
+    widget = PyRaya()
+    widget.setPlainText("کلام")
+    widget.setRegionWashEnabled(False)
+    widget.setPalette(_darkPalette())
+    app.processEvents()
+    assert widget.regionColors()[RegionType.RomanUrdu] == DarkStop.regionTint
+    assert all(bg is None for _, _, bg in _layoutBackgrounds(widget))
+
+    widget.setRegionWashEnabled(True)
+    backgrounds = _layoutBackgrounds(widget)
+    assert backgrounds and all(bg == DarkStop.regionTint for _, _, bg in backgrounds)
+    assert widget.document().availableUndoSteps() == 0
+
+
+# ******************************************************************************
+def testRegionWashSwitchDoesNotPinTheTint(app: QApplication) -> None:
+    """Toggling the wash never pins the tint against a later palette change."""
+    widget = PyRaya()
+    widget.setPlainText("کلام")
+    widget.setRegionWashEnabled(False)
+    widget.setRegionWashEnabled(True)
+    widget.setPalette(_darkPalette())
+    app.processEvents()
+    assert widget.regionColors()[RegionType.RomanUrdu] == DarkStop.regionTint
+    backgrounds = _layoutBackgrounds(widget)
+    assert backgrounds and all(bg == DarkStop.regionTint for _, _, bg in backgrounds)
 
 
 # ******************************************************************************

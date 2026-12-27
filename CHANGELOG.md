@@ -13,6 +13,14 @@ into this release version.
 
 ### Added
 
+- Region background wash on/off switch: `setRegionWashEnabled(bool)` /
+  `isRegionWashEnabled()` (on by default) and the change-only
+  `regionWashChanged(bool)` signal. Turning the wash off clears the painted
+  region backgrounds while preserving foreground inks, underlines, and all
+  stored region tags; turning it on repaints the current tints. The switch
+  is view-only (no undo step, modified flag, revision bump, or
+  `regionsChanged`) and independent of `setRegionColor`, palette changes,
+  and editor styles.
 - The demo application cycles through the fixed editor styles with
   `Ctrl+T` (`Plain` → `Notebook` → `Plain`).
 

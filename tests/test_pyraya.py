@@ -597,6 +597,110 @@ def testSetRegionColorRehighlightsTheTint(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testRegionWashIsOnByDefaultAndOffClearsTheWash(app: QApplication) -> None:
+    """The region wash is on by default; off clears backgrounds, not ink.
+
+    Region identity lives in the stored tags, so turning the wash off is
+    paint-only: every layout background disappears while the foreground
+    inks stay exactly as they were. Turning it back on restores the
+    current tint.
+    """
+    widget = PyRaya()
+    widget.setPlainText("ab\nعربي")
+    assert widget.isRegionWashEnabled() is True
+    before = _layoutColorRanges(widget)
+    assert before and all(bg is not None for _, _, _, bg in before)
+
+    widget.setRegionWashEnabled(False)
+    assert widget.isRegionWashEnabled() is False
+    off = _layoutColorRanges(widget)
+    assert off and all(bg is None for _, _, _, bg in off)
+    assert [(s, e, fg) for s, e, fg, _ in off] == [(s, e, fg) for s, e, fg, _ in before]
+
+    widget.setRegionWashEnabled(True)
+    tint = widget.regionColors()[RegionType.RomanUrdu]
+    on = _layoutColorRanges(widget)
+    assert on and all(bg == tint for _, _, _, bg in on)
+    assert [(s, e, fg) for s, e, fg, _ in on] == [(s, e, fg) for s, e, fg, _ in before]
+
+
+# ******************************************************************************
+def testRegionWashReturnsOnlyForTintedKindsAfterToggle(app: QApplication) -> None:
+    """Enabling the wash clears Native stretches and tints RomanUrdu ones."""
+    widget = PyRaya()
+    widget.setPlainText("کلام")
+    widget.setRegionType(RegionType.Native, 0, 2)
+    widget.setRegionWashEnabled(False)
+    widget.setRegionWashEnabled(True)
+    tint = widget.regionColors()[RegionType.RomanUrdu]
+    covered: dict[int, QColor | None] = {}
+    for start, end, _, bg in _layoutColorRanges(widget):
+        for position in range(start, end):
+            covered[position] = bg
+    assert covered == {0: None, 1: None, 2: tint, 3: tint}
+
+
+# ******************************************************************************
+def testRegionWashToggleIsViewOnly(app: QApplication) -> None:
+    """Toggling the wash changes no document state and emits no region signal."""
+    widget = PyRaya()
+    widget.setPlainText("عربي")
+    revision = widget.document().revision()
+    undoSteps = widget.document().availableUndoSteps()
+    modified = widget.document().isModified()
+    fired: list[int] = []
+    widget.regionsChanged.connect(lambda: fired.append(1))
+
+    widget.setRegionWashEnabled(False)
+    assert widget.document().revision() == revision
+    assert widget.document().availableUndoSteps() == undoSteps
+    assert widget.document().isModified() is modified
+    assert fired == []
+
+    widget.setRegionWashEnabled(True)
+    assert widget.document().revision() == revision
+    assert widget.document().availableUndoSteps() == undoSteps
+    assert widget.document().isModified() is modified
+    assert fired == []
+
+
+# ******************************************************************************
+def testRegionWashOffPersistsThroughRehighlight(app: QApplication) -> None:
+    """A re-highlight while the wash is off does not repaint backgrounds."""
+    widget = PyRaya()
+    widget.setPlainText("abc")
+    widget.setRegionWashEnabled(False)
+    widget.setPlainText("xyz")
+    assert widget.isRegionWashEnabled() is False
+    assert all(bg is None for _, _, _, bg in _layoutColorRanges(widget))
+    widget.highlighter.rehighlight()
+    assert all(bg is None for _, _, _, bg in _layoutColorRanges(widget))
+
+
+# ******************************************************************************
+def testSetRegionColorWhileWashOffDoesNotPaintUntilEnabled(app: QApplication) -> None:
+    """setRegionColor updates the stored tint while off, but paints nothing."""
+    widget = PyRaya()
+    widget.setPlainText("عربي")
+    widget.setRegionWashEnabled(False)
+    pinned = QColor("#34D399")
+    assert widget.setRegionColor(RegionType.RomanUrdu, pinned) is True
+    assert widget.regionColors()[RegionType.RomanUrdu] == pinned
+    assert all(bg is None for _, _, _, bg in _layoutColorRanges(widget))
+
+    revision = widget.document().revision()
+    later = QColor("#112233")
+    assert widget.setRegionColor(RegionType.RomanUrdu, later) is True
+    assert widget.regionColors()[RegionType.RomanUrdu] == later
+    assert widget.document().revision() == revision
+    assert all(bg is None for _, _, _, bg in _layoutColorRanges(widget))
+
+    widget.setRegionWashEnabled(True)
+    ranges = _layoutColorRanges(widget)
+    assert ranges and all(bg == later for _, _, _, bg in ranges)
+
+
+# ******************************************************************************
 def testRegionsChangedSignal(app: QApplication) -> None:
     """regionsChanged emits when a region write is made or cleared."""
     widget = PyRaya()
