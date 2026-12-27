@@ -146,8 +146,9 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
 
     The window also carries the demo shortcuts: Ctrl+D toggles the light and
     dark palettes (the widget's document and overlay colours follow the
-    effective palette), Ctrl+L toggles the line-number gutter, and Ctrl+T
-    cycles through the fixed editor styles.
+    effective palette), Ctrl+L toggles the line-number gutter, Ctrl+T cycles
+    through the fixed editor styles, and Ctrl+W toggles the region
+    background wash.
 
     Args:
         app: The running :class:`QApplication`; the theme toggle swaps its
@@ -182,6 +183,12 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
         editor.setEditorStyle(styles[(styles.index(editor.editorStyle()) + 1) % len(styles)])
 
     styleCycle.activated.connect(_cycleStyle)
+    washToggle = QShortcut(QKeySequence("Ctrl+W"), editor)
+
+    def _toggleWash() -> None:
+        editor.setRegionWashEnabled(not editor.isRegionWashEnabled())
+
+    washToggle.activated.connect(_toggleWash)
 
     def _fontButton(family: str, size: int) -> QPushButton:
         button = QPushButton(f"{family} {size}")
@@ -213,7 +220,7 @@ def main() -> None:
     toggles the light and dark palettes: the widget's document and overlay
     colours follow the effective palette, so the toggle repaints them live.
     Ctrl+L toggles the line-number gutter; Ctrl+T cycles through the fixed
-    editor styles.
+    editor styles; Ctrl+W toggles the region background wash.
     """
     app = QApplication(sys.argv)
     app.setStyle("Fusion")

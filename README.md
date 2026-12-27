@@ -169,7 +169,8 @@ regions still exist and behave as before, they are simply not tinted.
 `setRegionColor` and palette changes still update the stored tint while the
 wash is off, and enabling it again reveals that current colour. Toggling
 never records an undo step, marks the document modified, bumps its revision,
-or emits `regionsChanged`.
+or emits `regionsChanged`. The demo application toggles the wash with
+`Ctrl+W`.
 
 ## Character substitution
 
@@ -551,8 +552,9 @@ palettes with `Ctrl+D`. Its window stacks the editor above a bottom row of
 three font buttons — `Arial 12`, `Jalebi Mono 14`, `Calibri 10` — and each
 click calls `setFont` with its font, so the dynamic font path (reflow,
 overlay metrics and placement, gutter) can be exercised live. `Ctrl+L`
-toggles the gutter, and `Ctrl+T` cycles through the editor styles
-(`Plain` → `Notebook` → `Plain`).
+toggles the gutter, `Ctrl+T` cycles through the editor styles
+(`Plain` → `Notebook` → `Plain`), and `Ctrl+W` toggles the region
+background wash.
 
 ## Editor styles
 

@@ -1248,3 +1248,20 @@ def testDemoStyleShortcutCyclesThroughStyles(app: QApplication) -> None:
     assert editor.editorStyle() is EditorStyle.Notebook
     shortcuts[0].activated.emit()
     assert editor.editorStyle() is EditorStyle.Plain
+
+
+# ******************************************************************************
+def testDemoWShortcutTogglesRegionWash(app: QApplication) -> None:
+    """Ctrl+W toggles the demo window's region background wash."""
+    _window, editor = _buildDemoWindow(app)
+    shortcuts = [
+        shortcut
+        for shortcut in editor.findChildren(QShortcut)
+        if shortcut.key() == QKeySequence("Ctrl+W")
+    ]
+    assert len(shortcuts) == 1
+    assert editor.isRegionWashEnabled() is True
+    shortcuts[0].activated.emit()
+    assert editor.isRegionWashEnabled() is False
+    shortcuts[0].activated.emit()
+    assert editor.isRegionWashEnabled() is True
