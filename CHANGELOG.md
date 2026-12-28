@@ -11,6 +11,16 @@ into this release version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Whole-document replacement (`setPlainText` / `clear`) now dismisses an active
+  or view-suspended roman-input overlay, drops its cached anchor/word state,
+  resets the overlay's line-edit text and suggestion rows, and returns focus to
+  the editor. Previously the `_replacingText` guard swallowed the replacement
+  signals and left the stale overlay visible with focus in `RomanLineEdit`;
+  typing and committing could then write the old word into the new document at
+  the previous offsets.
+
 ## [0.1.0a23] - 2026-12-28
 
 ### Added

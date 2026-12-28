@@ -1608,7 +1608,9 @@ class PyRaya(QPlainTextEdit):
         The replacement text carries no region tags: all of it resolves to
         the widget's :meth:`seedRegionKind` seed (no stored property, so
         the resolved kinds are re-derived from the seed alone), and
-        ``regionsChanged`` is emitted for a non-empty replacement.
+        ``regionsChanged`` is emitted for a non-empty replacement. An active
+        or view-suspended roman-input overlay is dismissed and its cached
+        anchor/word state dropped, with focus returned to the document.
 
         Args:
             text: The new document text.
@@ -1624,6 +1626,13 @@ class PyRaya(QPlainTextEdit):
         # wash was skipped; re-arm it once on the new document — the stored
         # cursor copy would otherwise point into the previous text.
         self._updateCurrentLineHighlight()
+        # A whole-document replacement invalidates every overlay anchor and
+        # word offset: dismiss an open overlay (which also returns focus from
+        # RomanLineEdit to the document) and drop any view suspension, or the
+        # stale overlay would survive over the new text and commit its old
+        # word at the old offsets.
+        if self._overlayActive() or self._suspendedOverlay is not None:
+            self._deactivateOverlay()
         if self.document().characterCount() > 1:
             self.regionsChanged.emit()
 
@@ -1635,13 +1644,17 @@ class PyRaya(QPlainTextEdit):
         so it would otherwise leave ``_replacingText`` unset while its
         ``contentsChanged`` fires mid-clear — the same reentrant window the
         guard closes for :meth:`setPlainText`. The wash is re-armed once the
-        document is empty. No ``regionsChanged`` is emitted: an empty document
-        resolves entirely to the seed, matching the empty-replacement case.
+        document is empty, and an active or view-suspended overlay is
+        dismissed with its cached anchor/word state dropped. No
+        ``regionsChanged`` is emitted: an empty document resolves entirely to
+        the seed, matching the empty-replacement case.
         """
         self._replacingText = True
         super().clear()
         self._replacingText = False
         self._updateCurrentLineHighlight()
+        if self._overlayActive() or self._suspendedOverlay is not None:
+            self._deactivateOverlay()
 
     # ==========================================================================
     def undo(self) -> None:
@@ -3042,17 +3055,26 @@ class PyRaya(QPlainTextEdit):
     def _deactivateOverlay(self) -> None:
         """Hide the overlay, clear the overlay state, and refocus the document.
 
+        The overlay's line-edit text and suggestion rows are cleared too, so
+        a hidden overlay never carries a stale word or list into a later
+        activation or document replacement.
+
         A view-caused suspension (:attr:`_suspendedOverlay`) is dropped with
         the rest of the state: the callers are user decisions (a mouse
         press, Esc, a programmatic feature or assist switch, an edge commit
-        over a boundary word), explicit re-evaluations, or the word-rect
-        view suspension in :meth:`_repositionActiveOverlay` — which
-        immediately re-records the suspension, so the view's resumable
-        state survives; every other caller drops it for good, because the
-        user's active/inactive state outranks the view's suspension.
+        over a boundary word, a document replacement), explicit
+        re-evaluations, or the word-rect view suspension in
+        :meth:`_repositionActiveOverlay` — which immediately re-records the
+        suspension, so the view's resumable state survives; every other
+        caller drops it for good, because the user's active/inactive state
+        outranks the view's suspension.
         """
         if self._overlay is not None:
             self._overlay.hide()
+            # Emptying the line edit refreshes the suggestion rows (its
+            # textChanged handler) and clears the list; the host hook sees
+            # the overlay already hidden and stays inert.
+            self._overlay.setText("")
         self._activeWord = None
         self._anchorPosition = None
         self._selectionRange = None

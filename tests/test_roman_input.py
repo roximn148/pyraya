@@ -2888,6 +2888,122 @@ def testReactivationAfterCommit(app: QApplication) -> None:
 
 # ******************************************************************************
 @pytest.mark.engine
+def testSetPlainTextDismissesActiveOverlay(app: QApplication) -> None:
+    """Replacing the whole document dismisses the overlay and resets its state.
+
+    Regression: ``setPlainText`` suppresses the funnel via ``_replacingText``
+    and never dismissed the open overlay, so its old line-edit text and
+    suggestion rows stayed visible with focus still in ``RomanLineEdit``; a
+    later commit could write the stale word into the new document at the old
+    anchor.
+    """
+    widget = PyRaya()
+    widget.show()
+    app.processEvents()
+    _sendKey(widget, Qt.Key.Key_S, "s")
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    assert overlay.lineEdit().text() == "s"
+    assert overlay.suggestionList().rowCount() > 0
+    assert overlay.lineEdit().hasFocus()
+    assert widget._anchorPosition == 0
+
+    widget.setPlainText("new page text")
+    app.processEvents()
+    assert not overlay.isVisible()
+    assert overlay.lineEdit().text() == ""
+    assert overlay.suggestionList().rowCount() == 0
+    assert not overlay.lineEdit().hasFocus()
+    assert widget.hasFocus()
+    assert widget._activeWord is None
+    assert widget._anchorPosition is None
+    assert widget._selectionRange is None
+    assert widget._suspendedOverlay is None
+    assert widget._syncedOverlayInputs is None
+    assert widget.toPlainText() == "new page text"
+
+    # The next keystroke seeds a fresh overlay over the new document, not the
+    # old overlay's stale text.
+    _sendKey(widget, Qt.Key.Key_K, "k")
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    assert overlay.lineEdit().text() == "k"
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testClearDismissesActiveOverlay(app: QApplication) -> None:
+    """Clearing the document dismisses the overlay and returns focus to it."""
+    widget = PyRaya()
+    widget.show()
+    app.processEvents()
+    _sendKey(widget, Qt.Key.Key_S, "s")
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    assert overlay.lineEdit().text() == "s"
+    assert overlay.suggestionList().rowCount() > 0
+    assert overlay.lineEdit().hasFocus()
+
+    widget.clear()
+    app.processEvents()
+    assert not overlay.isVisible()
+    assert overlay.lineEdit().text() == ""
+    assert overlay.suggestionList().rowCount() == 0
+    assert not overlay.lineEdit().hasFocus()
+    assert widget.hasFocus()
+    assert widget._activeWord is None
+    assert widget._anchorPosition is None
+    assert widget._selectionRange is None
+    assert widget._suspendedOverlay is None
+    assert widget._syncedOverlayInputs is None
+    assert widget.toPlainText() == ""
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testSetPlainTextDropsSuspendedOverlay(app: QApplication) -> None:
+    """Replacing the document drops a view-suspended overlay's old anchor.
+
+    A scroll-out suspension remembers an anchor into the old document; a
+    whole-document replacement must drop it so a later view event cannot
+    resume the old overlay against offsets in the new text.
+    """
+    widget = PyRaya()
+    widget.show()
+    widget.resize(400, 240)
+    widget.setPlainText("\n".join(["hello world"] * 24))
+    widget.setRomanInputEnabled(True)
+    block = widget.document().begin()
+    for _ in range(4):
+        block = block.next()
+    position = block.position() + 4
+    _moveCursor(widget, position)
+    _sendKey(widget, Qt.Key.Key_D, "d")
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    _sendKey(overlay.lineEdit(), Qt.Key.Key_O, "o")
+    app.processEvents()
+    scrollbar = widget.verticalScrollBar()
+    scrollbar.setValue(scrollbar.maximum())
+    app.processEvents()
+    assert not widget._overlayActive()
+    assert widget._suspendedOverlay is not None
+
+    widget.setPlainText("new page text")
+    app.processEvents()
+    assert widget._suspendedOverlay is None
+    assert not overlay.isVisible()
+    assert overlay.lineEdit().text() == ""
+    assert overlay.suggestionList().rowCount() == 0
+    # Scrolling back cannot resurrect the old anchor into the new document.
+    scrollbar.setValue(0)
+    app.processEvents()
+    assert not widget._overlayActive()
+    assert widget._suspendedOverlay is None
+
+
+# ******************************************************************************
+@pytest.mark.engine
 def testIdenticalWordCommitWritesOnlyTheSeparator(app: QApplication) -> None:
     """Committing the word the overlay already stands on writes the separator only.
 

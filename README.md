@@ -225,8 +225,9 @@ Esc closes the overlay, and `Ctrl+Esc` closes it and turns assist mode
 off, so typing and clicking stop opening it until `Ctrl+Space` brings it
 back, over the word under the cursor or empty at the cursor. Two quick
 Esc presses turn assist mode off as well, whether or not the overlay is
-shown. Turning the feature off restores
-plain typing:
+shown. Replacing or clearing the whole document (`setPlainText` / `clear`)
+dismisses the overlay and returns focus to the editor. Turning the feature off
+restores plain typing:
 
 ```python
 editor.setRomanInputEnabled(False)  # roman letters type into the document
