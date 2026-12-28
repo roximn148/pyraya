@@ -11,6 +11,8 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a23] - 2026-12-28
+
 ### Added
 
 - `PyRaya.proofreadDocument()` — a public, `@Slot()`-decorated entry point to
