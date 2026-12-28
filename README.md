@@ -271,6 +271,12 @@ one sweep:
 Both entries are offered only while spell check is enabled, and the document
 entry only while `hasErrors` is true.
 
+The document sweep is also exposed programmatically: `PyRaya.proofreadDocument()`
+is a zero-argument `@Slot()` method gated the same way (spell check on,
+`hasErrors` true), so a host can connect it to a toolbar button, menu item, or
+shortcut. The word-level trigger stays in the context menu — it is
+cursor-specific.
+
 The dialog reviews one phrase at a time, in two steps:
 
 1. **Segmentation.** Run-together Urdu words are split where the engine

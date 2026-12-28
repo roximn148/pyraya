@@ -11,6 +11,15 @@ into this release version.
 
 ## [Unreleased]
 
+### Added
+
+- `PyRaya.proofreadDocument()` — a public, `@Slot()`-decorated entry point to
+  the document-level proofread flow, so a host can open the proofread dialog
+  from its own toolbar button, menu item, or shortcut instead of only the
+  right-click menu. Gated to spell check on and `hasErrors` True (no errors,
+  no dialog), which also skips the whole-document candidate scan on a clean
+  document; the word-level trigger stays in the context menu.
+
 ## [0.1.0a22] - 2026-12-28
 
 ### Fixed

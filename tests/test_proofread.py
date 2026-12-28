@@ -353,7 +353,7 @@ def testProofreadDocumentZeroCandidatesClearsFlagWithoutOpening(
         raise AssertionError("dialog must not open for an empty sweep")
 
     monkeypatch.setattr(ProofreadDialog, "exec", failExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert widget.hasErrors is False
     assert changes == [False]
 
@@ -373,7 +373,7 @@ def testProofreadDocumentOpensDialogWithCollectedItems(
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert len(captured) == 1
     dialog = captured[0]
     assert dialog.itemCount() == 2
@@ -424,6 +424,85 @@ def testProofreadDocumentMenuActionTriggersSweep(
 
 # ******************************************************************************
 @pytest.mark.engine
+def testProofreadDocumentSlotIsConnectable(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The public slot wires to a signal and opens the dialog when triggered.
+
+    Pins the host-facing contract: a zero-argument ``@Slot()`` method connects
+    to a ``triggered(bool)`` signal — Qt drops the signal's argument — and runs
+    the document proofread flow, so a host can wire it to a toolbar button, a
+    menu item, or a shortcut.
+    """
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    assert widget.hasErrors is True
+    captured: list[ProofreadDialog] = []
+
+    def fakeExec(self: ProofreadDialog) -> int:
+        captured.append(self)
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    action = QAction("Proofread", widget)
+    action.triggered.connect(widget.proofreadDocument)
+    action.trigger()
+    assert len(captured) == 1
+    assert captured[0].currentWord() == "خلمق"
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDocumentNoErrorsSkipsScanAndOpensNothing(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With :attr:`hasErrors` False the gate returns before any document scan.
+
+    The ``hasErrors`` gate is a fast path for a clean document: it must
+    short-circuit ahead of the whole-document candidate sweep, so a widget
+    with no unknown words never pays for ``_proofreadCandidates``.
+    Monkeypatching the sweep to raise pins that ordering — a removed gate
+    would reach the scan and fail here.
+    """
+    widget = PyRaya()
+    widget.setPlainText("کتاب قلم")  # known words: hasErrors stays False
+    assert widget.hasErrors is False
+
+    def failScan(self: PyRaya) -> list[tuple[int, int, str]]:
+        raise AssertionError("must not scan the document when hasErrors is False")
+
+    monkeypatch.setattr(PyRaya, "_proofreadCandidates", failScan)
+    widget.proofreadDocument()
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDocumentSpellCheckOffOpensNothing(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spell check off suppresses the dialog even while :attr:`hasErrors` is
+    latched True.
+
+    Turning spell check off re-highlights but never clears the ``hasErrors``
+    latch, so this is the one scenario where the spell-check gate — not the
+    ``hasErrors`` gate — must refuse. Without it the sweep would still find
+    the unknown word (it does not consult the spell-check flag) and open the
+    dialog.
+    """
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    widget.setSpellCheckEnabled(False)
+    assert widget.hasErrors is True  # the latch survives spell check off
+
+    def failExec(self: ProofreadDialog) -> int:
+        raise AssertionError("must not open the dialog with spell check off")
+
+    monkeypatch.setattr(ProofreadDialog, "exec", failExec)
+    widget.proofreadDocument()
+
+
+# ******************************************************************************
+@pytest.mark.engine
 def testProofreadCommitPreservesExplicitRegionTag(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -437,7 +516,7 @@ def testProofreadCommitPreservesExplicitRegionTag(
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert widget.toPlainText() == "کے میں"
     assert widget._charFormatAt(0).hasProperty(RegionKindProperty) is True
     assert widget.regions()[0].kind is RegionType.RomanUrdu
@@ -474,7 +553,7 @@ def testProofreadCommitSkippedWhenTheDocumentChangesMidCascade(
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
     with caplog.at_level(logging.WARNING):
-        widget._proofreadDocument()
+        widget.proofreadDocument()
     # The stale commit wrote nothing: the document keeps the host's text.
     assert widget.toPlainText() == "نئے الفاظ"
     assert any("proofread" in record.getMessage().lower() for record in caplog.records)
@@ -551,7 +630,7 @@ def testProofreadDocumentTriggerKeepsCommitAllGated(
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert len(captured) == 1
     assert widget.toPlainText() == "کےمیں"  # rejected: untouched
 
@@ -575,7 +654,7 @@ def testProofreadCommitAppliesQueuedChangesAsOneUndo(
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert widget.toPlainText() == "کے میں خلمق کے"
     # One edit block: one logical undo restores the whole original text.
     assert widget.document().availableUndoSteps() > 0
@@ -605,7 +684,7 @@ def testProofreadCommitAllResolvedClearsFlag(
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert widget.toPlainText() == "کے میں"
     assert widget.hasErrors is False
     assert changes == [False]
@@ -657,7 +736,7 @@ def testProofreadCancelDiscardsQueue(app: QApplication, monkeypatch: pytest.Monk
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert widget.toPlainText() == "کےمیں"
     assert widget.document().availableUndoSteps() == baseline
 
@@ -690,7 +769,7 @@ def testProofreadLearnBypassesTheHandlerAndLearnsDirectly(
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert calls == []  # the handler is bypassed — the learn is direct
     assert added == ["خلمق"]
     assert widget.localDictionary().counter["خلمق"] == 1
@@ -725,7 +804,7 @@ def testProofreadLearnLandsTheBoxTextDirectly(
         return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     # The handler never intercepts the direct learn...
     assert triggers == []
     # ...the box text — learned directly — landed in the dictionary, and the
@@ -815,7 +894,7 @@ def testProofreadDialogGetsEditorFontAtCreation(
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     dialog = captured[0]
     app_size = QApplication.font().pointSize()
     # The content surfaces carry the editor font (26), captured from the parent.
@@ -846,7 +925,7 @@ def testOpenProofreadDialogFollowsALiveFontChange(
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
 
 
 # ******************************************************************************
@@ -1061,7 +1140,7 @@ def testProofreadDialogReceivesContextsPositionally(
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadDocument()
+    widget.proofreadDocument()
     assert len(captured) == 1
     dialog = captured[0]
     # One context per phrase, positionally parallel to the candidates.

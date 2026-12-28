@@ -32,6 +32,7 @@ from PySide6.QtCore import (
     QRegularExpression,
     Qt,
     Signal,
+    Slot,
 )
 from PySide6.QtGui import (
     QAction,
@@ -2447,13 +2448,29 @@ class PyRaya(QPlainTextEdit):
         return list(self._iterProofreadCandidates())
 
     # ==========================================================================
-    def _proofreadDocument(self) -> None:
-        """Open the proofreading dialog over every document candidate.
+    @Slot()
+    def proofreadDocument(self) -> None:
+        """Open the proofreading dialog over every unknown word in the document.
 
-        A sweep that finds no candidates clears :attr:`hasErrors` and opens
-        nothing; otherwise the dialog runs over the collected items.
+        The public, signal-connectable entry point to the document-level
+        proofread flow behind the context menu's "Proofread document" action,
+        so a host can wire it to a toolbar button, menu item, or shortcut. The
+        call is modal: it blocks until the dialog closes.
+
+        Gated — does nothing when spell check is off, or when
+        :attr:`hasErrors` is False (no errors, no dialog, which also skips the
+        whole-document candidate scan). Otherwise it collects the unknown
+        RomanUrdu word runs and opens the :class:`ProofreadDialog` over them,
+        committing accepted differences through the stale-span tripwire.
+
+        Example:
+            Connect a button to it::
+
+                button.clicked.connect(editor.proofreadDocument)
         """
         if not self.isSpellCheckEnabled():
+            return
+        if not self.hasErrors:
             return
         items = self._proofreadCandidates()
         if not items:
@@ -3845,7 +3862,7 @@ class PyRaya(QPlainTextEdit):
                 menu.addAction(action)
             if self.hasErrors:
                 action = QAction("Proofread document", self)
-                action.triggered.connect(lambda _checked=False: self._proofreadDocument())
+                action.triggered.connect(self.proofreadDocument)
                 menu.addAction(action)
         return menu
 
