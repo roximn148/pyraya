@@ -11,6 +11,8 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a24] - 2026-12-28
+
 ### Fixed
 
 - Whole-document replacement (`setPlainText` / `clear`) now dismisses an active
