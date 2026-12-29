@@ -1252,19 +1252,18 @@ class RomanOverlay(QWidget):
     def refreshSuggestions(self) -> None:
         """Rebuild the suggestion rows from the current line-edit text.
 
-        Empty text hides the list. A non-empty text with no exact (tier-0)
-        match appends a trailing undefined-word row, ``+ [<typed roman>]``
-        (input above 8 characters elided to its first and last 4 with
-        ``..`` between) — after any fuzzy-match rows — unless the engine is
-        unavailable, in which case no rows and no undefined-word row are
-        offered.
+        Empty text hides the list. A non-empty text appends a trailing
+        undefined-word row, ``+ [<typed roman>]`` (input above 8 characters
+        elided to its first and last 4 with ``..`` between) after every
+        suggestion row regardless of match tier — an exact match included,
+        not withheld at tier 0 — unless the engine is unavailable, in
+        which case no rows and no undefined-word row are offered.
         """
         text = self._lineEdit.text()
         if not text:
             self._list.setRows([])
             return
         tiered = self._engine.suggestTiers(text)
-        hasExact = any(tier == 0 for _, tier in tiered)
         rows: list[_SuggestionRow] = []
         for suggestion, tier in tiered:
             # The row palette stops at the deepest tier it defines: an
@@ -1278,7 +1277,7 @@ class RomanOverlay(QWidget):
                     tier=min(tier, TierCount - 1),
                 ),
             )
-        if not hasExact and self._engine.available:
+        if self._engine.available:
             # The undefined-word row is constructed from a default-constructed
             # blank Suggestion carrying the typed roman, so the commit emits
             # it like any other row's suggestion; the label is display-only

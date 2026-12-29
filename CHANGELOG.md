@@ -77,6 +77,10 @@ into this release version.
   overflow, so changing them never changes the dialog's width or height (the
   scrollbar's extent is reserved in the row's height), and its label carries
   the live pill count — "Suggestions (N):".
+- The roman-input suggestion list now always offers its trailing `+ [..]`
+  learn row for a non-empty typed word when the engine is available — the
+  exact-match (tier-0) filter is gone, so a word with an exact match keeps
+  its learn row after the suggestions.
 
 ## [0.1.0a24] - 2026-12-28
 

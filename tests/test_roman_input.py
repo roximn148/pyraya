@@ -667,7 +667,7 @@ def testSuggestionListCappedSizeHint(app: QApplication) -> None:
     overlay, _ = _makeOverlay(app, _StubEngine(12))
     overlay.setText("x")
     suggestionList = overlay.suggestionList()
-    assert suggestionList.rowCount() == 12
+    assert suggestionList.rowCount() == 13  # 12 stub suggestions + Learn row
     rowHeight = QFontMetrics(overlay.font()).height() + 6
     assert suggestionList.sizeHint().height() == 5 * rowHeight
 
@@ -1024,9 +1024,10 @@ def testOverlayFuzzyNoExactAppendsLearnRow(
 ) -> None:
     """A typed word with fuzzy matches but no exact match appends a Learn row.
 
-    The undefined-word row is offered whenever there is no exact (tier-0)
-    match, appended after any fuzzy-match rows, and its label is the
-    bracketed typed roman.
+    The undefined-word row is appended after any fuzzy-match rows, and
+    its label is the bracketed typed roman. It is not gated on the
+    match tier — an exact match appends it too (see
+    testOverlayExactMatchStillOffersLearnRow).
     """
     overlay, _ = _makeOverlay(app, engine)
     overlay.setText("khos")  # fuzzy matches, no exact match
@@ -1037,6 +1038,33 @@ def testOverlayFuzzyNoExactAppendsLearnRow(
     row = suggestionList.selectedRow()
     assert row is not None and row.suggestion.isUndefined()
     assert row.arabic == "+ [khos]"
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testOverlayExactMatchStillOffersLearnRow(
+    app: QApplication,
+    engine: RomanInputEngine,
+) -> None:
+    """An exact match no longer withholds the trailing Learn row.
+
+    Every non-empty typed word offers the undefined-word row after the
+    suggestion rows — an exact (tier-0) match included — while the exact
+    suggestion still leads the list and stays highlighted.
+    """
+    overlay, _ = _makeOverlay(app, engine)
+    overlay.setText("khosh")
+    suggestionList = overlay.suggestionList()
+    tiers = engine.suggestTiers("khosh")
+    assert any(tier == 0 for _, tier in tiers)
+    assert suggestionList.rowCount() == len(tiers) + 1  # rows + Learn row
+    selected = suggestionList.selectedRow()
+    assert selected is not None and selected.suggestion.arabic == "خوش"
+    assert selected.tier == 0
+    suggestionList.select(suggestionList.rowCount() - 1)
+    row = suggestionList.selectedRow()
+    assert row is not None and row.suggestion.isUndefined()
+    assert row.arabic == "+ [khosh]"
 
 
 # ******************************************************************************
@@ -1108,9 +1136,7 @@ def testOverlayRefreshesOnEdit(app: QApplication, engine: RomanInputEngine) -> N
     _sendKey(lineEdit, Qt.Key.Key_B, "b")
     assert lineEdit.text() == "khoshb"
     tiers = engine.suggestTiers("khoshb")
-    noExact = not any(t == 0 for _, t in tiers)
-    expected = len(tiers) + (1 if noExact else 0)
-    assert overlay.suggestionList().rowCount() == expected
+    assert overlay.suggestionList().rowCount() == len(tiers) + 1  # rows + Learn row
 
 
 # ******************************************************************************
@@ -1870,7 +1896,7 @@ def testOverlayReanchorsOnResize(app: QApplication) -> None:
     overlay = widget._overlay
     assert overlay is not None and overlay.isVisible()
     app.processEvents()
-    widget.resize(300, 480)
+    widget.resize(360, 480)
     app.processEvents()
     assert overlay.isVisible()
     wordRect = widget._wordRect(6, 9)
@@ -2032,9 +2058,11 @@ def testOverlayFlipsListAboveOnLowWord(app: QApplication) -> None:
     top = widget._wordRect(*span).top()
     assert top > 0  # the word is not on the first line
     height = overlay.sizeHint().height()
-    # One pixel short of the word's line plus the footprint: the list can
-    # no longer fit below the word, so the flip is forced.
-    _setSizeToViewport(app, widget, 640, top + height - 1)
+    listHint = overlay.suggestionList().sizeHint().height()
+    # Shrink until the room below the line edit is one pixel short of the
+    # room above it: the list fits in neither space, and the above space is
+    # strictly larger, so the flip is forced.
+    _setSizeToViewport(app, widget, 640, top + (top - 4) + height - listHint - 1)
     assert top + height > widget.viewport().height()
     wordRect = widget._wordRect(*span)
     assert wordRect.top() == top  # the width is unchanged; the line did not reflow
@@ -2106,7 +2134,8 @@ def testOverlayUnflipsOnTallerResize(app: QApplication) -> None:
     assert overlay is not None and overlay.isVisible()
     top = widget._wordRect(*span).top()
     height = overlay.sizeHint().height()
-    _setSizeToViewport(app, widget, 640, top + height - 1)
+    listHint = overlay.suggestionList().sizeHint().height()
+    _setSizeToViewport(app, widget, 640, top + (top - 4) + height - listHint - 1)
     assert _listAbove(overlay)  # flipped at the short viewport
     # The taller resize restores room below the word: the list flips back down.
     widget.resize(640, widget.height() + 200)
@@ -2203,15 +2232,16 @@ def testClickActivationPinsLineEditOverFlippedList(app: QApplication) -> None:
     top = widget._wordRect(*spanShort).top()
     assert top > 0  # the words are not on the first line
     height = overlay.sizeHint().height()
+    listHint = overlay.suggestionList().sizeHint().height()
     # Deactivate first, then shrink: an inactive overlay is not re-placed
     # on resize, so the click re-activates it with only this word
     # Whereas the settled layout still holds this word's slots.
     widget._deactivateOverlay()
     app.processEvents()
     assert not overlay.isVisible()
-    # One pixel short of the short-list word's footprint: the click will
-    # flip the list above the line edit.
-    _setSizeToViewport(app, widget, 640, top + height - 1)
+    # Shrink until the room below the line edit is one pixel short of the
+    # room above it, so the click flips the list above the line edit.
+    _setSizeToViewport(app, widget, 640, top + (top - 4) + height - listHint - 1)
     wordRect = widget._wordRect(*spanLong)
     assert wordRect.top() == top  # the width is unchanged; no reflow
     point = (wordRect.right(), wordRect.top() + 5)
@@ -2641,9 +2671,10 @@ def testFlippedClampedListHeightIsIntegralRows(app: QApplication) -> None:
     top = widget._wordRect(*spanShort).top()
     assert top > 0
     height = overlay.sizeHint().height()
+    listHint = overlay.suggestionList().sizeHint().height()
     widget._deactivateOverlay()
     app.processEvents()
-    _setSizeToViewport(app, widget, 640, top + height - 1)
+    _setSizeToViewport(app, widget, 640, top + (top - 4) + height - listHint - 1)
     # Click path: the release re-activates over the long-list word.
     wordRect = widget._wordRect(*spanLong)
     point = (wordRect.right(), wordRect.top() + 5)
@@ -3495,14 +3526,15 @@ def testOverlayBudgetsLineEditMinimumSoRowsStayWhole(app: QApplication) -> None:
     # The quirk the fix guards against: the layout allocates the line edit
     # its minimum, which is at least its size hint.
     assert lineEdit.minimumSizeHint().height() >= lineEdit.sizeHint().height()
-    # Six suggestions, room for the five-row cap: the list must show five
-    # whole rows, not four (the starved-and-snapped result).
-    assert suggestionList.rowCount() == 6
+    # Seven suggestions (one exact + five fuzzy + the learn row), room for
+    # the five-row cap: the list must show five whole rows, not four (the
+    # starved-and-snapped result).
+    assert suggestionList.rowCount() == 7
     assert suggestionList.height() == 5 * rowHeight
     assert suggestionList.visibleRowCount() == 5
 
-    # A single-row list is never collapsed to zero height: an exact match
-    # with no learn row still renders one whole row.
+    # A single-row list is never collapsed to zero height: a zero-match
+    # input leaves only the learn row, which still renders as one whole row.
     single = PyRaya()
     single.show()
     single.resize(600, 400)
@@ -3513,6 +3545,8 @@ def testOverlayBudgetsLineEditMinimumSoRowsStayWhole(app: QApplication) -> None:
     _moveCursor(single, singleSpan[0] + 1)
     singleOverlay = single._overlay
     assert singleOverlay is not None and singleOverlay.isVisible()
+    singleOverlay.lineEdit().setText("xqwzrty")  # zero matches -> learn row only
+    app.processEvents()
     singleList = singleOverlay.suggestionList()
     assert singleList.rowCount() == 1
     assert singleList.height() == singleList.rowHeight()  # one whole row, not zero
@@ -3535,7 +3569,7 @@ def testClickOnSuggestionRowCommitsTheClickedRow(app: QApplication) -> None:
     overlay = widget._overlay
     assert overlay is not None and overlay.isVisible()
     suggestionList = overlay.suggestionList()
-    assert suggestionList.rowCount() == 6  # pany: one exact + five fuzzy
+    assert suggestionList.rowCount() == 7  # pany: one exact + five fuzzy + learn
     assert suggestionList.visibleRowCount() == 5
     assert suggestionList.selectedIndex() == 0  # the exact word leads, highlighted
     rows = suggestionList._rows
@@ -3666,15 +3700,15 @@ def testClickOnScrolledSuggestionListCommitsTheVisibleRow(app: QApplication) -> 
     overlay = widget._overlay
     assert overlay is not None and overlay.isVisible()
     suggestionList = overlay.suggestionList()
-    assert suggestionList.rowCount() == 6
+    assert suggestionList.rowCount() == 7
     assert suggestionList.visibleRowCount() == 5
 
-    # Scroll the window to the last row: firstRow becomes 1, so the visible
-    # rows are indices 1..5.
-    suggestionList.select(5)
-    assert suggestionList.firstRow() == 1
+    # Scroll the window to the last row: firstRow becomes 2, so the visible
+    # rows are indices 2..6.
+    suggestionList.select(6)
+    assert suggestionList.firstRow() == 2
     rows = suggestionList._rows
-    expected = rows[2].arabic  # the row at visible offset 1 (index firstRow + 1)
+    expected = rows[3].arabic  # the row at visible offset 1 (index firstRow + 1)
 
     point = _rowCenter(widget, overlay, 1)
     _sendMouse(widget, "press", point.x(), point.y())
