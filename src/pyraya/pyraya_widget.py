@@ -1125,6 +1125,12 @@ class PyRaya(QPlainTextEdit):
         # live font change (:meth:`_applyEditorFont`) reaches it too. Unlike
         # the host's learn handler dialog, this dialog is owned by PyRaya.
         self._activeProofreadDialog: ProofreadDialog | None = None
+        # The proofread items (candidate spans) the open dialog reviews, plus
+        # PyRaya's pre-open enabled state: the non-modal dialog's ``finished``
+        # handler commits the reviewed changes and restores the state. ``None``
+        # items / state outside the open cascade.
+        self._proofreadItems: list[tuple[int, int, str]] | None = None
+        self._proofreadWasEnabled = True
         self._activeWord: tuple[int, int] | None = None
         self._anchorPosition: int | None = None
         # A view-caused suspension of the overlay: the word-rect hit test
@@ -2634,22 +2640,33 @@ class PyRaya(QPlainTextEdit):
     ) -> None:
         """Construct, show, and commit the PyRaya-owned proofreading dialog.
 
+        The dialog is shown **non-modally**: the host application keeps working
+        while it is open, and PyRaya itself is disabled so no interaction
+        reaches the editor. The dialog is parented to PyRaya's own parent — a
+        sibling, not a child — so disabling PyRaya does not disable the dialog
+        (a child of a disabled parent is disabled too, probed on Qt 6.12). The
+        dialog's ``finished`` signal drives :meth:`_onProofreadDialogFinished`,
+        which commits the reviewed changes and restores PyRaya's pre-open
+        enabled state. A second open while one is active is a no-op.
+
         A stale-span tripwire guards the commit: while the dialog is open a
-        host mutation (a timer or a queued call during the modal loop) can
-        change the document, so the candidate spans may no longer map to the
-        reviewed words. Each changed span is re-verified against the live
-        document before any write; if one is stale the whole commit is
-        dropped — rather than corrupting the document at stale offsets — and
-        the skip is logged. The check is on the span text itself, not on a
-        document signal: the learn funnel's layout-only re-highlight fires
-        ``contentsChanged`` and bumps the revision without touching the text,
-        so a legitimate learn-then-commit cascade stays clean.
+        host mutation (a timer or a queued call) can change the document, so
+        the candidate spans may no longer map to the reviewed words. Each
+        changed span is re-verified against the live document before any write;
+        if one is stale the whole commit is dropped — rather than corrupting
+        the document at stale offsets — and the skip is logged. The check is on
+        the span text itself, not on a document signal: the learn funnel's
+        layout-only re-highlight fires ``contentsChanged`` and bumps the
+        revision without touching the text, so a legitimate learn-then-commit
+        cascade stays clean.
 
         *commitOnAccept* is the word trigger's mode: the dialog's Accept
         Phrase commits (closes Accepted) and Commit All stays disabled; the
         document trigger (the default) keeps the historic flow — Accept
         Phrase advances, Commit All commits.
         """
+        if self._activeProofreadDialog is not None:
+            return  # one proofread dialog at a time
         # The dialog's Learn Word adds straight to the dictionary — the
         # learn dialog (and the host handler) never open over the cascade.
         host = EngineProofreadHost(self._ensureEngine(), self._learnWordDirect)
@@ -2658,15 +2675,50 @@ class PyRaya(QPlainTextEdit):
         # plain text, positionally parallel to the phrases.
         phrases = [word for _, _, word in items]
         contexts = [self._contextAround(start, end) for start, end, _ in items]
-        # The constructor captures the parent's (the editor's) font for the
-        # content surfaces and sets the app/UI base for the chrome — no
-        # font push needed here.
+        # The dialog is parented to PyRaya's own parent (a sibling, not a
+        # child): disabling PyRaya while the dialog is open must not disable
+        # the dialog — a child of a disabled parent is disabled too (probed on
+        # Qt 6.12) — so the dialog is a sibling of PyRaya and the editor font
+        # is passed explicitly to keep the two-font split (the parent's font
+        # is no longer the editor's).
+        parent = self.parentWidget()
         dialog = ProofreadDialog(
-            phrases, host, parent=self, contexts=contexts, commitOnAccept=commitOnAccept
+            phrases,
+            host,
+            parent=parent,
+            contexts=contexts,
+            commitOnAccept=commitOnAccept,
+            editorFont=self.font(),
         )
+        self._proofreadItems = list(items)
         self._activeProofreadDialog = dialog
+        self._proofreadWasEnabled = self.isEnabled()
+        dialog.finished.connect(self._onProofreadDialogFinished)
+        # Disable PyRaya *after* the dialog is built and connected: the dialog
+        # is a sibling, so it stays enabled while PyRaya is disabled.
+        self.setEnabled(False)
+        dialog.show()
+
+    def _onProofreadDialogFinished(self, result: int) -> None:
+        """The proofread dialog closed: commit the reviewed changes (Accepted)
+        and restore PyRaya's pre-open enabled state.
+
+        Runs the work the blocking ``exec()`` call used to do: on Accepted, the
+        dialog's :meth:`~ProofreadDialog.results` map onto the stored candidate
+        spans behind the stale-span tripwire, then :meth:`_applyProofreadChanges`
+        applies the differences as one logical edit. Always clears the
+        tracked dialog, schedules its deletion, and restores the widget's
+        enabled state (the state it held before the dialog opened — enabled in
+        the normal case).
+        """
+        dialog = self._activeProofreadDialog
+        if dialog is None:
+            return
+        self._activeProofreadDialog = None
+        items = self._proofreadItems
+        self._proofreadItems = None
         try:
-            if dialog.exec() == QDialog.DialogCode.Accepted:
+            if result == QDialog.DialogCode.Accepted and items is not None:
                 changes: list[tuple[int, int, str]] = []
                 stale = False
                 for (start, end, original), output in zip(items, dialog.results(), strict=True):
@@ -2689,7 +2741,7 @@ class PyRaya(QPlainTextEdit):
                 else:
                     self._applyProofreadChanges(changes)
         finally:
-            self._activeProofreadDialog = None
+            self.setEnabled(self._proofreadWasEnabled)
             # Parent-owned: schedule deletion so repeated opens do not
             # accumulate hidden dialog widget trees. The font-push path reads
             # the now-cleared field, so it never touches the dialog.

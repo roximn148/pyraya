@@ -312,7 +312,14 @@ The dialog reviews one phrase at a time, in two steps:
 
 Throughout the review the **Original Text** field shows the phrase inside a
 short snippet of its document surroundings — the neighbouring words greyed
-out — because the modal dialog hides the document.
+out — because the dialog hides the document while it is open.
+
+The dialog is **non-modal**: the host application keeps working while it is
+open (the on-screen keyboard stays usable), while `PyRaya` itself is
+disabled — no interaction reaches the editor — and is restored when the
+dialog closes. The suggestion row scrolls horizontally when the pills
+overflow, so changing them never changes the dialog's width or height, and
+its label carries the live pill count — "Suggestions (N):".
 
 **Accept Phrase** fixes the current phrase and moves on; **Revert** restores
 it. Editing an accepted phrase changes its outcome, so you must accept it

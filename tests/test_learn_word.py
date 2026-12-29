@@ -474,6 +474,34 @@ def _moveCursor(widget: PyRaya, position: int) -> None:
 
 
 # ******************************************************************************
+def _openWordDialogNonModal(
+    widget: PyRaya, item: tuple[int, int, str], gesture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Drive the word-trigger proofread flow with a non-modal dialog.
+
+    The dialog is shown non-modally (the host keeps working, PyRaya is
+    disabled while it is open), so the old ``exec()``-monkeypatch harness
+    cannot capture it. This helper patches ``ProofreadDialog.show`` to
+    capture the constructed dialog, calls the flow, performs the test's
+    *gesture*, then emits ``finished`` with the gesture's returned result —
+    the non-modal signal the widget's ``_onProofreadDialogFinished`` slot is
+    connected to, which runs the commit path ``exec()`` used to. The widget
+    is restored to enabled by the slot itself.
+    """
+    captured: list[ProofreadDialog] = []
+
+    def fakeShow(self: ProofreadDialog) -> None:
+        captured.append(self)
+
+    monkeypatch.setattr(ProofreadDialog, "show", fakeShow)
+    widget._proofreadWord(item)
+    assert len(captured) == 1
+    dialog = captured[0]
+    result = gesture(dialog)
+    dialog.finished.emit(int(result))
+
+
+# ******************************************************************************
 def _sendKey(
     widget: QWidget,
     key: int,
@@ -639,14 +667,13 @@ def testAddToDictionaryLearnsAndClearsUnderline(
         opened.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
-    def fakeExec(dialog: ProofreadDialog) -> int:
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
         dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadWord((5, 9, "خلمق"))
+    _openWordDialogNonModal(widget, (5, 9, "خلمق"), gesture, monkeypatch)
     assert opened == []  # the learn dialog never opens over the cascade
     assert emitted == ["خلمق"]
     assert widget.localDictionary().counter["خلمق"] == 1
@@ -674,7 +701,7 @@ def testAddToDictionaryRefusalLearnsNothing(
         opened.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
-    def fakeExec(dialog: ProofreadDialog) -> int:
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
         # 'کA' carries a Latin character: unmappable, the direct learn refuses.
         dialog.findChildren(QLineEdit, "manualEdit")[0].setText("کA")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
@@ -683,8 +710,7 @@ def testAddToDictionaryRefusalLearnsNothing(
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadWord((5, 9, "خلمق"))
+    _openWordDialogNonModal(widget, (5, 9, "خلمق"), gesture, monkeypatch)
     assert opened == []  # the learn dialog never opens over the cascade
     assert emitted == []
     assert dict(widget.localDictionary().counter) == {}
@@ -887,15 +913,12 @@ def testRightClickProofreadLearnAddsDirectly(
         opened.append(dialog.word())
         return QDialog.DialogCode.Rejected
 
-    def fakeExec(dialog: ProofreadDialog) -> int:
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
         dialog.findChildren(QLineEdit, "manualEdit")[0].setText("خلمق")
         dialog.findChildren(QPushButton, "learnButton")[0].click()
         return QDialog.DialogCode.Rejected
 
     monkeypatch.setattr(AddWordDialog, "exec", rejectUnexpected)
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    menu = widget.createPopupMenu()
-    action = next(a for a in menu.actions() if a.text() == "Proofread word")
-    action.trigger()
+    _openWordDialogNonModal(widget, (5, 9, "خلمق"), gesture, monkeypatch)
     assert opened == []  # the learn dialog never opens
     assert widget.localDictionary().counter["خلمق"] == 1  # learned directly

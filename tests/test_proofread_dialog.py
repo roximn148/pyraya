@@ -31,11 +31,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QWidget,
 )
@@ -1582,6 +1584,39 @@ class _UnknownHeavyHost(MockProofreadHost):
         return (SuggestionOption(word + "!", 1),)
 
 
+class _MutableSuggestionsHost(MockProofreadHost):
+    """No splits; every word unknown; the suggestion list is set by the test."""
+
+    def __init__(self) -> None:
+        """Start with an empty suggestion list."""
+        super().__init__()
+        self.options: tuple[SuggestionOption, ...] = ()
+
+    def splitPhrase(self, text: str) -> str | None:
+        return None
+
+    def isKnown(self, word: str) -> bool:
+        return False
+
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
+        return self.options
+
+
+class _PerWordCountHost(MockProofreadHost):
+    """No splits; every word unknown; 'xy' offers two suggestions, others one."""
+
+    def splitPhrase(self, text: str) -> str | None:
+        return None
+
+    def isKnown(self, word: str) -> bool:
+        return False
+
+    def suggestions(self, word: str) -> Sequence[SuggestionOption]:
+        if word == "xy":
+            return (SuggestionOption("xya", 0), SuggestionOption("xyb", 1))
+        return (SuggestionOption(word + "!", 1),)
+
+
 class _PillMakesKnownHost(MockProofreadHost):
     """'xy' is unknown; its only suggestion 'run' is a known word."""
 
@@ -2398,6 +2433,33 @@ def _pills(dialog: ProofreadDialog) -> list[SuggestionPill]:
 
 
 # ******************************************************************************
+def testPillsRebuildUnderTheScrollArea(app: QApplication) -> None:
+    """Pills come from the host for the current word; navigation rebuilds the
+    row inside the scroll area — the pills land in the scroll area's widget and
+    the row still overflows (the scroll area scrolls them)."""
+    dialog = _dialog(["xy zz"], _PerWordCountHost())
+    scroll = dialog.findChild(QScrollArea, "suggestionScroll")
+    assert scroll is not None
+    # phrase 1: two pills ('xy' has two suggestions)
+    assert [p.option.text for p in _pills(dialog)] == ["xya", "xyb"]
+    for pill in _pills(dialog):
+        assert pill.parent() is scroll.widget()
+    # word navigation rebuilds the row for 'zz'
+    _child(dialog, QPushButton, "wordNext").click()
+    assert [p.option.text for p in _pills(dialog)] == ["zz!"]
+    for pill in _pills(dialog):
+        assert pill.parent() is scroll.widget()
+    _child(dialog, QPushButton, "wordPrev").click()
+    assert [p.option.text for p in _pills(dialog)] == ["xya", "xyb"]
+    # empty state: a known-only phrase clears the row
+    other = _dialog(SAMPLE)
+    assert [p.option.text for p in _pills(other)] == ["bark", "barked", "barge"]
+    _child(other, QPushButton, "navNext").click()
+    _child(other, QPushButton, "navNext").click()  # phrase 2: 'run fox', both known
+    assert _pills(other) == []  # no unknown words: no pills
+
+
+# ******************************************************************************
 def _box(dialog: ProofreadDialog) -> QLineEdit:
     """The dialog's Manual Edit box."""
     return _child(dialog, QLineEdit, "manualEdit")
@@ -2422,14 +2484,131 @@ def testPillRowRebuildsPerCurrentWord(app: QApplication) -> None:
 
 # ******************************************************************************
 def testSuggestionRowReservesItsHeightAgainstReflow(app: QApplication) -> None:
-    """The suggestion row reserves the tallest pill state's height, so an
-    empty row (no unknown words, a word with no suggestions) does not
-    collapse and reflow the form below it."""
+    """The suggestion row reserves the tallest pill state's height plus the
+    horizontal scrollbar's extent, so an empty row (no unknown words, a word
+    with no suggestions) does not collapse and reflow the form below it, and
+    the scrollbar's appearance never changes the dialog's height either."""
     dialog = _dialog(SAMPLE)
     row = _child(dialog, QWidget, "suggestionRow")
     checked = SuggestionPill(SuggestionOption("x", 0))
     checked.setChecked(True)  # the 2px border makes the checked pill tallest
-    assert row.minimumHeight() >= checked.sizeHint().height()
+    scroll = dialog.findChild(QScrollArea, "suggestionScroll")
+    assert scroll is not None
+    bar = scroll.horizontalScrollBar()
+    extent = bar.sizeHint().height() if bar.sizeHint().isValid() else bar.height()
+    assert row.minimumHeight() >= checked.sizeHint().height() + extent
+
+
+# ******************************************************************************
+def testSuggestionRowCountCarriesThePillCount(app: QApplication) -> None:
+    """The row label is 'Suggestions (N):' — N the current pill count, refreshed
+    on every rebuild (the count is derived, never hand-written)."""
+    dialog = _dialog(["xy zz"], _MutableSuggestionsHost())
+    host = cast("_MutableSuggestionsHost", dialog.host)
+    host.options = (SuggestionOption("xya", 0), SuggestionOption("xyb", 1))
+    label = _child(dialog, QLabel, "suggestionRowLabel")
+    dialog._rederive()  # landing on phrase 1 rebuilds the row
+    assert label.text() == "Suggestions (2):"
+    assert len(_pills(dialog)) == 2
+
+    host.options = (SuggestionOption("zzz", 0),)
+    _child(dialog, QPushButton, "wordNext").click()  # rebuilds the row for 'zz'
+    assert label.text() == "Suggestions (1):"
+    assert len(_pills(dialog)) == 1
+
+    host.options = ()
+    _child(dialog, QPushButton, "wordPrev").click()
+    assert label.text() == "Suggestions (0):"
+
+
+# ******************************************************************************
+def testEditorFontParameterOverridesTheParentFont(app: QApplication) -> None:
+    """The optional ``editorFont`` parameter overrides the parent's font for the
+    content surfaces (the pills, preview, Manual Edit box, Word pill) — used
+    when the widget parents the dialog to a sibling of PyRaya so the two-font
+    split survives — while the default (no parameter) keeps the parent's font.
+    """
+    editorFont = QFont("Arial", 17)
+    parentFont = QFont("Arial", 10)
+    parent = QWidget()
+    parent.setFont(parentFont)
+    dialog = ProofreadDialog(
+        ["xy zz"], _MutableSuggestionsHost(), parent=parent, editorFont=editorFont
+    )
+    host = cast("_MutableSuggestionsHost", dialog.host)
+    host.options = (SuggestionOption("xya", 0),)
+    dialog._rederive()  # seed suggestions, then land on phrase 1
+    pill = _pills(dialog)[0]
+    assert pill.font().pointSize() == 17
+    assert _preview(dialog).font().pointSize() == 17
+    # Chrome keeps the app/UI font — not the editor font.
+    assert _child(dialog, QPushButton, "wordNext").font().pointSize() != 17
+    dialog.deleteLater()
+
+    # The default keeps the parent's font (backward compatible).
+    defaultDialog = ProofreadDialog(["xy zz"], _MutableSuggestionsHost(), parent=parent)
+    host = cast("_MutableSuggestionsHost", defaultDialog.host)
+    host.options = (SuggestionOption("xya", 0),)
+    defaultDialog._rederive()
+    defaultPill = _pills(defaultDialog)[0]
+    assert defaultPill.font().pointSize() == 10
+    assert _preview(defaultDialog).font().pointSize() == 10
+    defaultDialog.deleteLater()
+
+
+# ******************************************************************************
+def testPillScrollRowIsHorizontalAndSizePolicyIndependent(app: QApplication) -> None:
+    """The pill row lives in a frameless horizontal scroll area whose size
+    policy ignores the row's own width, so the dialog width comes from the
+    other rows and the pills scroll instead of resizing the window."""
+    dialog = _dialog(["xy zz"], _PerWordCountHost())
+    scroll = dialog.findChild(QScrollArea, "suggestionScroll")
+    assert scroll is not None
+    assert scroll.widget() is not None
+    assert scroll.frameShape() == QFrame.Shape.NoFrame
+    assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+    assert scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    # The area never demands the content's width: the dialog is laid out by
+    # the other rows, and the pills scroll inside the area.
+    assert scroll.sizePolicy().horizontalPolicy() in (
+        QSizePolicy.Policy.Ignored,
+        QSizePolicy.Policy.MinimumExpanding,
+        QSizePolicy.Policy.Expanding,
+        QSizePolicy.Policy.Preferred,
+    )
+    assert scroll.sizePolicy().horizontalPolicy() != QSizePolicy.Policy.Fixed
+    assert scroll.sizePolicy().horizontalPolicy() != QSizePolicy.Policy.Maximum
+    # The pills are the scroll area's widget, in row order.
+    pills = _pills(dialog)
+    assert [p.option.text for p in pills] == ["xya", "xyb"]
+    for pill in pills:
+        assert pill.parent() is scroll.widget()
+
+
+# ******************************************************************************
+def testPillsDoNotChangeTheDialogWidth(app: QApplication) -> None:
+    """Changing the suggestion set (pill count) never changes the dialog's
+    width: the row scrolls horizontally inside its fixed frame."""
+    dialog = _dialog(["xy zz"], _MutableSuggestionsHost())
+    dialog.resize(560, 640)
+    dialog.show()
+    app.processEvents()
+    dialog._rederive()
+    app.processEvents()
+    widthBefore = dialog.width()
+
+    host = cast("_MutableSuggestionsHost", dialog.host)
+    # A wide suggestion set that would overflow any reasonable width.
+    host.options = tuple(SuggestionOption(f"verylongsuggestion{i}", 1) for i in range(40))
+    dialog._rederive()
+    app.processEvents()
+    assert dialog.width() == widthBefore
+
+    # And the pills really do overflow the scroll area (the row scrolls):
+    scroll = dialog.findChild(QScrollArea, "suggestionScroll")
+    assert scroll is not None
+    assert scroll.widget().sizeHint().width() > scroll.viewport().width()
+    dialog.hide()
 
 
 # ******************************************************************************
@@ -2455,7 +2634,9 @@ def testSpellCheckFormLabelsFillTheirRows(app: QApplication) -> None:
     dialog = _dialog(SAMPLE)
     dialog.show()
     labels = {label.text(): label for label in dialog._unknownGroup.findChildren(QLabel)}
-    for text in ("Word:", "Suggestion(s):", "Manual Edit:"):
+    # The count rides the current word's suggestions: phrase 0 of SAMPLE
+    # ('bark' — three suggestions), so the label reads 'Suggestions (3):'.
+    for text in ("Word:", "Suggestions (3):", "Manual Edit:"):
         label = labels[text]
         assert label.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Expanding
 
@@ -3735,6 +3916,7 @@ def testSuggestionPillTintFollowsThePalette(app: QApplication) -> None:
     dialog.show()
     app.processEvents()
     first = dialog._pills()[0]
+    first.resize(first.sizeHint())
     lightExact = LightStop.semantic.success.foreground
     darkExact = DarkStop.semantic.success.foreground
     # the light stop's exact tier rides the first pill ...

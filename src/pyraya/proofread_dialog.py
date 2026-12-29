@@ -50,11 +50,13 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -1828,6 +1830,7 @@ class ProofreadDialog(QDialog):
         contexts: Sequence[tuple[str, str]] | None = None,
         *,
         commitOnAccept: bool = False,
+        editorFont: QFont | None = None,
     ) -> None:
         """Build the dialog over *items*.
 
@@ -1842,6 +1845,15 @@ class ProofreadDialog(QDialog):
                 the dialog captures the parent's font for its content
                 surfaces (the chrome takes the app font); parentless, the
                 content falls back to the app font too.
+            editorFont: optional editor font override for the content
+                surfaces (the preview, the Original field, the Word revert
+                pill, the suggestion pills, the Manual Edit box). When
+                given, it wins over the parent's font — the widget uses it
+                to keep the two-font split when it parents the dialog to a
+                sibling of the editor (a sibling, so the editor can be
+                disabled while the dialog stays usable). ``None`` (the
+                default) keeps the historic capture: the parent's font, or
+                the app font when parentless.
             contexts: optional per-phrase ``(prefix, postfix)`` context
                 snippets, positionally parallel to *items* — the words
                 surrounding each phrase in its document, computed by the
@@ -1867,8 +1879,13 @@ class ProofreadDialog(QDialog):
         # parentless — and re-pushed by :meth:`applyEditorFont` on live
         # editor font changes. An explicit font on a child survives the
         # parent's font propagation (probed on Qt 6.12), which is the
-        # mechanism the split rides.
-        self._editorFont = parent.font() if parent is not None else QApplication.font()
+        # mechanism the split rides. An explicit *editorFont* argument wins
+        # over the parent's font (the widget parents the dialog to a
+        # sibling of the editor, so the editor's font is passed in).
+        if editorFont is not None:
+            self._editorFont = QFont(editorFont)
+        else:
+            self._editorFont = parent.font() if parent is not None else QApplication.font()
         self.setFont(QApplication.font())
         self.host = host
         self._commitOnAccept = commitOnAccept
@@ -2564,27 +2581,64 @@ class ProofreadDialog(QDialog):
         wordLabel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         groupLayout.addRow(wordLabel, wordField)
 
-        # Row 2 — Suggestion(s): the compact pill row; under the group's LTR
+        # Row 2 — Suggestions (N): the compact pill row; under the group's LTR
         # the stretch trails on the right and the pills pack left — first pill
-        # leftmost (Learn Word sits on the Manual Edit row instead).
-        self._pillRow = QWidget(self._unknownGroup)
+        # leftmost (Learn Word sits on the Manual Edit row instead). The row
+        # lives inside a frameless horizontal scroll area so the pills scroll
+        # instead of resizing the dialog: the area's size policy ignores the
+        # row's own width (the dialog is laid out by the other rows), the
+        # scrollbar is AsNeeded, and its extent is reserved in the row's height
+        # so the bar's appearance never changes the dialog's height. The label
+        # carries the live pill count ('Suggestions (N):', refreshed on every
+        # pill rebuild).
+        self._suggestionScroll = QScrollArea(self._unknownGroup)
+        self._suggestionScroll.setObjectName("suggestionScroll")
+        self._suggestionScroll.setFrameShape(QFrame.Shape.NoFrame)
+        # The area manages the row's size (it fills the viewport), but the row
+        # keeps a minimum width equal to its content so the scrollbar appears
+        # when the pills overflow — set explicitly on every rebuild (see
+        # :meth:`_rebuildSuggestions`), because the area does not honour the
+        # row's layout minimum on its own.
+        self._suggestionScroll.setWidgetResizable(True)
+        self._suggestionScroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._suggestionScroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # The area never demands the content's width: the dialog width comes
+        # from the other rows, and the pills scroll inside the area. Ignored
+        # (not Preferred/Expanding) so the layout never stretches the area to
+        # fit the pills — the pills would then never overflow.
+        self._suggestionScroll.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self._pillRow = QWidget()
         self._pillRow.setObjectName("suggestionRow")
         self._pillRowLayout = QHBoxLayout(self._pillRow)
         self._pillRowLayout.setContentsMargins(0, 0, 0, 0)
         self._pillRowLayout.addStretch()  # under LTR: trails right, pills pack left
         # Reserve the row's height so it never reflows the form: an empty row
         # (no unknown words, a word with no suggestions) would otherwise
-        # collapse below the pills. The probe's size hint reserves the widest
-        # border state in every state, measured against the editor font the
-        # real pills carry (assigned at creation and by
-        # :meth:`applyEditorFont`), so one measurement holds.
+        # collapse below the pills, and the horizontal scrollbar's appearance
+        # (AsNeeded) would re-grow the dialog. The probe's size hint reserves
+        # the widest border state in every state, measured against the editor
+        # font the real pills carry (assigned at creation and by
+        # :meth:`applyEditorFont`), plus the scrollbar's extent, so one
+        # measurement holds for both.
         probe = SuggestionPill(SuggestionOption("", 0))
         probe.setFont(self._editorFont)
-        self._pillRow.setMinimumHeight(probe.sizeHint().height())
+        pillHeight = probe.sizeHint().height()
         probe.deleteLater()
-        suggestionLabel = QLabel("Suggestion(s):", self._unknownGroup)
-        suggestionLabel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
-        groupLayout.addRow(suggestionLabel, self._pillRow)
+        extent = self._suggestionScroll.horizontalScrollBar().sizeHint().height()
+        # The scrollbar's extent is reserved in the area's height (not just the
+        # row's) so the reserved strip belongs to the row — the bar's
+        # appearance never re-grows the dialog.
+        self._suggestionScroll.setMinimumHeight(pillHeight + extent)
+        self._pillRow.setMinimumHeight(pillHeight + extent)
+        self._suggestionScroll.setWidget(self._pillRow)
+        self._suggestionRowLabel = QLabel("Suggestions (0):", self._unknownGroup)
+        self._suggestionRowLabel.setObjectName("suggestionRowLabel")
+        self._suggestionRowLabel.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding
+        )
+        groupLayout.addRow(self._suggestionRowLabel, self._suggestionScroll)
 
         # Row 3 — Manual Edit: the box, with the Learn Word button on the
         # right. The box is fully LTR: it inherits the group's direction and
@@ -3036,7 +3090,8 @@ class ProofreadDialog(QDialog):
         row from :meth:`ProofreadHost.suggestions` for *word*. With ``None`` or no
         suggestions the row is left empty. The known-target flow keys the row on
         the target's word (and, on a live box edit, the box text) instead of the
-        unknown word.
+        unknown word. The row label carries the live pill count
+        (``'Suggestions (N):'``), refreshed on every rebuild.
 
         Args:
             word: the word the suggestions key on, or ``None`` for an empty row.
@@ -3045,18 +3100,25 @@ class ProofreadDialog(QDialog):
             self._pillRowLayout.removeWidget(pill)
             pill.setParent(None)
             pill.deleteLater()
-        if word is None:
-            return
-        for option in self.host.suggestions(word):
-            pill = SuggestionPill(option, self._pillRow)
-            # A content surface: the explicit editor font — the same font
-            # the probe measured the row reservation against.
-            pill.setFont(self._editorFont)
-            # Insert before the trailing stretch so the pills stay compact
-            # (the stretch must remain the row's last item); under the
-            # group's LTR the first pill lands leftmost.
-            self._pillRowLayout.insertWidget(self._pillRowLayout.count() - 1, pill)
-            pill.chosen.connect(self._onPillChosen)
+        count = 0
+        if word is not None:
+            for option in self.host.suggestions(word):
+                pill = SuggestionPill(option, self._pillRow)
+                # A content surface: the explicit editor font — the same font
+                # the probe measured the row reservation against.
+                pill.setFont(self._editorFont)
+                # Insert before the trailing stretch so the pills stay compact
+                # (the stretch must remain the row's last item); under the
+                # group's LTR the first pill lands leftmost.
+                self._pillRowLayout.insertWidget(self._pillRowLayout.count() - 1, pill)
+                pill.chosen.connect(self._onPillChosen)
+                count += 1
+        # The scroll area resizes the row to the viewport, so the row's
+        # minimum width must carry the content's width explicitly for the
+        # horizontal scrollbar to appear when the pills overflow (the area
+        # does not honour the row's layout minimum on its own).
+        self._pillRow.setMinimumWidth(self._pillRow.sizeHint().width())
+        self._suggestionRowLabel.setText(f"Suggestions ({count}):")
 
     def _onPillChosen(self, text: str) -> None:
         """A pill was clicked: apply its text to the current word at once.

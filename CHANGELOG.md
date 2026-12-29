@@ -47,6 +47,20 @@ into this release version.
   side) are on screen and the thumb sits all the way to the right. View-only —
   a scrollbar position never edits, re-highlights, or signals the document.
 
+### Changed
+
+- The proofread dialog is now **non-modal**: the host application keeps
+  working while it is open (the on-screen keyboard stays usable), while
+  `PyRaya` itself is disabled so no interaction reaches the editor, and its
+  pre-open enabled state is restored when the dialog closes. The dialog is
+  parented to the editor's parent (a sibling), so disabling `PyRaya` does not
+  disable it, and it takes the editor font via a new optional `editorFont`
+  constructor parameter. A second open while one is active is a no-op.
+- The proofread dialog's suggestion row scrolls horizontally when the pills
+  overflow, so changing them never changes the dialog's width or height (the
+  scrollbar's extent is reserved in the row's height), and its label carries
+  the live pill count — "Suggestions (N):".
+
 ## [0.1.0a24] - 2026-12-28
 
 ### Fixed

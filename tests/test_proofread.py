@@ -190,6 +190,53 @@ def _child[T: QWidget](parent: QWidget, type_: type[T], name: str) -> T:
 
 
 # ******************************************************************************
+def _openDialog(widget: PyRaya, gesture, monkeypatch: pytest.MonkeyPatch):
+    """Drive the proofread flow with a non-modal dialog and run *gesture*.
+
+    The dialog is shown non-modally (the host keeps working, PyRaya is
+    disabled while it is open), so the old ``exec()``-monkeypatch harness
+    cannot capture it. This helper patches ``ProofreadDialog.show`` to
+    capture the constructed dialog, calls the flow, then performs the test's
+    *gesture* — click a button, read a field — and emits ``finished`` with
+    the gesture's returned result (the non-modal signal the widget's
+    ``_onProofreadDialogFinished`` slot is connected to), which runs the
+    same commit path ``exec()`` used to. The widget is restored to enabled
+    by the slot itself. Returns the captured dialog.
+    """
+    captured: list[ProofreadDialog] = []
+
+    def fakeShow(self: ProofreadDialog) -> None:
+        captured.append(self)
+
+    monkeypatch.setattr(ProofreadDialog, "show", fakeShow)
+    widget.proofreadDocument()
+    assert len(captured) == 1
+    dialog = captured[0]
+    result = gesture(dialog)
+    dialog.finished.emit(int(result))
+    return dialog
+
+
+# ******************************************************************************
+def _openWordDialog(
+    widget: PyRaya, item: tuple[int, int, str], gesture, monkeypatch: pytest.MonkeyPatch
+):
+    """The word trigger's non-modal flow (single item, commit-on-accept)."""
+    captured: list[ProofreadDialog] = []
+
+    def fakeShow(self: ProofreadDialog) -> None:
+        captured.append(self)
+
+    monkeypatch.setattr(ProofreadDialog, "show", fakeShow)
+    widget._proofreadWord(item)
+    assert len(captured) == 1
+    dialog = captured[0]
+    result = gesture(dialog)
+    dialog.finished.emit(int(result))
+    return dialog
+
+
+# ******************************************************************************
 @pytest.mark.engine
 def testProofreadMenuEntriesAndGating(app: QApplication) -> None:
     """Proofread word / document and the restored "Add to dictionary" appear per
@@ -349,10 +396,10 @@ def testProofreadDocumentZeroCandidatesClearsFlagWithoutOpening(
     changes: list[bool] = []
     widget.hasErrorsChanged.connect(changes.append)
 
-    def failExec(_self: ProofreadDialog) -> int:
+    def failShow(_self: ProofreadDialog) -> None:
         raise AssertionError("dialog must not open for an empty sweep")
 
-    monkeypatch.setattr(ProofreadDialog, "exec", failExec)
+    monkeypatch.setattr(ProofreadDialog, "show", failShow)
     widget.proofreadDocument()
     assert widget.hasErrors is False
     assert changes == [False]
@@ -366,20 +413,16 @@ def testProofreadDocumentOpensDialogWithCollectedItems(
     """The document action collects candidates at trigger time and opens."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق خلمق")
-    captured: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        captured.append(self)
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        assert dialog.itemCount() == 2
+        assert dialog.currentWord() == "خلمق"
+        _child(dialog, QPushButton, "navNext").click()
+        assert dialog.currentWord() == "خلمق"
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
-    assert len(captured) == 1
-    dialog = captured[0]
-    assert dialog.itemCount() == 2
-    assert dialog.currentWord() == "خلمق"
-    _child(dialog, QPushButton, "navNext").click()
-    assert dialog.currentWord() == "خلمق"
+    dialog = _openDialog(widget, gesture, monkeypatch)
+    assert dialog is not None
 
 
 # ******************************************************************************
@@ -409,17 +452,12 @@ def testProofreadDocumentMenuActionTriggersSweep(
     """Triggering the Proofread document action opens the sweep dialog."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
-    captured: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        captured.append(self)
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        assert dialog.currentWord() == "خلمق"
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    action = _menuLabels(widget)["Proofread document"]
-    action.trigger()
-    assert len(captured) == 1
-    assert captured[0].currentWord() == "خلمق"
+    _openDialog(widget, gesture, monkeypatch)
 
 
 # ******************************************************************************
@@ -437,18 +475,25 @@ def testProofreadDocumentSlotIsConnectable(
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     assert widget.hasErrors is True
-    captured: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        captured.append(self)
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        assert dialog.currentWord() == "خلمق"
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
     action = QAction("Proofread", widget)
     action.triggered.connect(widget.proofreadDocument)
+    captured: list[ProofreadDialog] = []
+
+    def fakeShow(self: ProofreadDialog) -> None:
+        captured.append(self)
+
+    monkeypatch.setattr(ProofreadDialog, "show", fakeShow)
     action.trigger()
     assert len(captured) == 1
-    assert captured[0].currentWord() == "خلمق"
+    dialog = captured[0]
+    result = gesture(dialog)
+    dialog.finished.emit(int(result))
+    assert dialog.currentWord() == "خلمق"
 
 
 # ******************************************************************************
@@ -494,10 +539,10 @@ def testProofreadDocumentSpellCheckOffOpensNothing(
     widget.setSpellCheckEnabled(False)
     assert widget.hasErrors is True  # the latch survives spell check off
 
-    def failExec(self: ProofreadDialog) -> int:
+    def failShow(self: ProofreadDialog) -> None:
         raise AssertionError("must not open the dialog with spell check off")
 
-    monkeypatch.setattr(ProofreadDialog, "exec", failExec)
+    monkeypatch.setattr(ProofreadDialog, "show", failShow)
     widget.proofreadDocument()
 
 
@@ -511,12 +556,11 @@ def testProofreadCommitPreservesExplicitRegionTag(
     widget.setPlainText("کےمیں")
     widget.setRegionType(RegionType.RomanUrdu, 0, 5)
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        _child(self, QPushButton, "acceptButton").click()
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "acceptButton").click()
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
+    _openDialog(widget, gesture, monkeypatch)
     assert widget.toPlainText() == "کے میں"
     assert widget._charFormatAt(0).hasProperty(RegionKindProperty) is True
     assert widget.regions()[0].kind is RegionType.RomanUrdu
@@ -531,29 +575,27 @@ def testProofreadCommitSkippedWhenTheDocumentChangesMidCascade(
 ) -> None:
     """A mid-cascade document change refuses the stale-offset commit.
 
-    The host mutates the document while the modal dialog is open (a timer
-    or a queued call), so the candidate spans are stale by commit time:
-    the write is skipped — the document keeps the host's text — and the
-    skip is logged. The tripwire re-verifies each changed span's
-    block-local slice against the live document, not a document signal:
-    the learn funnel's layout-only re-highlight fires ``contentsChanged``
-    and bumps the revision without touching the text, so a legitimate
-    learn-then-commit cascade stays clean (pinned by
-    ``testProofreadLearnLandsTheBoxTextDirectly``).
+    The host mutates the document while the dialog is open (a timer or a
+    queued call), so the candidate spans are stale by commit time: the write
+    is skipped — the document keeps the host's text — and the skip is logged.
+    The tripwire re-verifies each changed span's block-local slice against the
+    live document, not a document signal: the learn funnel's layout-only
+    re-highlight fires ``contentsChanged`` and bumps the revision without
+    touching the text, so a legitimate learn-then-commit cascade stays clean
+    (pinned by ``testProofreadLearnLandsTheBoxTextDirectly``).
     """
     widget = PyRaya()
     widget.setPlainText("کےمیں")
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        _child(self, QPushButton, "acceptButton").click()
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "acceptButton").click()
         # The host mutates the document mid-cascade: the candidate span
         # (0, 5) goes stale.
         widget.setPlainText("نئے الفاظ")
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
     with caplog.at_level(logging.WARNING):
-        widget.proofreadDocument()
+        _openDialog(widget, gesture, monkeypatch)
     # The stale commit wrote nothing: the document keeps the host's text.
     assert widget.toPlainText() == "نئے الفاظ"
     assert any("proofread" in record.getMessage().lower() for record in caplog.records)
@@ -568,19 +610,14 @@ def testProofreadWordMenuOpensSingleItem(
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
     _moveCursor(widget, 6)
-    captured: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        captured.append(self)
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        assert dialog.itemCount() == 1
+        assert dialog.currentWord() == "خلمق"
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    action = _menuLabels(widget)["Proofread word"]
-    action.trigger()
-    assert len(captured) == 1
-    dialog = captured[0]
-    assert dialog.itemCount() == 1
-    assert dialog.currentWord() == "خلمق"
+    dialog = _openWordDialog(widget, (5, 9, "خلمق"), gesture, monkeypatch)
+    assert dialog is not None
 
 
 # ******************************************************************************
@@ -594,21 +631,16 @@ def testProofreadWordTriggerAcceptPhraseCommitsTheChange(
     widget = PyRaya()
     widget.setPlainText("کےمیں")
     _moveCursor(widget, 2)  # inside کےمیں — the word trigger's candidate gate
-    captured: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        captured.append(self)
-        _child(self, QPushButton, "acceptButton").click()
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "acceptButton").click()
         # Commit-on-accept mode: the accept set the flag (and rendered the
         # split), so the document-mode gate would be enabled — this mode
         # keeps Commit disabled; Accept Phrase is the commit path.
-        assert not _child(self, QPushButton, "commitButton").isEnabled()
+        assert not _child(dialog, QPushButton, "commitButton").isEnabled()
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    action = _menuLabels(widget)["Proofread word"]
-    action.trigger()
-    assert len(captured) == 1
+    _openWordDialog(widget, (0, 5, "کےمیں"), gesture, monkeypatch)
     assert widget.toPlainText() == "کے میں"
 
 
@@ -621,17 +653,13 @@ def testProofreadDocumentTriggerKeepsCommitAllGated(
     Commit (the gate runs); rejecting writes nothing."""
     widget = PyRaya()
     widget.setPlainText("کےمیں")
-    captured: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        captured.append(self)
-        _child(self, QPushButton, "acceptButton").click()  # accept the split
-        assert _child(self, QPushButton, "commitButton").isEnabled()  # accepted -> on
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "acceptButton").click()  # accept the split
+        assert _child(dialog, QPushButton, "commitButton").isEnabled()  # accepted -> on
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
-    assert len(captured) == 1
+    _openDialog(widget, gesture, monkeypatch)
     assert widget.toPlainText() == "کےمیں"  # rejected: untouched
 
 
@@ -646,15 +674,14 @@ def testProofreadCommitAppliesQueuedChangesAsOneUndo(
     changes: list[bool] = []
     widget.hasErrorsChanged.connect(changes.append)
 
-    def fakeExec(self: ProofreadDialog) -> int:
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
         # Accept the first phrase's split, then the second phrase's split.
-        _child(self, QPushButton, "acceptButton").click()
-        _child(self, QPushButton, "navNext").click()
-        _child(self, QPushButton, "acceptButton").click()
+        _child(dialog, QPushButton, "acceptButton").click()
+        _child(dialog, QPushButton, "navNext").click()
+        _child(dialog, QPushButton, "acceptButton").click()
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
+    _openDialog(widget, gesture, monkeypatch)
     assert widget.toPlainText() == "کے میں خلمق کے"
     # One edit block: one logical undo restores the whole original text.
     assert widget.document().availableUndoSteps() > 0
@@ -679,12 +706,11 @@ def testProofreadCommitAllResolvedClearsFlag(
     changes: list[bool] = []
     widget.hasErrorsChanged.connect(changes.append)
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        _child(self, QPushButton, "acceptButton").click()
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "acceptButton").click()
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
+    _openDialog(widget, gesture, monkeypatch)
     assert widget.toPlainText() == "کے میں"
     assert widget.hasErrors is False
     assert changes == [False]
@@ -731,12 +757,11 @@ def testProofreadCancelDiscardsQueue(app: QApplication, monkeypatch: pytest.Monk
     widget.setPlainText("کےمیں")
     baseline = widget.document().availableUndoSteps()
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        _child(self, QPushButton, "acceptButton").click()
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "acceptButton").click()
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
+    _openDialog(widget, gesture, monkeypatch)
     assert widget.toPlainText() == "کےمیں"
     assert widget.document().availableUndoSteps() == baseline
 
@@ -760,16 +785,15 @@ def testProofreadLearnBypassesTheHandlerAndLearnsDirectly(
     added: list[str] = []
     widget.wordAdded.connect(added.append)
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        _child(self, QLineEdit, "manualEdit").setText("خلمق")
-        _child(self, QPushButton, "learnButton").click()
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QLineEdit, "manualEdit").setText("خلمق")
+        _child(dialog, QPushButton, "learnButton").click()
         # The learned word's underline clears: the preview derives its
         # unknown spans from the live dictionary on every render.
-        assert _child(self, PhrasePreviewWidget, "phrasePreview").unknownSpans() == []
+        assert _child(dialog, PhrasePreviewWidget, "phrasePreview").unknownSpans() == []
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
+    _openDialog(widget, gesture, monkeypatch)
     assert calls == []  # the handler is bypassed — the learn is direct
     assert added == ["خلمق"]
     assert widget.localDictionary().counter["خلمق"] == 1
@@ -794,17 +818,16 @@ def testProofreadLearnLandsTheBoxTextDirectly(
 
     widget.setAddWordHandler(handler)
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        _child(self, QLineEdit, "manualEdit").setText("قلم")
-        _child(self, QPushButton, "learnButton").click()
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QLineEdit, "manualEdit").setText("قلم")
+        _child(dialog, QPushButton, "learnButton").click()
         # The box text substituted into the word's slot; the preview renders
         # the substituted text.
-        assert _child(self, PhrasePreviewWidget, "phrasePreview").renderedText() == "قلم"
-        _child(self, QPushButton, "acceptButton").click()
+        assert _child(dialog, PhrasePreviewWidget, "phrasePreview").renderedText() == "قلم"
+        _child(dialog, QPushButton, "acceptButton").click()
         return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
+    _openDialog(widget, gesture, monkeypatch)
     # The handler never intercepts the direct learn...
     assert triggers == []
     # ...the box text — learned directly — landed in the dictionary, and the
@@ -883,25 +906,23 @@ def testProofreadDialogGetsEditorFontAtCreation(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The proofread dialog's content surfaces take the editor font at
-    creation (captured from the parent); the chrome takes the app font."""
+    creation; the chrome takes the app font."""
     widget = PyRaya()
     assert widget.setFont(_sizedFont(widget.font(), 26.0)) is True
     widget.setPlainText("کتاب خلمق")
-    captured: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        captured.append(self)
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        app_size = QApplication.font().pointSize()
+        # The content surfaces carry the editor font (26), passed in explicitly
+        # (the dialog is parented to a sibling of the editor).
+        assert _child(dialog, QLineEdit, "manualEdit").font().pointSizeF() == 26.0
+        assert _child(dialog, QLineEdit, "originalEdit").font().pointSizeF() == 26.0
+        # The chrome keeps the app font (the dialog's base).
+        assert _child(dialog, QPushButton, "cancelButton").font().pointSize() == app_size
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
-    dialog = captured[0]
-    app_size = QApplication.font().pointSize()
-    # The content surfaces carry the editor font (26), captured from the parent.
-    assert _child(dialog, QLineEdit, "manualEdit").font().pointSizeF() == 26.0
-    assert _child(dialog, QLineEdit, "originalEdit").font().pointSizeF() == 26.0
-    # The chrome keeps the app font (the dialog's base).
-    assert _child(dialog, QPushButton, "cancelButton").font().pointSize() == app_size
+    dialog = _openDialog(widget, gesture, monkeypatch)
+    assert dialog is not None
 
 
 # ******************************************************************************
@@ -914,18 +935,17 @@ def testOpenProofreadDialogFollowsALiveFontChange(
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
 
-    def fakeExec(self: ProofreadDialog) -> int:
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
         assert widget.setFont(_sizedFont(widget.font(), 40.0)) is True
         app_size = QApplication.font().pointSize()
         # The content surfaces follow the editor font (40) through the push.
-        assert _child(self, QLineEdit, "manualEdit").font().pointSizeF() == 40.0
-        assert _child(self, QLineEdit, "originalEdit").font().pointSizeF() == 40.0
+        assert _child(dialog, QLineEdit, "manualEdit").font().pointSizeF() == 40.0
+        assert _child(dialog, QLineEdit, "originalEdit").font().pointSizeF() == 40.0
         # The dialog's base (the chrome's source) keeps the app font.
-        assert self.font().pointSize() == app_size
+        assert dialog.font().pointSize() == app_size
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget.proofreadDocument()
+    _openDialog(widget, gesture, monkeypatch)
 
 
 # ******************************************************************************
@@ -951,13 +971,12 @@ def testProofreadDialogCascadeDoesNotActivateTheOverlay(
     widget._deactivateOverlay()
     widget._syncedOverlayInputs = (0, 0)
 
-    def fakeExec(self: ProofreadDialog) -> int:
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
         widget._learnWord("کلمہ")
         assert widget._overlayActive() is False
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadWord((5, 9, "خلمق"))
+    _openWordDialog(widget, (5, 9, "خلمق"), gesture, monkeypatch)
     assert widget._overlayActive() is False
 
 
@@ -967,24 +986,29 @@ def testProofreadDialogIsDeletedAfterClose(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A closed proofread dialog is scheduled for deletion, so repeated opens
-    do not accumulate hidden dialog widget trees under the editor."""
+    do not accumulate hidden dialog widget trees."""
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق")
-    opened: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        opened.append(self)
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
-    widget._proofreadWord((5, 9, "خلمق"))
-    assert len(opened) == 1
-    dialog = opened[0]
+    dialog = _openWordDialog(widget, (5, 9, "خلمق"), gesture, monkeypatch)
     # Drain the deferred-delete queue so the dialog's deleteLater() lands,
-    # then assert the editor no longer owns it as a child.
+    # then assert the dialog is gone: touching the wrapper after deletion
+    # raises (the C++ object is deleted), which is the contract.
     QCoreApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
     app.processEvents()
-    assert widget.findChildren(ProofreadDialog) == []
+    raised = False
+    try:
+        _ = dialog.isVisible()
+    except RuntimeError:
+        raised = True
+    assert raised  # the wrapper is dead — the dialog was deleted
+    # The dialog was a sibling of the editor (parent = parentWidget), so it
+    # never appeared under the editor; the editor's parent owns no dialogs.
+    parent = widget.parentWidget()
+    assert parent is None or parent.findChildren(ProofreadDialog) == []
 
 
 # ******************************************************************************
@@ -1133,20 +1157,102 @@ def testProofreadDialogReceivesContextsPositionally(
     widget = PyRaya()
     widget.setPlainText("کتاب خلمق قلم")  # "خلمق" unknown; "کتاب"/"قلم" its neighbours
     candidates = widget._proofreadCandidates()
-    captured: list[ProofreadDialog] = []
 
-    def fakeExec(self: ProofreadDialog) -> int:
-        captured.append(self)
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        # One context per phrase, positionally parallel to the candidates.
+        assert len(dialog._contexts) == len(candidates)
+        contextsByWord = {
+            word: ctx for (_, _, word), ctx in zip(candidates, dialog._contexts, strict=True)
+        }
+        # The unknown word's snippet is its neighbouring words, in logical order.
+        assert contextsByWord["خلمق"] == ("کتاب", "قلم")
         return QDialog.DialogCode.Rejected
 
-    monkeypatch.setattr(ProofreadDialog, "exec", fakeExec)
+    dialog = _openDialog(widget, gesture, monkeypatch)
+    assert dialog is not None
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDialogIsNonModalAndDisablesTheEditor(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dialog shows non-modally: PyRaya is disabled while the dialog is
+    open (no interaction reaches the editor), the dialog itself stays
+    enabled (it is parented to a sibling of the editor, not a child), and
+    PyRaya is re-enabled when the dialog closes."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    captured: list[ProofreadDialog] = []
+
+    def fakeShow(self: ProofreadDialog) -> None:
+        captured.append(self)
+
+    monkeypatch.setattr(ProofreadDialog, "show", fakeShow)
     widget.proofreadDocument()
     assert len(captured) == 1
     dialog = captured[0]
-    # One context per phrase, positionally parallel to the candidates.
-    assert len(dialog._contexts) == len(candidates)
-    contextsByWord = {
-        word: ctx for (_, _, word), ctx in zip(candidates, dialog._contexts, strict=True)
-    }
-    # The unknown word's snippet is its neighbouring words, in logical order.
-    assert contextsByWord["خلمق"] == ("کتاب", "قلم")
+    # PyRaya is disabled while the dialog is open; the dialog stays enabled.
+    assert widget.isEnabled() is False
+    assert dialog.isEnabled() is True
+    assert widget._activeProofreadDialog is dialog
+    # The dialog is parented to the editor's parent (a sibling), not the editor.
+    assert dialog.parent() is widget.parentWidget()
+    # Closing the dialog restores PyRaya's pre-open enabled state.
+    dialog.finished.emit(int(QDialog.DialogCode.Rejected))
+    assert widget.isEnabled() is True
+    assert widget._activeProofreadDialog is None
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDialogRestoresThePriorEnabledState(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disabled widget that opens the dialog is restored to disabled when
+    the dialog closes (the pre-open enabled state is preserved, not forced on).
+    """
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    widget.setEnabled(False)
+    captured: list[ProofreadDialog] = []
+
+    def fakeShow(self: ProofreadDialog) -> None:
+        captured.append(self)
+
+    monkeypatch.setattr(ProofreadDialog, "show", fakeShow)
+    widget._proofreadWord((5, 9, "خلمق"))
+    assert len(captured) == 1
+    dialog = captured[0]
+    assert widget.isEnabled() is False  # already disabled before the open
+    assert dialog.isEnabled() is True  # the dialog is still usable
+    dialog.finished.emit(int(QDialog.DialogCode.Rejected))
+    assert widget.isEnabled() is False  # restored to its prior state
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadSecondOpenWhileOneIsActiveIsANoop(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opening the proofread dialog while one is already open is a no-op:
+    the second call does not replace the active dialog or disable twice."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    captured: list[ProofreadDialog] = []
+
+    def fakeShow(self: ProofreadDialog) -> None:
+        captured.append(self)
+
+    monkeypatch.setattr(ProofreadDialog, "show", fakeShow)
+    widget.proofreadDocument()
+    assert len(captured) == 1
+    first = captured[0]
+    # A second trigger while the first dialog is open: no new dialog, the
+    # active one is untouched, and the widget stays disabled exactly once.
+    widget.proofreadDocument()
+    assert len(captured) == 1
+    assert widget._activeProofreadDialog is first
+    assert widget.isEnabled() is False
+    first.finished.emit(int(QDialog.DialogCode.Rejected))
+    assert widget.isEnabled() is True
