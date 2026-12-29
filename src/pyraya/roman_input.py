@@ -1337,9 +1337,17 @@ class RomanOverlay(QWidget):
         The height is the same in both orientations — the line edit, the
         :data:`OverlayLayoutSpacing` gap, and the list — so the host can
         flip the list without re-deriving the overlay's footprint.
+
+        The line edit is budgeted at the height the layout will actually
+        allocate it: a line edit's minimum size hint can exceed its size
+        hint (a style/font quirk), and the layout honours the larger
+        minimum. Budgeting the bare size hint would starve the list by the
+        difference — enough for the host's row quantisation to drop a whole
+        row, or collapse a single-row list to nothing.
         """
         line = self._lineEdit.sizeHint()
+        lineHeight = max(line.height(), self._lineEdit.minimumSizeHint().height())
         listHint = self._list.sizeHint()
         width = max(line.width(), listHint.width())
-        height = line.height() + OverlayLayoutSpacing + listHint.height()
+        height = lineHeight + OverlayLayoutSpacing + listHint.height()
         return QSize(width, height)

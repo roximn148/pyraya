@@ -223,9 +223,11 @@ rows fit at a time with the list scrolling so the picked row stays visible.
 The lookup is capped to the dictionary's longest word, so a long typed word
 stays fast; the cap affects only the lookup, so the full word still commits.
 
-Space or any punctuation key commits the selected word, and a typed
-Urdu mark such as ۔ or ، goes with it. A digit commits too, landing in
-its Eastern Arabic-Indic form as the separator (see
+A left click on a visible suggestion row commits that row directly — the
+clicked word, not the highlighted one — with the same result as moving to
+it and pressing `Enter`. Space or any punctuation key commits the selected
+word, and a typed Urdu mark such as ۔ or ، goes with it. A digit commits
+too, landing in its Eastern Arabic-Indic form as the separator (see
 [Character substitution](#character-substitution)). Enter does not start
 a new line; `Ctrl+Enter` does. `Ctrl+Up` and `Ctrl+Down` commit the
 selected word without any separator and move the cursor one line up or

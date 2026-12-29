@@ -1335,6 +1335,7 @@ def _sendMouse(
     x: int,
     y: int,
     modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    button: Qt.MouseButton = Qt.MouseButton.LeftButton,
 ) -> None:
     """Send a synthesized mouse event at viewport coordinates (x, y).
 
@@ -1349,6 +1350,8 @@ def _sendMouse(
         x: The x coordinate in viewport coordinates.
         y: The y coordinate in viewport coordinates.
         modifiers: The keyboard modifiers carried by the event.
+        button: The mouse button carried by the event (default left; a
+            right-button press exercises the pass-through path).
     """
     globalPos = widget.viewport().mapToGlobal(QPoint(x, y))
     top = QApplication.widgetAt(globalPos.x(), globalPos.y())
@@ -1356,25 +1359,49 @@ def _sendMouse(
     local = top.mapFromGlobal(globalPos)
     if kind == "move":
         etype = QEvent.Type.MouseMove
-        button = Qt.MouseButton.NoButton
+        # A drag's move events carry no triggering button, but the held
+        # field must still report the drag button or the widget drops the
+        # selection drag mid-gesture.
+        sendButton = Qt.MouseButton.NoButton
+        heldButton = Qt.MouseButton.LeftButton
     else:
         etype = {
             "press": QEvent.Type.MouseButtonPress,
             "release": QEvent.Type.MouseButtonRelease,
             "dbclick": QEvent.Type.MouseButtonDblClick,
         }[kind]
-        button = Qt.MouseButton.LeftButton
+        sendButton = button
+        heldButton = button
     QCoreApplication.sendEvent(
         top,
         QMouseEvent(
             etype,
             QPointF(local.x(), local.y()),
             globalPos,
-            button,
-            Qt.MouseButton.LeftButton,
+            sendButton,
+            heldButton,
             modifiers,
         ),
     )
+
+
+# ******************************************************************************
+def _rowCenter(widget: PyRaya, overlay: RomanOverlay, rowOffset: int) -> QPoint:
+    """The viewport-coordinate centre of a visible suggestion row.
+
+    ``rowOffset`` is the row's position within the *visible* window (0 = the
+    topmost visible row), so the helper tracks the list's scroll window:
+    the returned point is what a real click at that row's centre hits.
+
+    Args:
+        widget: The host widget (its viewport is the mapping target).
+        overlay: The overlay owning the suggestion list.
+        rowOffset: The row's offset within the visible window.
+    """
+    suggestionList = overlay.suggestionList()
+    rowHeight = suggestionList.rowHeight()
+    local = QPoint(suggestionList.width() // 2, rowOffset * rowHeight + rowHeight // 2)
+    return suggestionList.mapTo(widget.viewport(), local)
 
 
 # ******************************************************************************
@@ -3437,6 +3464,292 @@ def testPostCommitResyncBypassesMouseFlag(app: QApplication) -> None:
     assert overlay is not None and overlay.isVisible()
     assert overlay.lineEdit().text() == "dost"
     assert overlay.lineEdit().cursorPosition() == 4
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testOverlayBudgetsLineEditMinimumSoRowsStayWhole(app: QApplication) -> None:
+    """The overlay's size hint budgets the line edit at the height the layout
+    actually allocates it.
+
+    A line edit's minimum size hint can exceed its size hint (a style/font
+    quirk — the offscreen/Jalebi-Mono line edit reports 28 vs 27), and the
+    layout honours the larger minimum. Budgeting the bare size hint starves
+    the suggestion list by the difference, and the row quantisation then
+    drops a whole row — or collapses a single-row list to zero height,
+    hiding the suggestion (and its click target) entirely.
+    """
+    widget = PyRaya()
+    widget.show()
+    widget.resize(600, 400)
+    widget.setPlainText("hello پانی world")
+    widget.setRomanInputEnabled(True)
+    span = _wordSpanOnLine(widget, "پانی", "first")
+    assert span is not None
+    _moveCursor(widget, span[0] + 1)
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    lineEdit = overlay.lineEdit()
+    suggestionList = overlay.suggestionList()
+    rowHeight = suggestionList.rowHeight()
+    # The quirk the fix guards against: the layout allocates the line edit
+    # its minimum, which is at least its size hint.
+    assert lineEdit.minimumSizeHint().height() >= lineEdit.sizeHint().height()
+    # Six suggestions, room for the five-row cap: the list must show five
+    # whole rows, not four (the starved-and-snapped result).
+    assert suggestionList.rowCount() == 6
+    assert suggestionList.height() == 5 * rowHeight
+    assert suggestionList.visibleRowCount() == 5
+
+    # A single-row list is never collapsed to zero height: an exact match
+    # with no learn row still renders one whole row.
+    single = PyRaya()
+    single.show()
+    single.resize(600, 400)
+    single.setPlainText("hello خوش world")
+    single.setRomanInputEnabled(True)
+    singleSpan = _wordSpanOnLine(single, "خوش", "first")
+    assert singleSpan is not None
+    _moveCursor(single, singleSpan[0] + 1)
+    singleOverlay = single._overlay
+    assert singleOverlay is not None and singleOverlay.isVisible()
+    singleList = singleOverlay.suggestionList()
+    assert singleList.rowCount() == 1
+    assert singleList.height() == singleList.rowHeight()  # one whole row, not zero
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testClickOnSuggestionRowCommitsTheClickedRow(app: QApplication) -> None:
+    """A left click on a suggestion row commits that row — not the
+    highlighted one — with Enter semantics: the clicked word replaces the
+    active word, no separator, the overlay closes, one logical undo."""
+    widget = PyRaya()
+    widget.show()
+    widget.resize(600, 400)
+    widget.setPlainText("hello پانی world")
+    widget.setRomanInputEnabled(True)
+    span = _wordSpanOnLine(widget, "پانی", "first")
+    assert span is not None
+    _moveCursor(widget, span[0] + 1)
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    suggestionList = overlay.suggestionList()
+    assert suggestionList.rowCount() == 6  # pany: one exact + five fuzzy
+    assert suggestionList.visibleRowCount() == 5
+    assert suggestionList.selectedIndex() == 0  # the exact word leads, highlighted
+    rows = suggestionList._rows
+    clicked = rows[3]
+    assert clicked.arabic != rows[0].arabic  # the clicked row is not the highlighted one
+
+    committed: list[tuple[str, str]] = []
+    changed: list[int] = []
+    widget.romanWordCommitted.connect(lambda w, r: committed.append((w, r)))
+    widget.regionsChanged.connect(lambda: changed.append(1))
+    baseline = widget.document().availableUndoSteps()
+
+    point = _rowCenter(widget, overlay, 3)
+    _sendMouse(widget, "press", point.x(), point.y())
+
+    assert widget.toPlainText() == "hello " + clicked.arabic + " world"
+    assert committed == [(clicked.arabic, "pany")]
+    assert changed == [1]  # a writing commit signals the region change
+    assert widget.textCursor().position() == span[0] + len(clicked.arabic)
+    assert not widget._overlayActive()  # the overlay closed (Enter semantics)
+    # the selection replacement is two undo steps (delete + insert), but a
+    # single undo reverts the whole commit
+    assert widget.document().availableUndoSteps() == baseline + 2
+    widget.undo()
+    assert widget.toPlainText() == "hello پانی world"
+    assert widget.document().availableUndoSteps() == baseline
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testRowClickReleaseIsInert(app: QApplication) -> None:
+    """The release of a row click is inert: it neither moves the cursor to
+    the release point nor re-opens the overlay over whatever is beneath it."""
+    widget = PyRaya()
+    widget.show()
+    widget.resize(600, 400)
+    widget.setPlainText("hello پانی world دوست")
+    widget.setRomanInputEnabled(True)
+    span = _wordSpanOnLine(widget, "پانی", "first")
+    assert span is not None
+    _moveCursor(widget, span[0] + 1)
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+
+    point = _rowCenter(widget, overlay, 3)
+    _sendMouse(widget, "press", point.x(), point.y())
+    assert not widget._overlayActive()  # the press committed and closed it
+    cursorAfterPress = widget.textCursor().position()
+
+    # Release far from the row, over the other Urdu word: a pass-through
+    # release would resync and could re-open the overlay over دوست.
+    otherSpan = _wordSpanOnLine(widget, "دوست", "first")
+    assert otherSpan is not None
+    otherRect = widget._wordRect(*otherSpan)
+    _sendMouse(widget, "release", otherRect.right(), otherRect.center().y())
+
+    assert widget.textCursor().position() == cursorAfterPress  # the cursor stayed
+    assert not widget._overlayActive()  # and the overlay stayed closed
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testRightClickOnSuggestionRowPassesThrough(app: QApplication) -> None:
+    """A right click on a suggestion row is not a commit: only the left
+    button is intercepted, so the right press takes the normal document
+    path (deactivating the overlay, taking mouse ownership)."""
+    widget = PyRaya()
+    widget.show()
+    widget.resize(600, 400)
+    widget.setPlainText("hello پانی world")
+    widget.setRomanInputEnabled(True)
+    span = _wordSpanOnLine(widget, "پانی", "first")
+    assert span is not None
+    _moveCursor(widget, span[0] + 1)
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    original = widget.toPlainText()
+
+    point = _rowCenter(widget, overlay, 3)
+    _sendMouse(widget, "press", point.x(), point.y(), button=Qt.MouseButton.RightButton)
+
+    assert not widget._overlayActive()  # the right press fell through
+    assert widget.toPlainText() == original  # nothing committed
+    assert widget._mouseActive  # the normal document press path ran
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testClickInOverlayGapOutsideListPassesThrough(app: QApplication) -> None:
+    """A left press in the overlay's gap (between the line edit and the
+    list) is not on a row: it passes through to the document like any
+    other non-list press, deactivating the overlay."""
+    widget = PyRaya()
+    widget.show()
+    widget.resize(600, 400)
+    widget.setPlainText("hello پانی world")
+    widget.setRomanInputEnabled(True)
+    span = _wordSpanOnLine(widget, "پانی", "first")
+    assert span is not None
+    _moveCursor(widget, span[0] + 1)
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    original = widget.toPlainText()
+
+    # The gap's midpoint (OverlayLayoutSpacing is 4 px), mapped to the viewport.
+    gapY = overlay.lineEdit().height() + 2
+    gapPoint = overlay.mapTo(widget.viewport(), QPoint(overlay.width() // 2, gapY))
+    _sendMouse(widget, "press", gapPoint.x(), gapPoint.y())
+
+    assert not widget._overlayActive()  # the press fell through to the document
+    assert widget.toPlainText() == original  # nothing committed
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testClickOnScrolledSuggestionListCommitsTheVisibleRow(app: QApplication) -> None:
+    """The row hit-test accounts for the list's scroll window: with
+    ``firstRow`` scrolled past 0, clicking a visible row commits that
+    row's word, not the list's first row."""
+    widget = PyRaya()
+    widget.show()
+    widget.resize(600, 400)
+    widget.setPlainText("hello پانی world")
+    widget.setRomanInputEnabled(True)
+    span = _wordSpanOnLine(widget, "پانی", "first")
+    assert span is not None
+    _moveCursor(widget, span[0] + 1)
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    suggestionList = overlay.suggestionList()
+    assert suggestionList.rowCount() == 6
+    assert suggestionList.visibleRowCount() == 5
+
+    # Scroll the window to the last row: firstRow becomes 1, so the visible
+    # rows are indices 1..5.
+    suggestionList.select(5)
+    assert suggestionList.firstRow() == 1
+    rows = suggestionList._rows
+    expected = rows[2].arabic  # the row at visible offset 1 (index firstRow + 1)
+
+    point = _rowCenter(widget, overlay, 1)
+    _sendMouse(widget, "press", point.x(), point.y())
+
+    assert widget.toPlainText() == "hello " + expected + " world"
+    assert not widget._overlayActive()
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testClickOnLearnRowCommitsViaLearnDialog(app: QApplication, monkeypatch) -> None:
+    """A click on the ``+ [..]`` learn row routes through the existing
+    undefined-word branch: the learn dialog decides, and its accepted word
+    is committed in place of the active word."""
+    widget = PyRaya()
+    widget.show()
+    widget.resize(600, 400)
+    widget.setPlainText("hello خوش world")
+    widget.setRomanInputEnabled(True)
+    span = _wordSpanOnLine(widget, "خوش", "first")
+    assert span is not None
+    _moveCursor(widget, span[0] + 1)
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+
+    # A zero-match roman input leaves only the undefined-word (learn) row.
+    overlay.lineEdit().setText("xqwzrty")
+    app.processEvents()
+    suggestionList = overlay.suggestionList()
+    assert suggestionList.rowCount() == 1
+    row = suggestionList.selectedRow()
+    assert row is not None and row.suggestion.isUndefined()
+
+    # The dialog accepts a word: it is committed in place of خوش.
+    monkeypatch.setattr(widget, "_learnDialog", lambda *a, **k: "نئی")
+    point = _rowCenter(widget, overlay, 0)
+    _sendMouse(widget, "press", point.x(), point.y())
+
+    assert widget.toPlainText() == "hello نئی world"
+    assert not widget._overlayActive()
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testClickOnSuggestionRowInFlippedListCommits(app: QApplication) -> None:
+    """The row hit-test is orientation-independent: with the list flipped
+    above the line edit, a click on a visible row still commits that row."""
+    widget = PyRaya()
+    widget.show()
+    widget.resize(640, 600)
+    widget.setPlainText("due\nteen\nhello ژنگز")
+    widget.setRomanInputEnabled(True)
+    span = _wordSpanOnLine(widget, "ژنگز", "lowest")
+    assert span is not None
+    _moveCursor(widget, span[0] + 1)
+    overlay = widget._overlay
+    assert overlay is not None and overlay.isVisible()
+    top = widget._wordRect(*span).top()
+    assert top > 0  # the word is not on the first line
+
+    # Shrink the viewport to just the word's line plus the line edit: the
+    # list can no longer fit below, so it flips above (clamped to the gap).
+    target = top + overlay.lineEdit().height() + 4
+    _setSizeToViewport(app, widget, 640, target)
+    assert _listAbove(overlay)
+    suggestionList = overlay.suggestionList()
+    rows = suggestionList._rows
+    expected = rows[0].arabic  # the topmost visible row (firstRow is 0)
+    assert expected != "ژنگز"  # and it differs from the document word
+
+    point = _rowCenter(widget, overlay, 0)
+    _sendMouse(widget, "press", point.x(), point.y())
+
+    assert widget.toPlainText() == "due\nteen\nhello " + expected
+    assert not widget._overlayActive()
 
 
 # ******************************************************************************

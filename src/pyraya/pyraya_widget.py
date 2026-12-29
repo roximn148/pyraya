@@ -4240,6 +4240,61 @@ class PyRaya(QPlainTextEdit):
         super().keyPressEvent(event)
 
     # ==========================================================================
+    def _handleSuggestionRowPress(self, event: QMouseEvent) -> bool:
+        """Whether a left press on the suggestion list commits the clicked row.
+
+        The overlay is mouse-transparent, so a press over it reaches the
+        document viewport; this hit-test intercepts the presses that land on
+        a *visible* suggestion row and commits that row with Enter semantics
+        (the clicked word alone, no separator, the overlay closes via the
+        unchanged commit path), consuming the press so the document never
+        sees it. The committed row is the one under the cursor — not the
+        highlighted one — resolved through the list's live geometry: the
+        scroll window (:meth:`SuggestionList.firstRow`) and the whole-row
+        height snap, so a scrolled, truncated, or flipped list commits the
+        row actually rendered at the press point.
+
+        Only the left button is intercepted. Every other press — the word
+        and line-edit area, the gap between the line edit and the list,
+        anywhere outside the list, and every right button — returns
+        ``False`` and falls through to the normal document path.
+
+        Args:
+            event: The mouse press event, in viewport coordinates.
+
+        Returns:
+            True when the press was consumed by a row commit.
+        """
+        overlay = self._overlay
+        if not self._overlayActive() or overlay is None:
+            return False
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        suggestionList = overlay.suggestionList()
+        if not suggestionList.isVisible() or suggestionList.rowCount() == 0:
+            return False
+        # The press point in the list's own coordinates (the viewport is an
+        # ancestor: viewport -> overlay -> list), then the row under it.
+        local = suggestionList.mapFrom(self.viewport(), event.position().toPoint())
+        if not suggestionList.rect().contains(local):
+            return False
+        rowHeight = suggestionList.rowHeight()
+        if rowHeight <= 0:
+            return False
+        offset = local.y() // rowHeight
+        # The list's height snaps to whole rows, so an offset within the
+        # visible-row count is a rendered row; anything past it (a
+        # transiently un-snapped height) is not clickable.
+        if offset >= suggestionList.visibleRowCount():
+            return False
+        index = suggestionList.firstRow() + offset
+        if index >= suggestionList.rowCount():
+            return False
+        suggestionList.select(index)
+        overlay.commit(Qt.Key.Key_Return, "", 0)
+        return True
+
+    # ==========================================================================
     def mousePressEvent(self, event: QMouseEvent) -> None:
         """Take ownership of a mouse press: deactivate a shown overlay.
 
@@ -4253,9 +4308,18 @@ class PyRaya(QPlainTextEdit):
         walk away from the overlay, and scrolling the suspended anchor
         back must not resurrect it afterwards.
 
+        The one exception is a left press on the visible suggestion list:
+        :meth:`_handleSuggestionRowPress` commits the clicked row and the
+        press is consumed here, so it never reaches the document (and the
+        matching release is inert — the consumed press left ``_mouseActive``
+        unset, so the release neither resyncs nor re-opens the overlay).
+
         Args:
             event: The mouse press event.
         """
+        if self._handleSuggestionRowPress(event):
+            event.accept()
+            return
         if self._overlayActive() or self._suspendedOverlay is not None:
             self._deactivateOverlay()
         self._mouseActive = True

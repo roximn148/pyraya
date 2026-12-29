@@ -23,6 +23,15 @@ into this release version.
   (the raw enum, `setLineWrapEnabled`, or a host shortcut). Hosts connect it
   to keep their wrap toggle in sync; Qt exposes no wrap-change signal of its
   own.
+- Left-click commits a roman-input suggestion row: clicking a visible row
+  commits that row — the clicked word, not the highlighted one — with the
+  bare Enter semantics (no separator), the `+ Learn` row included. The click
+  is hit-tested against the list's live geometry, so a scrolled, truncated,
+  or flipped list commits the row actually rendered at the press point; the
+  press is consumed (the document never sees it and the matching release is
+  inert), while the overlay stays mouse-transparent and every other press —
+  the word/line-edit area, the gap, anywhere outside the list, the right
+  button — passes through unchanged.
 
 ### Fixed
 
@@ -46,6 +55,14 @@ into this release version.
   its minimum when `NoWrap` is entered, so the first characters (the right
   side) are on screen and the thumb sits all the way to the right. View-only —
   a scrollbar position never edits, re-highlights, or signals the document.
+- The roman-input overlay's suggestion list no longer loses rows or collapses
+  to zero height. The overlay's size hint budgeted the line edit at its size
+  hint, but the layout allocates the line edit its *minimum* size hint, which
+  can exceed the size hint (a style/font quirk); the resulting 1-px deficit
+  starved the list, and the row quantisation then dropped a whole row — or,
+  for a single-row list, hid it entirely. The overlay now budgets the line
+  edit at the height the layout actually allocates it, so the list keeps its
+  whole rows.
 
 ### Changed
 
