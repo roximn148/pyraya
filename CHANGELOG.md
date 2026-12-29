@@ -11,6 +11,8 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a25] - 2026-12-29
+
 ### Added
 
 - Public line-wrap toggle: `PyRaya.setLineWrapEnabled(bool)` and
