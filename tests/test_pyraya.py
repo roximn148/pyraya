@@ -45,6 +45,7 @@ from pyraya import (
     _buildDemoWindow,
 )
 from pyraya.theme import LightStop
+from pyraya.wide_layout import layout_text_width
 
 
 # ******************************************************************************
@@ -150,6 +151,219 @@ def testSetAlignmentReachesEveryParagraph(app: QApplication) -> None:
     while block.isValid():
         assert block.blockFormat().alignment() == Qt.AlignmentFlag.AlignCenter
         block = block.next()
+
+
+# ******************************************************************************
+def _firstBlockLayout(app: QApplication, widget: PyRaya):
+    """Settle layout and return the first block's text layout."""
+    app.processEvents()
+    block = widget.document().firstBlock()
+    layout = block.layout()
+    if layout is None or layout.lineCount() == 0:
+        widget.document().documentLayout().ensureBlockLayout(block)
+        layout = block.layout()
+    assert layout is not None
+    assert layout.lineCount() > 0
+    return layout
+
+
+def _widestNaturalLineWidth(widget: PyRaya) -> float:
+    """Return the widest natural line width across the document."""
+    widths: list[float] = []
+    block = widget.document().firstBlock()
+    while block.isValid():
+        layout = block.layout()
+        if layout is not None:
+            for index in range(layout.lineCount()):
+                widths.append(layout.lineAt(index).naturalTextWidth())
+        block = block.next()
+    assert widths
+    return max(widths)
+
+
+# ******************************************************************************
+@pytest.mark.parametrize(
+    "alignment",
+    [Qt.AlignmentFlag.AlignRight, Qt.AlignmentFlag.AlignHCenter],
+    ids=["right", "center"],
+)
+def testNoWrapNonLeftAlignmentIsNotCrammedLeft(
+    app: QApplication, alignment: Qt.AlignmentFlag
+) -> None:
+    """NoWrap lays non-left-aligned overflow inside the document, not left of it.
+
+    ``NoWrap`` gives every paragraph one line whose natural width can exceed
+    the viewport. Qt computes alignment inside the layout's line box; when that
+    box stays at the viewport width, right and center alignment can produce a
+    negative offset and place the line left of the document origin.
+    """
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setRomanInputEnabled(False)
+    widget.resize(400, 100)
+    widget.show()
+    widget.setPlainText("ا" * 400)
+    widget.setAlignment(alignment)
+    app.processEvents()
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    layout = _firstBlockLayout(app, widget)
+    line = layout.lineAt(0)
+
+    margin = widget.document().documentMargin()
+    assert line.naturalTextWidth() > widget.viewport().width() - 2 * margin
+    assert line.naturalTextRect().x() >= margin
+
+
+def testNoWrapLineBoxTracksTheWidestNaturalLine(app: QApplication) -> None:
+    """The wide line box follows the widest natural line under NoWrap."""
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setRomanInputEnabled(False)
+    widget.resize(400, 100)
+    widget.show()
+    widget.setPlainText("ا" * 400)
+    app.processEvents()
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    app.processEvents()
+
+    before = _widestNaturalLineWidth(widget)
+    assert before > widget.viewport().width() - 2 * widget.document().documentMargin()
+
+    cursor = widget.textCursor()
+    cursor.movePosition(QTextCursor.MoveOperation.End)
+    cursor.insertText("ا" * 400)
+    app.processEvents()
+
+    widest = _widestNaturalLineWidth(widget)
+    assert widest > before
+    assert _firstBlockLayout(app, widget).lineAt(0).naturalTextRect().x() >= (
+        widget.document().documentMargin()
+    )
+
+
+def testNoWrapRightAlignmentRestoresWidgetWidthWrapping(app: QApplication) -> None:
+    """Leaving NoWrap restores normal wrapping instead of retaining the wide box."""
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setRomanInputEnabled(False)
+    widget.resize(400, 100)
+    widget.show()
+    widget.setPlainText("ا" * 400)
+    app.processEvents()
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    app.processEvents()
+    assert _firstBlockLayout(app, widget).lineCount() == 1
+
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+    layout = _firstBlockLayout(app, widget)
+
+    assert layout.lineCount() > 1
+    assert layout.lineAt(0).naturalTextRect().x() >= widget.document().documentMargin()
+
+
+def testNoWrapWideLineBoxSyncIsViewOnly(app: QApplication) -> None:
+    """The wide NoWrap line-box sync never touches the document.
+
+    Entering ``NoWrap`` on a document wider than the viewport is where the
+    sync first performs a real width write: the base handler narrows the
+    line box to the viewport and the sync re-widens it to the widest natural
+    line (through the private layout width, :mod:`pyraya.wide_layout`). That
+    write is view/layout only — it must not record an undo step, flip the
+    modified flag, bump the document revision, or emit ``regionsChanged``.
+    """
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setRomanInputEnabled(False)
+    widget.resize(400, 100)
+    widget.show()
+    widget.setPlainText("ا" * 400)
+    app.processEvents()
+    # Still WidgetWidth, so the sync is inert and the document is untouched:
+    # the snapshot below is the clean baseline.
+    revision = widget.document().revision()
+    undo_steps = widget.document().availableUndoSteps()
+    modified = widget.document().isModified()
+    fired: list[int] = []
+    # Connect after setPlainText: a non-empty setPlainText emits
+    # regionsChanged in its own right, which is not the box sync's doing.
+    widget.regionsChanged.connect(lambda: fired.append(1))
+
+    # Entering NoWrap re-widens the box to the 400-char line — a real width
+    # write (the base handler had narrowed it to the viewport).
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    app.processEvents()
+
+    assert widget.document().revision() == revision
+    assert widget.document().availableUndoSteps() == undo_steps
+    assert widget.document().isModified() is modified
+    assert not fired
+
+
+def testNoWrapWideLineBoxReseedsOnDocumentReplacement(app: QApplication) -> None:
+    """Replacing the document re-measures the wide box back toward the viewport.
+
+    The per-keystroke sync only ever grows the cached widest width — a
+    deletion can shrink a line, but the cache stays an over-estimate until a
+    full walk runs. A whole-document replacement runs exactly that full
+    walk, so the box returns to ``max(viewport, widest + 2 * margin)``. For a
+    short replacement that is the viewport width: the box shrinks back from
+    its over-wide value and never drops below the viewport.
+    """
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setRomanInputEnabled(False)
+    widget.resize(400, 100)
+    widget.show()
+    widget.setPlainText("ا" * 400)
+    app.processEvents()
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    app.processEvents()
+
+    layout = widget.document().documentLayout()
+    wide_box = layout_text_width(layout)
+    if wide_box is None:
+        pytest.skip("private line-box width bridge unavailable")
+    assert wide_box > widget.viewport().width()
+
+    widget.setPlainText("ا" * 5)
+    app.processEvents()
+
+    layout = widget.document().documentLayout()
+    box = layout_text_width(layout)
+    assert box is not None
+    assert box < wide_box  # re-measured downward: the cache was re-walked
+    assert box >= widget.viewport().width()  # never below the viewport
+
+
+def testNoWrapWideLineBoxDegradesGracefullyWithoutTheBridge(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the private-width bridge the widget keeps Qt's base behaviour.
+
+    The guarded symbol lookup must not crash when the private accessors are
+    unavailable (a 32-bit build, or a platform whose Qt build does not
+    export them): the line box stays at the viewport width and the
+    right-aligned overflow lands left of the document origin exactly as a
+    plain ``QPlainTextEdit`` does.
+    """
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setRomanInputEnabled(False)
+    widget.resize(400, 100)
+    widget.show()
+    monkeypatch.setattr("pyraya.pyraya_widget.wide_layout_available", lambda: False)
+    widget.setPlainText("ا" * 400)
+    widget.setAlignment(Qt.AlignmentFlag.AlignRight)
+    app.processEvents()
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    app.processEvents()
+
+    layout = _firstBlockLayout(app, widget)
+    line = layout.lineAt(0)
+    # Precondition: the line really overflows the viewport, so it is the base
+    # box (not the wide box) that crams it left of the margin.
+    assert line.naturalTextWidth() > widget.viewport().width()
+    assert line.naturalTextRect().x() < widget.document().documentMargin()
 
 
 # ******************************************************************************

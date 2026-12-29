@@ -11,6 +11,21 @@ into this release version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Under `NoWrap`, right-aligned and center-aligned overflowing text is no
+  longer crammed left of the document origin. Qt computes text alignment
+  inside the document layout's private line-box width, which it keeps at the
+  viewport width — so a line wider than the viewport (natural under `NoWrap`)
+  landed at a negative offset. PyRaya now widens that line box to
+  `max(viewport, widest natural line + 2 × margin)` whenever `NoWrap` is
+  active, keeping every alignment inside the document. The widening runs
+  through a guarded bridge to the layout's private `setTextWidth` / `textWidth`
+  accessors (resolved once at runtime, 64-bit only) and degrades gracefully to
+  stock `QPlainTextEdit` behaviour when the symbols are unavailable. The sync
+  is view/layout-only — no edit, undo step, modified flag, document revision
+  bump, or `regionsChanged`.
+
 ## [0.1.0a24] - 2026-12-28
 
 ### Fixed

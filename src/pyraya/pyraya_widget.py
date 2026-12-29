@@ -64,6 +64,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QLayout,
     QMenu,
+    QPlainTextDocumentLayout,
     QPlainTextEdit,
     QTextEdit,
     QWidget,
@@ -94,6 +95,7 @@ from .roman_input import (
     _sharedEngine,
 )
 from .theme import EditorStyle, SpellCheckUnderlineColor, ThemeTokens, resolveTheme
+from .wide_layout import layout_text_width, set_layout_text_width, wide_layout_available
 from .wrapping import DefaultWrapPairs, WrapPair, WrapPairs
 
 logger = logging.getLogger(__name__)
@@ -1143,6 +1145,20 @@ class PyRaya(QPlainTextEdit):
         # state-changing user decision forces the next signal to
         # re-examine. ``bypassMouse`` always proceeds.
         self._syncedOverlayInputs: tuple[int, int] | None = None
+        # NoWrap wide line box: Qt computes text alignment inside the
+        # document layout's private line-box width, which the base keeps at
+        # the viewport width — under NoWrap a line wider than the viewport
+        # then lands right- or center-aligned left of the document origin.
+        # The widget widens that box through the guarded private-width
+        # bridge (:mod:`pyraya.wide_layout`). ``_widestNaturalWidth`` caches
+        # the widest natural line width — the per-keystroke sync measures
+        # only the changed range, full walks re-seed it — and
+        # ``_pendingContentChanges`` accumulates the ``(position,
+        # changed)`` ranges a batched edit touched. View/layout-only
+        # throughout: no edit, undo step, modified flag, revision bump, or
+        # ``regionsChanged``.
+        self._widestNaturalWidth: float = 0.0
+        self._pendingContentChanges: list[tuple[int, int]] = []
         # Gutter (line-number strip): off by default; the host opts in via
         # setGutterEnabled. The gutter is a sibling of the viewport, placed
         # at the right edge of contentsRect, and reserves a right margin via
@@ -1219,6 +1235,17 @@ class PyRaya(QPlainTextEdit):
         # context menu event reaches the widget's viewport.
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._onCustomContextMenuRequested)
+        # The wide NoWrap line box tracks the document: a batched edit can
+        # emit several contentsChange before its contentsChanged (a
+        # whole-document replacement does), so the ranges accumulate here
+        # and are measured once the layout has caught up — QTextDocument
+        # notifies the document layout between the two signals, so the
+        # changed blocks' layouts are settled by then. The sync connects
+        # ahead of the overlay and wash handlers below: a width write
+        # relayouts every block, and those handlers should read the
+        # settled layout, not the one the write is about to clear.
+        document.contentsChange.connect(self._rememberContentChange)
+        document.contentsChanged.connect(self._syncWideLineWidthFromContent)
         # PySide6 emits the widget's cursorPositionChanged without its
         # position argument to Python slots, so the sync handler must be
         # argument-free; the document's cursorPositionChanged is not emitted
@@ -1622,6 +1649,10 @@ class PyRaya(QPlainTextEdit):
         self._replacingText = True
         super().setPlainText(text)
         self._replacingText = False
+        # The wide NoWrap line box re-measures the new document before the
+        # wash reads cursor geometry — the write relayouts every block, so
+        # the wash must see the settled layout (NoWrap off: this is inert).
+        self._syncWideLineWidth(full=True)
         # The replacement's signals fired inside the guarded window, so the
         # wash was skipped; re-arm it once on the new document — the stored
         # cursor copy would otherwise point into the previous text.
@@ -1652,9 +1683,34 @@ class PyRaya(QPlainTextEdit):
         self._replacingText = True
         super().clear()
         self._replacingText = False
+        # The wide NoWrap line box re-measures the emptied document (the
+        # same ordering as :meth:`setPlainText`: box first, wash second).
+        self._syncWideLineWidth(full=True)
         self._updateCurrentLineHighlight()
         if self._overlayActive() or self._suspendedOverlay is not None:
             self._deactivateOverlay()
+
+    # ==========================================================================
+    def setLineWrapMode(self, wrap: QPlainTextEdit.LineWrapMode) -> None:
+        """Set the line-wrap mode, keeping the wide ``NoWrap`` line box in step.
+
+        The base handler resets the document layout's line-box width to the
+        viewport width (``relayoutDocument``) and re-establishes the block
+        layouts. Under ``NoWrap`` that box is too narrow for lines wider
+        than the viewport — right- and center-aligned overflow would land
+        left of the document origin — so after the base handler this
+        override re-measures the document and re-widens the box through the
+        guarded private-width bridge. Leaving ``NoWrap`` needs nothing: the
+        base handler's reset restores normal wrapping. The sync is
+        view/layout-only — no edit, undo step, modified flag, revision
+        bump, or ``regionsChanged``.
+
+        Args:
+            wrap: The wrap mode to apply.
+        """
+        super().setLineWrapMode(wrap)
+        if wrap == QPlainTextEdit.LineWrapMode.NoWrap:
+            self._syncWideLineWidth(full=True)
 
     # ==========================================================================
     def undo(self) -> None:
@@ -4161,6 +4217,14 @@ class PyRaya(QPlainTextEdit):
         unchanged must move it to the new contents rect's right edge —
         the reposition is a no-op when the geometry already matches.
 
+        The wide ``NoWrap`` line box is re-synced after the gutter: the
+        base handler resets the box to the new viewport width on a width
+        change, and the gutter's own margin change re-enters this handler
+        (synchronously) with the narrowed viewport — the sync compares
+        against the box's actual current width, so a resize that changes
+        nothing writes nothing. It runs before :meth:`_onViewChanged` so
+        the overlay re-placement reads the settled layout.
+
         Args:
             event: The resize event.
         """
@@ -4168,6 +4232,7 @@ class PyRaya(QPlainTextEdit):
         if self._gutterEnabled:
             self._updateGutterWidth()
             self._repositionGutter()
+        self._syncWideLineWidth()
         self._onViewChanged()
 
     # ==========================================================================
@@ -4578,7 +4643,8 @@ class PyRaya(QPlainTextEdit):
         dialog (:attr:`_activeProofreadDialog`), if open, receive the font
         on their content surfaces via their ``applyEditorFont`` (their
         chrome keeps the app/UI font), the gutter follows when it has no
-        override, and the view-event funnel re-places or resumes the
+        override, the wide ``NoWrap`` line box re-measures the reflowed
+        document, and the view-event funnel re-places or resumes the
         overlay after the document reflow.
 
         Args:
@@ -4603,6 +4669,10 @@ class PyRaya(QPlainTextEdit):
             proofreadDialog.applyEditorFont(QFont(self.font()))
         if self._gutterFontOverride is None:
             self._syncGutterFont()
+        # A font change reflows every line: re-measure the document for the
+        # wide NoWrap line box before the view funnel re-places the overlay
+        # (the write relayouts the blocks; NoWrap off: this is inert).
+        self._syncWideLineWidth(full=True)
         if overlay is not None or self._suspendedOverlay is not None:
             self._onViewChanged()
 
@@ -4771,6 +4841,147 @@ class PyRaya(QPlainTextEdit):
             cursor.mergeBlockFormat(blockFormat)
         finally:
             self.blockSignals(False)
+
+    # ==========================================================================
+    def _rememberContentChange(self, position: int, removed: int, added: int) -> None:
+        """Accumulate one contentsChange range for the wide-line-box sync.
+
+        A batched edit can emit several ``contentsChange`` before its
+        ``contentsChanged``; the ranges accumulate here and are measured
+        together once the layout has caught up. The accumulator is cleared
+        on every ``contentsChanged`` — replacement writes are covered by
+        their own post-write full sync, so their ranges need no measuring.
+
+        Args:
+            position: The document position where the change started.
+            removed: The number of characters removed.
+            added: The number of characters added.
+        """
+        self._pendingContentChanges.append((position, removed + added))
+
+    # ==========================================================================
+    def _syncWideLineWidthFromContent(self) -> None:
+        """Sync the wide ``NoWrap`` line box after document content changes.
+
+        ``QTextDocument`` notifies the document layout between
+        ``contentsChange`` and ``contentsChanged``, so the changed blocks'
+        layouts are settled here. A single range is measured directly (the
+        common per-keystroke cost: the affected blocks alone); a batched
+        edit (several ranges) falls back to a full walk — batching is rare,
+        so the walk's cost stays off the typing path. Replacement windows
+        are skipped: :meth:`setPlainText` / :meth:`clear` run their own
+        full sync once the document settles.
+        """
+        pending = self._pendingContentChanges
+        self._pendingContentChanges = []
+        if self._replacingText or not pending:
+            return
+        if len(pending) == 1:
+            self._updateWidestNaturalWidthFromRange(*pending[0])
+            self._syncWideLineWidth()
+        else:
+            self._syncWideLineWidth(full=True)
+
+    # ==========================================================================
+    def _syncWideLineWidth(self, *, full: bool = False) -> None:
+        """Recompute and apply the wide ``NoWrap`` line box. View/layout-only.
+
+        Qt computes text alignment inside the document layout's private
+        line-box width; under ``NoWrap`` a line's natural width can exceed
+        the viewport, and right- or center-aligned overflow then lands left
+        of the document origin (a negative line offset). The box is widened
+        to ``max(viewportWidth, widestNaturalLine + 2 * documentMargin)`` —
+        the widest natural line plus the document margin — so every
+        alignment stays inside the document, and back to the viewport width
+        when the text is narrower (the base box). The write goes through
+        the guarded private-width bridge (:mod:`pyraya.wide_layout`); when
+        the bridge is unavailable the base behaviour stands. The width
+        never drops below the viewport, and natural widths are
+        box-independent under ``NoWrap``, so the cached widest width stays
+        valid across writes.
+
+        Args:
+            full: Re-measure every block instead of reusing the cached
+                widest width — for the events that invalidate the cache as
+                a whole (document replacement, font change, entering
+                ``NoWrap``).
+        """
+        if self._replacingText:
+            return
+        if self.lineWrapMode() != QPlainTextEdit.LineWrapMode.NoWrap:
+            return
+        if not wide_layout_available():
+            return
+        layout = self.document().documentLayout()
+        if full:
+            self._widestNaturalWidth = self._measureWidestNaturalWidth()
+        margin = self.document().documentMargin()
+        target = max(float(self.viewport().width()), self._widestNaturalWidth + 2 * margin)
+        current = layout_text_width(layout)
+        if current is None or current == target:
+            return
+        set_layout_text_width(layout, target)
+
+    # ==========================================================================
+    def _measureWidestNaturalWidth(self) -> float:
+        """Walk every block and return the widest first-line natural width."""
+        widest = 0.0
+        block = self.document().firstBlock()
+        while block.isValid():
+            widest = max(widest, self._naturalLineWidth(block))
+            block = block.next()
+        return widest
+
+    # ==========================================================================
+    def _naturalLineWidth(self, block: QTextBlock) -> float:
+        """The block's first rendered line's natural width (0 when unlayoutable).
+
+        ``NoWrap`` gives every block a single line, so the first line is
+        the whole block. A cleared layout is re-established first —
+        ``ensureBlockLayout`` is a no-op for a settled layout — through the
+        ``QPlainTextDocumentLayout`` the call site type-checked.
+        """
+        layout = block.layout()
+        if layout is None:
+            return 0.0
+        if layout.lineCount() == 0:
+            document_layout = self.document().documentLayout()
+            if not isinstance(document_layout, QPlainTextDocumentLayout):
+                return 0.0
+            document_layout.ensureBlockLayout(block)
+            layout = block.layout()
+            if layout is None or layout.lineCount() == 0:
+                return 0.0
+        return layout.lineAt(0).naturalTextWidth()
+
+    # ==========================================================================
+    def _updateWidestNaturalWidthFromRange(self, position: int, changed: int) -> None:
+        """Refresh the widest-width cache from the blocks a change touched.
+
+        Only the changed range can grow — deletions and untouched blocks
+        never exceed the cache — so the common per-keystroke cost is the
+        affected blocks alone. A block whose text shrank below the cache
+        leaves the cache an over-estimate: harmless for alignment (the box
+        only stays wider than needed, and the layout's own maximum-width
+        bookkeeping tightens the scroll range) until a full walk re-seeds
+        it at the next replacement, font change, or ``NoWrap`` entry.
+
+        Args:
+            position: The document position where the change started.
+            changed: The number of characters the change touched.
+        """
+        if changed <= 0:
+            return
+        document = self.document()
+        block = document.findBlock(position)
+        end = document.findBlock(position + changed - 1)
+        widest = self._widestNaturalWidth
+        while block.isValid():
+            widest = max(widest, self._naturalLineWidth(block))
+            if end.isValid() and block.blockNumber() >= end.blockNumber():
+                break
+            block = block.next()
+        self._widestNaturalWidth = widest
 
 
 # ******************************************************************************

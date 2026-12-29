@@ -92,6 +92,9 @@ it follows the editor font again. `gutterFont()` returns the effective font
 ## Features at a glance
 
 - Right-to-left paragraphs, right-aligned from the first keystroke.
+- With word wrap off (`NoWrap`), the line box grows to the widest line, so
+  right- and center-aligned overflow stays inside the document instead of
+  being crammed off its left edge.
 - Nastaliq and Latin on one line, from one font stack. Shaping language
   (and locale-specific glyph forms) comes from the host application's
   global locale; PyRaya does not set or modify it.
@@ -636,6 +639,7 @@ pyraya/
 │       ├── theme.py          # palette-derived theme tokens and EditorStyle
 │       ├── notebook.py       # Notebook paper/texture painting helpers
 │       ├── wrapping.py       # bracket and quote pairs for auto-wrap
+│       ├── wide_layout.py    # guarded bridge to the private NoWrap line-box width
 │       ├── parchment-light.jpeg # Notebook paper texture (light stop)
 │       ├── parchment-dark.jpeg  # Notebook paper texture (dark stop)
 │       ├── qamoos.sym        # shipped Urdu dictionary
