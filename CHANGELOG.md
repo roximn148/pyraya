@@ -25,6 +25,14 @@ into this release version.
   stock `QPlainTextEdit` behaviour when the symbols are unavailable. The sync
   is view/layout-only — no edit, undo step, modified flag, document revision
   bump, or `regionsChanged`.
+- Turning `NoWrap` on now anchors the view to the RTL start — the right side —
+  instead of snapping to the end of the text. Qt re-lays the document out and
+  keeps the caret visible, so with the caret at the text end (the RTL left
+  edge) the wide line scrolled its left side into view and the mirrored
+  horizontal scrollbar rested at its maximum. PyRaya now parks the scrollbar at
+  its minimum when `NoWrap` is entered, so the first characters (the right
+  side) are on screen and the thumb sits all the way to the right. View-only —
+  a scrollbar position never edits, re-highlights, or signals the document.
 
 ## [0.1.0a24] - 2026-12-28
 

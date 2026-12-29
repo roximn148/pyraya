@@ -1700,8 +1700,10 @@ class PyRaya(QPlainTextEdit):
         than the viewport — right- and center-aligned overflow would land
         left of the document origin — so after the base handler this
         override re-measures the document and re-widens the box through the
-        guarded private-width bridge. Leaving ``NoWrap`` needs nothing: the
-        base handler's reset restores normal wrapping. The sync is
+        guarded private-width bridge, and parks the horizontal scrollbar at
+        the RTL start (the right side) instead of leaving Qt's cursor-driven
+        position. Leaving ``NoWrap`` needs nothing: the base handler's reset
+        restores normal wrapping. The sync and the scroll anchor are
         view/layout-only — no edit, undo step, modified flag, revision
         bump, or ``regionsChanged``.
 
@@ -1711,6 +1713,7 @@ class PyRaya(QPlainTextEdit):
         super().setLineWrapMode(wrap)
         if wrap == QPlainTextEdit.LineWrapMode.NoWrap:
             self._syncWideLineWidth(full=True)
+            self._anchorNoWrapScrollToRtlStart()
 
     # ==========================================================================
     def undo(self) -> None:
@@ -4921,6 +4924,22 @@ class PyRaya(QPlainTextEdit):
         if current is None or current == target:
             return
         set_layout_text_width(layout, target)
+
+    # ==========================================================================
+    def _anchorNoWrapScrollToRtlStart(self) -> None:
+        """Park the horizontal scrollbar at the RTL start when entering NoWrap.
+
+        Re-laying out under ``NoWrap`` makes Qt keep the cursor visible; with
+        the caret at the text end (the RTL left edge) that scrolls the wide
+        line's left side into view and rests the mirrored scrollbar at its
+        maximum. An RTL editor opens at the start of the text instead — the
+        right side — so the scrollbar is parked at its minimum (thumb at the
+        right end). View-only: a scrollbar position never edits, re-highlights,
+        or signals the document.
+        """
+        bar = self.horizontalScrollBar()
+        if bar.maximum() > bar.minimum():
+            bar.setValue(bar.minimum())
 
     # ==========================================================================
     def _measureWidestNaturalWidth(self) -> float:

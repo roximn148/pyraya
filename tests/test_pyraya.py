@@ -366,6 +366,44 @@ def testNoWrapWideLineBoxDegradesGracefullyWithoutTheBridge(
     assert line.naturalTextRect().x() < widget.document().documentMargin()
 
 
+def testNoWrapAnchorsHorizontalScrollToTheRtlStart(app: QApplication) -> None:
+    """Entering NoWrap anchors the view to the RTL start — the right side.
+
+    When ``NoWrap`` re-lays out a document wider than the viewport, Qt keeps
+    the cursor visible: with the caret at the text end (the RTL *left* edge)
+    that scrolls the line's left side into view and parks the mirrored
+    horizontal scrollbar at its maximum. An RTL editor should instead open at
+    the start of the text — the *right* side — so the scrollbar rests at its
+    minimum (thumb at the right end) and the first characters are on screen.
+    """
+    widget = PyRaya()
+    widget.setSpellCheckEnabled(False)
+    widget.setRomanInputEnabled(False)
+    widget.resize(400, 100)
+    widget.show()
+    widget.setPlainText("ا" * 400)
+    # Caret at the text end (the RTL left edge) — the position Qt would keep
+    # visible if left to its own cursor anchoring.
+    cursor = widget.textCursor()
+    cursor.movePosition(QTextCursor.MoveOperation.End)
+    widget.setTextCursor(cursor)
+    app.processEvents()
+
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    app.processEvents()
+
+    hb = widget.horizontalScrollBar()
+    # Precondition: the wide line overflows, so a horizontal scrollbar exists.
+    assert hb.maximum() > hb.minimum()
+    # Anchored to the RTL start: the scrollbar rests at its minimum, not Qt's
+    # cursor-driven maximum.
+    assert hb.value() == hb.minimum()
+    # The text start (position 0, the RTL right edge) is inside the viewport.
+    start = widget.textCursor()
+    start.movePosition(QTextCursor.MoveOperation.Start)
+    assert 0 <= widget.cursorRect(start).x() <= widget.viewport().width()
+
+
 # ******************************************************************************
 def testPyrayaShowWhitespace(app: QApplication) -> None:
     """PyRaya enables the ShowTabsAndSpaces text option by default."""

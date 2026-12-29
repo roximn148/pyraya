@@ -94,7 +94,8 @@ it follows the editor font again. `gutterFont()` returns the effective font
 - Right-to-left paragraphs, right-aligned from the first keystroke.
 - With word wrap off (`NoWrap`), the line box grows to the widest line, so
   right- and center-aligned overflow stays inside the document instead of
-  being crammed off its left edge.
+  being crammed off its left edge, and the view opens at the RTL start — the
+  right side — with the horizontal scrollbar resting all the way to the right.
 - Nastaliq and Latin on one line, from one font stack. Shaping language
   (and locale-specific glyph forms) comes from the host application's
   global locale; PyRaya does not set or modify it.
