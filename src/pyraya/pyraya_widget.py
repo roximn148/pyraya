@@ -1013,6 +1013,14 @@ class PyRaya(QPlainTextEdit):
     #: emits nothing.
     regionWashChanged = Signal(bool)
 
+    #: Emitted when the line-wrap mode actually changes, with the new value
+    #: (``True`` when long lines wrap at the widget width, ``False`` under
+    #: ``NoWrap``). A repeated :meth:`setLineWrapMode` call that leaves the
+    #: mode as it was emits nothing. It fires from the :meth:`setLineWrapMode`
+    #: chokepoint, so it reports every change path — the raw enum, the
+    #: :meth:`setLineWrapEnabled` facade, or a host shortcut.
+    lineWrapChanged = Signal(bool)
+
     #: Emitted when this widget's dictionary is replaced
     #: (:meth:`setLocalDictionary`) or learns a word, carrying the
     #: :class:`romanalfaz.Vocabulary` now in effect — the same instance
@@ -1707,13 +1715,49 @@ class PyRaya(QPlainTextEdit):
         view/layout-only — no edit, undo step, modified flag, revision
         bump, or ``regionsChanged``.
 
+        A real mode change raises :attr:`lineWrapChanged` (change-only) once
+        the mode and its view consequences have settled, so a host's wrap
+        toggle stays in sync no matter which path flipped the mode.
+
         Args:
             wrap: The wrap mode to apply.
         """
+        previous = self.lineWrapMode()
         super().setLineWrapMode(wrap)
         if wrap == QPlainTextEdit.LineWrapMode.NoWrap:
             self._syncWideLineWidth(full=True)
             self._anchorNoWrapScrollToRtlStart()
+        if wrap != previous:
+            self.lineWrapChanged.emit(wrap == QPlainTextEdit.LineWrapMode.WidgetWidth)
+
+    # ==========================================================================
+    def setLineWrapEnabled(self, enabled: bool) -> None:
+        """Enable or disable line wrapping — whether long lines wrap or overflow.
+
+        A boolean facade over :meth:`setLineWrapMode` for hosts wiring a
+        "Word Wrap" toggle: ``True`` wraps at the widget width
+        (``QPlainTextEdit.LineWrapMode.WidgetWidth``), ``False`` disables
+        wrapping (``NoWrap``), leaving one overflowing line and a horizontal
+        scrollbar. Disabling routes through :meth:`setLineWrapMode`, so it
+        also picks up the wide ``NoWrap`` line-box sync and the RTL-start
+        scroll anchor.
+
+        This is line wrapping, not selection enveloping — see
+        :meth:`setAutoWrapEnabled` for the bracket/quote auto-wrap feature.
+
+        Args:
+            enabled: Whether long lines wrap at the widget width.
+        """
+        self.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.WidgetWidth
+            if enabled
+            else QPlainTextEdit.LineWrapMode.NoWrap
+        )
+
+    # ==========================================================================
+    def isLineWrapEnabled(self) -> bool:
+        """Whether line wrapping is enabled (long lines wrap at the widget width)."""
+        return self.lineWrapMode() == QPlainTextEdit.LineWrapMode.WidgetWidth
 
     # ==========================================================================
     def undo(self) -> None:

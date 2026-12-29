@@ -405,6 +405,62 @@ def testNoWrapAnchorsHorizontalScrollToTheRtlStart(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testLineWrapIsEnabledByDefault(app: QApplication) -> None:
+    """A fresh widget wraps long lines at the widget width."""
+    widget = PyRaya()
+    assert widget.isLineWrapEnabled() is True
+
+
+# ******************************************************************************
+def testSetLineWrapEnabledMapsToLineWrapMode(app: QApplication) -> None:
+    """The boolean facade drives the underlying LineWrapMode."""
+    widget = PyRaya()
+    widget.setLineWrapEnabled(False)
+    assert widget.lineWrapMode() is QPlainTextEdit.LineWrapMode.NoWrap
+    assert widget.isLineWrapEnabled() is False
+    widget.setLineWrapEnabled(True)
+    assert widget.lineWrapMode() is QPlainTextEdit.LineWrapMode.WidgetWidth
+    assert widget.isLineWrapEnabled() is True
+
+
+# ******************************************************************************
+def testIsLineWrapEnabledTracksDirectModeChanges(app: QApplication) -> None:
+    """The getter reads the live mode, even when set via the raw enum."""
+    widget = PyRaya()
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    assert widget.isLineWrapEnabled() is False
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+    assert widget.isLineWrapEnabled() is True
+
+
+# ******************************************************************************
+def testLineWrapChangedFiresOnChangeOnly(app: QApplication) -> None:
+    """lineWrapChanged reports real flips and stays silent on repeats."""
+    widget = PyRaya()
+    seen: list[bool] = []
+    widget.lineWrapChanged.connect(seen.append)
+    widget.setLineWrapEnabled(False)
+    assert seen == [False]
+    # A repeated call holding the current mode emits nothing.
+    widget.setLineWrapEnabled(False)
+    assert seen == [False]
+    widget.setLineWrapEnabled(True)
+    assert seen == [False, True]
+
+
+# ******************************************************************************
+def testLineWrapChangedFiresFromTheRawEnumPath(app: QApplication) -> None:
+    """The signal fires from the setLineWrapMode chokepoint, not just the facade."""
+    widget = PyRaya()
+    seen: list[bool] = []
+    widget.lineWrapChanged.connect(seen.append)
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    assert seen == [False]
+    widget.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+    assert seen == [False, True]
+
+
+# ******************************************************************************
 def testPyrayaShowWhitespace(app: QApplication) -> None:
     """PyRaya enables the ShowTabsAndSpaces text option by default."""
     widget = PyRaya()

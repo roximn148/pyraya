@@ -96,6 +96,11 @@ it follows the editor font again. `gutterFont()` returns the effective font
   right- and center-aligned overflow stays inside the document instead of
   being crammed off its left edge, and the view opens at the RTL start — the
   right side — with the horizontal scrollbar resting all the way to the right.
+- Toggle line wrap with `setLineWrapEnabled(bool)` / `isLineWrapEnabled()` — a
+  boolean facade over Qt's `LineWrapMode` — and observe every change with the
+  change-only `lineWrapChanged(bool)` signal, so a host's "Word Wrap" menu
+  item or toolbar button stays in sync. See
+  [Watching state changes](#watching-state-changes).
 - Nastaliq and Latin on one line, from one font stack. Shaping language
   (and locale-specific glyph forms) comes from the host application's
   global locale; PyRaya does not set or modify it.
@@ -487,6 +492,7 @@ flips — the setter, `Ctrl+Space`, `Ctrl+Esc`, the double `Esc`, and
 re-enabling roman input, which resets the mode to on —
 `spellCheckChanged(bool)` when the underline switch flips,
 `regionWashChanged(bool)` when the region background wash switch flips,
+`lineWrapChanged(bool)` when the line-wrap mode flips,
 `dictionaryChanged(vocabulary)` when `setLocalDictionary` installs a
 dictionary or a learned word changes the shared one, carrying the Vocabulary
 now in effect, and `hasErrorsChanged(bool)` when the `hasErrors` property
@@ -501,6 +507,7 @@ that emitted it: a host running several editors forwards
 editor.assistModeChanged.connect(assistAction.setChecked)
 editor.spellCheckChanged.connect(spellAction.setChecked)
 editor.regionWashChanged.connect(washAction.setChecked)
+editor.lineWrapChanged.connect(wrapAction.setChecked)
 editor.hasErrorsChanged.connect(proofreadAction.setEnabled)
 editor.dictionaryChanged.connect(lambda vocabulary: vocabulary.save("dictionary.sym"))
 ```

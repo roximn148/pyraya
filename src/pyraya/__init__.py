@@ -12,7 +12,6 @@ from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
-    QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -193,10 +192,7 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
     wrapToggle = QShortcut(QKeySequence("F6"), editor)
 
     def _toggleWrap() -> None:
-        modes = QPlainTextEdit.LineWrapMode
-        editor.setLineWrapMode(
-            modes.NoWrap if editor.lineWrapMode() is modes.WidgetWidth else modes.WidgetWidth
-        )
+        editor.setLineWrapEnabled(not editor.isLineWrapEnabled())
 
     wrapToggle.activated.connect(_toggleWrap)
 

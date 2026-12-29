@@ -11,6 +11,19 @@ into this release version.
 
 ## [Unreleased]
 
+### Added
+
+- Public line-wrap toggle: `PyRaya.setLineWrapEnabled(bool)` and
+  `isLineWrapEnabled()` — a boolean facade over `setLineWrapMode` /
+  `lineWrapMode` for wiring a "Word Wrap" menu item or toolbar button.
+  Turning wrap off routes through the `setLineWrapMode` override, so it
+  inherits the wide `NoWrap` line-box sync and the RTL-start scroll anchor.
+- `PyRaya.lineWrapChanged(bool)` — a change-only signal emitted from the
+  `setLineWrapMode` chokepoint, so it reports every path that flips the mode
+  (the raw enum, `setLineWrapEnabled`, or a host shortcut). Hosts connect it
+  to keep their wrap toggle in sync; Qt exposes no wrap-change signal of its
+  own.
+
 ### Fixed
 
 - Under `NoWrap`, right-aligned and center-aligned overflowing text is no
