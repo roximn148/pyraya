@@ -1021,6 +1021,12 @@ class PyRaya(QPlainTextEdit):
     #: :meth:`setLineWrapEnabled` facade, or a host shortcut.
     lineWrapChanged = Signal(bool)
 
+    #: Emitted when the visible-whitespace switch actually changes, with the
+    #: new value. A repeated :meth:`setShowWhitespace` call that leaves the
+    #: flag as it was emits nothing. It fires from :meth:`setShowWhitespace`,
+    #: the toggle's single chokepoint.
+    whitespaceChanged = Signal(bool)
+
     #: Emitted when this widget's dictionary is replaced
     #: (:meth:`setLocalDictionary`) or learns a word, carrying the
     #: :class:`romanalfaz.Vocabulary` now in effect — the same instance
@@ -1540,9 +1546,19 @@ class PyRaya(QPlainTextEdit):
     def setShowWhitespace(self, enabled: bool) -> None:
         """Toggle visible whitespace (tabs and spaces).
 
+        Flips ``QTextOption.Flag.ShowTabsAndSpaces`` on the document's
+        default text option — the one switch Qt offers for drawing spaces
+        and tabs as visible marks. A real change raises
+        :attr:`whitespaceChanged` once the option has been written, with the
+        new value; a call that leaves the flag as it was is inert (no option
+        write, no signal). The toggle is view-only: no undo step, modified
+        flag, revision bump, contents change, or ``regionsChanged``.
+
         Args:
             enabled: Whether to render tabs and spaces as visible characters.
         """
+        if self.isShowWhitespace() == enabled:
+            return
         option = self.document().defaultTextOption()
         flags = option.flags()
         if enabled:
@@ -1551,6 +1567,20 @@ class PyRaya(QPlainTextEdit):
             flags &= ~QTextOption.Flag.ShowTabsAndSpaces
         option.setFlags(flags)
         self.document().setDefaultTextOption(option)
+        self.whitespaceChanged.emit(enabled)
+
+    # ==========================================================================
+    def isShowWhitespace(self) -> bool:
+        """Whether visible whitespace (tabs and spaces) is on.
+
+        Reads the live ``ShowTabsAndSpaces`` flag from the document's
+        default text option, the toggle's single source of truth.
+
+        Returns:
+            True if tabs and spaces render as visible characters.
+        """
+        option = self.document().defaultTextOption()
+        return bool(option.flags() & QTextOption.Flag.ShowTabsAndSpaces)
 
     # ==========================================================================
     def setGutterEnabled(self, enabled: bool) -> None:

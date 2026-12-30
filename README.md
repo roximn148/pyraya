@@ -104,7 +104,10 @@ it follows the editor font again. `gutterFont()` returns the effective font
 - Nastaliq and Latin on one line, from one font stack. Shaping language
   (and locale-specific glyph forms) comes from the host application's
   global locale; PyRaya does not set or modify it.
-- Spaces and tabs drawn as visible marks.
+- Spaces and tabs drawn as visible marks — on by default, toggled with
+  `setShowWhitespace(bool)` / `isShowWhitespace()`, and observed through the
+  change-only `whitespaceChanged(bool)` signal. See
+  [Watching state changes](#watching-state-changes).
 - Spans tagged Native or Roman Urdu; Roman-Urdu text gets a faint
   tint, Native text carries no tint. The wash can be turned off without
   affecting the regions. See [Regions](#regions).
@@ -504,6 +507,7 @@ re-enabling roman input, which resets the mode to on —
 `spellCheckChanged(bool)` when the underline switch flips,
 `regionWashChanged(bool)` when the region background wash switch flips,
 `lineWrapChanged(bool)` when the line-wrap mode flips,
+`whitespaceChanged(bool)` when the visible-whitespace switch flips,
 `dictionaryChanged(vocabulary)` when `setLocalDictionary` installs a
 dictionary or a learned word changes the shared one, carrying the Vocabulary
 now in effect, and `hasErrorsChanged(bool)` when the `hasErrors` property
@@ -519,6 +523,7 @@ editor.assistModeChanged.connect(assistAction.setChecked)
 editor.spellCheckChanged.connect(spellAction.setChecked)
 editor.regionWashChanged.connect(washAction.setChecked)
 editor.lineWrapChanged.connect(wrapAction.setChecked)
+editor.whitespaceChanged.connect(whitespaceAction.setChecked)
 editor.hasErrorsChanged.connect(proofreadAction.setEnabled)
 editor.dictionaryChanged.connect(lambda vocabulary: vocabulary.save("dictionary.sym"))
 ```
@@ -591,7 +596,7 @@ click calls `setFont` with its font, so the dynamic font path (reflow,
 overlay metrics and placement, gutter) can be exercised live. `Ctrl+L`
 toggles the gutter, `Ctrl+T` cycles through the editor styles
 (`Plain` → `Notebook` → `Plain`), `Ctrl+W` toggles the region background
-wash, and `F6` toggles word wrap.
+wash, `F6` toggles word wrap, and `F7` toggles visible whitespace.
 
 ## Editor styles
 

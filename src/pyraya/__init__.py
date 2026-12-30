@@ -148,7 +148,8 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
     dark palettes (the widget's document and overlay colours follow the
     effective palette), Ctrl+L toggles the line-number gutter, Ctrl+T cycles
     through the fixed editor styles, Ctrl+W toggles the region background
-    wash, and F6 toggles word wrap (``WidgetWidth`` <-> ``NoWrap``).
+    wash, F6 toggles word wrap (``WidgetWidth`` <-> ``NoWrap``), and F7
+    toggles visible whitespace.
 
     Args:
         app: The running :class:`QApplication`; the theme toggle swaps its
@@ -195,6 +196,12 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
         editor.setLineWrapEnabled(not editor.isLineWrapEnabled())
 
     wrapToggle.activated.connect(_toggleWrap)
+    whitespaceToggle = QShortcut(QKeySequence("F7"), editor)
+
+    def _toggleWhitespace() -> None:
+        editor.setShowWhitespace(not editor.isShowWhitespace())
+
+    whitespaceToggle.activated.connect(_toggleWhitespace)
 
     def _fontButton(family: str, size: int) -> QPushButton:
         button = QPushButton(f"{family} {size}")
@@ -227,7 +234,7 @@ def main() -> None:
     colours follow the effective palette, so the toggle repaints them live.
     Ctrl+L toggles the line-number gutter; Ctrl+T cycles through the fixed
     editor styles; Ctrl+W toggles the region background wash; F6 toggles
-    word wrap.
+    word wrap; F7 toggles visible whitespace.
     """
     app = QApplication(sys.argv)
     app.setStyle("Fusion")

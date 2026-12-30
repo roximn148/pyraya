@@ -469,6 +469,83 @@ def testPyrayaShowWhitespace(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testShowWhitespaceIsEnabledByDefault(app: QApplication) -> None:
+    """A fresh widget reports visible whitespace on through the getter."""
+    widget = PyRaya()
+    assert widget.isShowWhitespace() is True
+
+
+# ******************************************************************************
+def testSetShowWhitespaceMapsToTextOption(app: QApplication) -> None:
+    """The setter drives the ShowTabsAndSpaces flag and the getter follows."""
+    widget = PyRaya()
+    widget.setShowWhitespace(False)
+    option = widget.document().defaultTextOption()
+    assert not (option.flags() & QTextOption.Flag.ShowTabsAndSpaces)
+    assert widget.isShowWhitespace() is False
+    widget.setShowWhitespace(True)
+    option = widget.document().defaultTextOption()
+    assert option.flags() & QTextOption.Flag.ShowTabsAndSpaces
+    assert widget.isShowWhitespace() is True
+
+
+# ******************************************************************************
+def testIsShowWhitespaceTracksDirectOptionChanges(app: QApplication) -> None:
+    """The getter reads the live flag even when the document option is set raw."""
+    widget = PyRaya()
+    option = widget.document().defaultTextOption()
+    option.setFlags(option.flags() & ~QTextOption.Flag.ShowTabsAndSpaces)
+    widget.document().setDefaultTextOption(option)
+    assert widget.isShowWhitespace() is False
+    option.setFlags(option.flags() | QTextOption.Flag.ShowTabsAndSpaces)
+    widget.document().setDefaultTextOption(option)
+    assert widget.isShowWhitespace() is True
+
+
+# ******************************************************************************
+def testWhitespaceChangedFiresOnChangeOnly(app: QApplication) -> None:
+    """whitespaceChanged reports real flips and stays silent on repeats."""
+    widget = PyRaya()
+    seen: list[bool] = []
+    widget.whitespaceChanged.connect(seen.append)
+    widget.setShowWhitespace(False)
+    assert seen == [False]
+    # A repeated call holding the current state emits nothing.
+    widget.setShowWhitespace(False)
+    assert seen == [False]
+    widget.setShowWhitespace(True)
+    assert seen == [False, True]
+
+
+# ******************************************************************************
+def testShowWhitespaceToggleIsViewOnly(app: QApplication) -> None:
+    """Toggling visible whitespace changes no document state and no region signal."""
+    widget = PyRaya()
+    widget.setPlainText("ab c")
+    revision = widget.document().revision()
+    undoSteps = widget.document().availableUndoSteps()
+    modified = widget.document().isModified()
+    contentsFired: list[int] = []
+    regionsFired: list[int] = []
+    widget.document().contentsChanged.connect(lambda: contentsFired.append(1))
+    widget.regionsChanged.connect(lambda: regionsFired.append(1))
+
+    widget.setShowWhitespace(False)
+    assert widget.document().revision() == revision
+    assert widget.document().availableUndoSteps() == undoSteps
+    assert widget.document().isModified() is modified
+    assert contentsFired == []
+    assert regionsFired == []
+
+    widget.setShowWhitespace(True)
+    assert widget.document().revision() == revision
+    assert widget.document().availableUndoSteps() == undoSteps
+    assert widget.document().isModified() is modified
+    assert contentsFired == []
+    assert regionsFired == []
+
+
+# ******************************************************************************
 def testPyrayaHighlighterAttached(app: QApplication) -> None:
     """PyRaya owns a dedicated formatting highlighter with default rules."""
     widget = PyRaya()
@@ -1696,3 +1773,20 @@ def testDemoF6ShortcutTogglesWordWrap(app: QApplication) -> None:
     assert editor.lineWrapMode() is QPlainTextEdit.LineWrapMode.NoWrap
     shortcuts[0].activated.emit()
     assert editor.lineWrapMode() is QPlainTextEdit.LineWrapMode.WidgetWidth
+
+
+# ******************************************************************************
+def testDemoF7ShortcutTogglesWhitespace(app: QApplication) -> None:
+    """F7 toggles the demo window's visible whitespace."""
+    _window, editor = _buildDemoWindow(app)
+    shortcuts = [
+        shortcut
+        for shortcut in editor.findChildren(QShortcut)
+        if shortcut.key() == QKeySequence("F7")
+    ]
+    assert len(shortcuts) == 1
+    assert editor.isShowWhitespace() is True
+    shortcuts[0].activated.emit()
+    assert editor.isShowWhitespace() is False
+    shortcuts[0].activated.emit()
+    assert editor.isShowWhitespace() is True
