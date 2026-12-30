@@ -274,6 +274,36 @@ it underlines an unknown word; a proofread commit clears it before writing and
 recomputes it from a full-document scan afterwards, a learn recomputes it as
 well, and a document sweep that finds no unknowns clears it.
 
+### Error list for hosts
+
+`PyRaya.errorRuns()` is a generator of the spell-check errors in document
+order: each item is a `(start, end)` pair of absolute document offsets for an
+unknown RomanUrdu word run (Native-tagged spans are exempt). It yields nothing
+while spell check is off or the dictionary is unavailable, reads the live
+document and dictionary lazily as it advances (no list is cached, and the
+engine's cold load waits for the first pull), and touches no document state.
+Call `list(editor.errorRuns())` when you need indexing or random access, or
+walk it and stop early.
+
+`errorRunsInvalidated()` is a coarse invalidation hint: the list *may* have
+changed, so re-fetch it. It fires on any document change (typing, undo/redo,
+whole-document replacement, region tag writes and their undo/redo), on
+`setSpellCheckEnabled`, and on any mutation of any vocabulary the engine
+consults — including a direct `localDictionary().add(...)` call, which
+`dictionaryChanged` does not announce. It may fire when the list is identical,
+and while spell check is off it stays silent for document and dictionary
+changes (only the toggle itself emits). PyRaya keeps no cursor, selection,
+highlight, or scroll state for the list — the host owns walking, indexing,
+and debouncing:
+
+```python
+def refreshErrors():
+    errors = list(editor.errorRuns())
+    # ... update the host's error panel ...
+
+editor.errorRunsInvalidated.connect(refreshErrors)
+```
+
 ## Proofread
 
 The right-click context menu proofreads unknown words, one at a time or in
@@ -512,7 +542,9 @@ re-enabling roman input, which resets the mode to on —
 dictionary or a learned word changes the shared one, carrying the Vocabulary
 now in effect, and `hasErrorsChanged(bool)` when the `hasErrors` property
 flips. All of them fire on an actual change only, so echoing a value back
-into the setter never loops.
+into the setter never loops. `errorRunsInvalidated()` is the exception: it is
+a coarse hint that `errorRuns()` may have changed, and may fire even when the
+list is identical (see "Error list for hosts").
 
 The dictionary is process-wide but each signal is local to the editor
 that emitted it: a host running several editors forwards

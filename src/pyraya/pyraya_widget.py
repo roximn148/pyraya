@@ -1042,6 +1042,18 @@ class PyRaya(QPlainTextEdit):
     #: a zero-candidate sweep. Repeated writes emit nothing.
     hasErrorsChanged = Signal(bool)
 
+    #: Coarse invalidation hint: the list returned by :meth:`errorRuns` may
+    #: have changed — re-fetch it to see the current errors. Unlike the
+    #: change-only signals above, this one makes no promise that the list
+    #: actually differs: it fires on any document change (typing, undo/redo,
+    #: region tag writes and their undo, whole-document replacement), on
+    #: :meth:`setSpellCheckEnabled`, and on any mutation of any vocabulary
+    #: the engine consults (the qamoos default and the shared local one),
+    #: and may fire more than once for one logical change. While spell
+    #: check is off it stays silent for document and dictionary triggers
+    #: (the list is empty and cannot change); the toggle itself still emits.
+    errorRunsInvalidated = Signal()
+
     # ==========================================================================
     def _getHasErrors(self) -> bool:
         """The declarative :attr:`hasErrors` property's getter."""
@@ -1216,6 +1228,11 @@ class PyRaya(QPlainTextEdit):
         # re-highlights (even the empty) document and may report through
         # :meth:`_setHasErrors`.
         self._hasErrors: bool = False
+        # Re-entrancy guard for :attr:`errorRunsInvalidated`: an operation
+        # that coalesces several invalidation sources (the spell-check
+        # toggle's re-highlight, setLocalDictionary, a learn) suppresses the
+        # intermediate emissions and raises one invalidation once it settles.
+        self._suppressErrorRunsInvalidated: bool = False
         # The active fixed design-time style: Plain (the existing simple
         # themed implementation) is the default, so current behaviour is
         # unchanged. Only selecting a style is runtime state.
@@ -1278,6 +1295,13 @@ class PyRaya(QPlainTextEdit):
         # move rebuilds the one-item selection.
         self.cursorPositionChanged.connect(self._updateCurrentLineHighlight)
         document.contentsChanged.connect(self._updateCurrentLineHighlight)
+        # Coarse error-list invalidation: any document change may alter the
+        # unknown-word spans, and the shared holder's vocabulary hook reports
+        # mutations of every dictionary the engine consults (including a
+        # direct localDictionary() write, which dictionaryChanged does not
+        # announce). Both funnel through the spell-check gate.
+        document.contentsChanged.connect(self._onErrorRunsSourceChanged)
+        _sharedEngine.vocabularyChanged.connect(self._onErrorRunsSourceChanged)
         # The overlay is a viewport child and does not scroll by itself:
         # its position is re-derived from the document's geometry after
         # every scroll so it stays over the word it edits (argument-free
@@ -2234,9 +2258,16 @@ class PyRaya(QPlainTextEdit):
         Args:
             vocabulary: The pre-populated Vocabulary to install.
         """
-        _sharedEngine.replaceVocabulary(vocabulary)
-        self._highlighter.rehighlight()
+        # The swap itself and the re-highlight both invalidate; coalesce
+        # them into one emission after the widget has settled.
+        self._suppressErrorRunsInvalidated = True
+        try:
+            _sharedEngine.replaceVocabulary(vocabulary)
+            self._highlighter.rehighlight()
+        finally:
+            self._suppressErrorRunsInvalidated = False
         self.dictionaryChanged.emit(vocabulary)
+        self._invalidateErrorRuns()
 
     # ==========================================================================
     def regionColors(self) -> dict[RegionType, QColor]:
@@ -2304,8 +2335,15 @@ class PyRaya(QPlainTextEdit):
         """
         if self._highlighter.isSpellCheckEnabled() == enabled:
             return
-        self._highlighter.setSpellCheckEnabled(enabled)
+        # The toggle re-highlights (firing contentsChanged); coalesce that
+        # intermediate invalidation and emit once after the flip settles.
+        self._suppressErrorRunsInvalidated = True
+        try:
+            self._highlighter.setSpellCheckEnabled(enabled)
+        finally:
+            self._suppressErrorRunsInvalidated = False
         self.spellCheckChanged.emit(enabled)
+        self.errorRunsInvalidated.emit()
 
     # ==========================================================================
     def isSpellCheckEnabled(self) -> bool:
@@ -2350,6 +2388,28 @@ class PyRaya(QPlainTextEdit):
             return
         self._hasErrors = value
         self.hasErrorsChanged.emit(value)
+
+    # ==========================================================================
+    def _invalidateErrorRuns(self) -> None:
+        """Emit :attr:`errorRunsInvalidated` if spell check is active.
+
+        The coalesced path used after an operation that combined several
+        invalidation sources: suppressed while spell check is off (the list
+        is empty and cannot change) or while an outer guard is active.
+        """
+        if self._suppressErrorRunsInvalidated or not self.isSpellCheckEnabled():
+            return
+        self.errorRunsInvalidated.emit()
+
+    # ==========================================================================
+    def _onErrorRunsSourceChanged(self) -> None:
+        """A document or vocabulary change occurred: invalidate the error list.
+
+        Connected to the document's ``contentsChanged`` and to the shared
+        holder's ``vocabularyChanged``. Silent while spell check is off or
+        while an operation is coalescing its emissions.
+        """
+        self._invalidateErrorRuns()
 
     # ==========================================================================
     def _refreshHasErrorsFlag(self) -> None:
@@ -2445,11 +2505,16 @@ class PyRaya(QPlainTextEdit):
         would otherwise leave it stale-True), then ``dictionaryChanged`` (the
         dictionary now knows the word) and ``wordAdded`` (the word itself).
         """
-        self._ensureEngine().learnRomanWord(word)
-        self._highlighter.rehighlight()
+        self._suppressErrorRunsInvalidated = True
+        try:
+            self._ensureEngine().learnRomanWord(word)
+            self._highlighter.rehighlight()
+        finally:
+            self._suppressErrorRunsInvalidated = False
         self._refreshHasErrorsFlag()
         self.dictionaryChanged.emit(self.localDictionary())
         self.wordAdded.emit(word)
+        self._invalidateErrorRuns()
 
     # ==========================================================================
     def _learnWordDirect(self, word: str) -> str | None:
@@ -2577,6 +2642,8 @@ class PyRaya(QPlainTextEdit):
         it into a list for the sweep.
         """
         engine = self._ensureEngine()
+        if not engine.available:
+            return
         for start, end in self.wordRuns():
             if (
                 self._regionKindAt(start) is not RegionType.RomanUrdu
@@ -2629,6 +2696,36 @@ class PyRaya(QPlainTextEdit):
             self._setHasErrors(False)
             return
         self._runProofreadDialog(items)
+
+    # ==========================================================================
+    def errorRuns(self) -> Iterator[tuple[int, int]]:
+        """Yield the spell-check error spans in document order.
+
+        A generator over the same scope the spell checker underlines — word
+        runs whose two ends resolve to
+        :attr:`~pyraya.regions.RegionType.RomanUrdu` (Native-tagged spans are
+        exempt) and whose text the dictionary rejects. Each item is a
+        ``(start, end)`` pair of absolute document offsets; no full-document
+        list is materialized, so a host can walk the spans and stop at the
+        first one it wants. Call ``list(editor.errorRuns())`` when index or
+        random access is needed.
+
+        The generator reads the live document and dictionary as it
+        advances — it is not a snapshot, so re-fetch it after
+        :attr:`errorRunsInvalidated` rather than holding one across a
+        change. It yields nothing while spell check is off or the engine is
+        unavailable, and both gates (along with the engine's cold load) are
+        deferred until the first pull. Reading only — no edit, no undo step
+        and no document revision bump.
+
+        Yields:
+            ``(start, end)`` document offsets, ascending, one pair per
+            unknown word run.
+        """
+        if not self.isSpellCheckEnabled():
+            return
+        for start, end, _ in self._iterProofreadCandidates():
+            yield (start, end)
 
     # ==========================================================================
     def _proofreadWord(self, item: tuple[int, int, str]) -> None:

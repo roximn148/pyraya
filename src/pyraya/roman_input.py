@@ -28,6 +28,7 @@ and :meth:`RomanInputEngine.learnRomanWord` still works.
 
 import string
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -257,6 +258,22 @@ class RomanInputEngine:
         except (DictionaryNotFoundError, OSError, ValueError):
             self._alfaz = None
             self.available = False
+
+    # ==========================================================================
+    @property
+    def vocabularies(self) -> tuple[Vocabulary, ...]:
+        """Every Vocabulary the engine consults, in attachment order.
+
+        The complete complement behind ``hasWord``: the package's own
+        qamoos default wordlist plus the attached local Vocabulary (the
+        application-wide shared one). Empty when the engine is unavailable.
+
+        Returns:
+            A tuple of the engine's vocabularies.
+        """
+        if self._alfaz is None:
+            return ()
+        return tuple(self._alfaz.vocabularies)
 
     # ==========================================================================
     @property
@@ -600,7 +617,7 @@ class AddWordDialog(QDialog):
 
 
 # ******************************************************************************
-class _SharedEngine:
+class _SharedEngine(QObject):
     """The application-wide shared engine and Vocabulary holder.
 
     Created once per process (the module-level ``_sharedEngine``
@@ -610,11 +627,26 @@ class _SharedEngine:
     so one ``Vocabulary.add`` triggers exactly one change notification
     and one index update regardless of widget count, and the ~0.3 s
     dictionary cold load happens once per process.
+
+    The holder also observes every Vocabulary the engine consults (the
+    qamoos default wordlist and the shared local Vocabulary): it appends
+    its own callback to each vocabulary's ``onChangeCallbacks`` when the
+    engine is built, detaches them when the engine is discarded, and
+    re-emits :attr:`vocabularyChanged` on any mutation — so a direct
+    ``localDictionary().add(...)`` or a change to the engine's default
+    wordlist reaches the widgets as well.
     """
 
+    #: Emitted whenever any Vocabulary the engine consults is mutated, or
+    #: when :meth:`replaceVocabulary` installs a new shared Vocabulary.
+    vocabularyChanged = Signal()
+
     def __init__(self) -> None:
+        super().__init__()
         self._vocabulary = Vocabulary()
         self._engine: RomanInputEngine | None = None
+        self._hookedVocabularies: list[tuple[Vocabulary, Callable[[], None]]] = []
+        self._vocabularyCallback: Callable[[], None] = self._onVocabularyChanged
 
     # ==========================================================================
     @property
@@ -626,19 +658,45 @@ class _SharedEngine:
         """Return the shared engine, creating it lazily on first use."""
         if self._engine is None:
             self._engine = RomanInputEngine(localVocabulary=self._vocabulary)
+            self._hookVocabularies(self._engine)
         return self._engine
 
     # ==========================================================================
     def replaceVocabulary(self, vocabulary: Vocabulary) -> None:
         """Swap the shared Vocabulary and discard a cached engine."""
+        self._detachVocabularyHooks()
         self._vocabulary = vocabulary
         self._engine = None
+        self.vocabularyChanged.emit()
 
     # ==========================================================================
     def reset(self) -> None:
         """Test-only seam: a fresh empty Vocabulary, engine discarded."""
+        self._detachVocabularyHooks()
         self._vocabulary = Vocabulary()
         self._engine = None
+
+    # ==========================================================================
+    def _hookVocabularies(self, engine: RomanInputEngine) -> None:
+        """Attach the change callback to every Vocabulary the engine consults."""
+        for vocabulary in engine.vocabularies:
+            if any(vocabulary is hooked for hooked, _ in self._hookedVocabularies):
+                continue
+            vocabulary.onChangeCallbacks.append(self._vocabularyCallback)
+            self._hookedVocabularies.append((vocabulary, self._vocabularyCallback))
+
+    # ==========================================================================
+    def _detachVocabularyHooks(self) -> None:
+        """Detach every change callback this holder attached."""
+        for vocabulary, callback in self._hookedVocabularies:
+            while callback in vocabulary.onChangeCallbacks:
+                vocabulary.onChangeCallbacks.remove(callback)
+        self._hookedVocabularies.clear()
+
+    # ==========================================================================
+    def _onVocabularyChanged(self) -> None:
+        """One hooked vocabulary mutated: fan the fact out to the widgets."""
+        self.vocabularyChanged.emit()
 
 
 # ******************************************************************************
