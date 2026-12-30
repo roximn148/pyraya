@@ -628,7 +628,12 @@ click calls `setFont` with its font, so the dynamic font path (reflow,
 overlay metrics and placement, gutter) can be exercised live. `Ctrl+L`
 toggles the gutter, `Ctrl+T` cycles through the editor styles
 (`Plain` → `Notebook` → `Plain`), `Ctrl+W` toggles the region background
-wash, `F6` toggles word wrap, and `F7` toggles visible whitespace.
+wash, `F6` toggles word wrap, and `F7` toggles visible whitespace. `F3`
+and `F4` move the cursor to the previous and next spell-check error: each
+walks `errorRuns()` lazily from the cursor position, wraps around at the
+document ends, scrolls the landing cursor (at the error's start) into
+view, and prints the error's bounds and text to stdout — a small sample
+host for the error-list API.
 
 ## Editor styles
 

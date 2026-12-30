@@ -1790,3 +1790,195 @@ def testDemoF7ShortcutTogglesWhitespace(app: QApplication) -> None:
     assert editor.isShowWhitespace() is False
     shortcuts[0].activated.emit()
     assert editor.isShowWhitespace() is True
+
+
+# ******************************************************************************
+def _demoShortcut(editor: PyRaya, key: str) -> QShortcut:
+    """Return the single demo shortcut bound to ``key``."""
+    shortcuts = [
+        shortcut
+        for shortcut in editor.findChildren(QShortcut)
+        if shortcut.key() == QKeySequence(key)
+    ]
+    assert len(shortcuts) == 1
+    return shortcuts[0]
+
+
+# ******************************************************************************
+def _placeCursor(editor: PyRaya, position: int) -> None:
+    """Place a collapsed cursor at ``position``."""
+    cursor = editor.textCursor()
+    cursor.setPosition(position)
+    editor.setTextCursor(cursor)
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testDemoF4ShortcutLandsOnNextErrorAndPrintsBounds(
+    app: QApplication, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """F4 moves the cursor to the next error's start and prints it."""
+    _window, editor = _buildDemoWindow(app)
+    editor.setPlainText("کتاب خلمق کتاب خلمق")
+    _placeCursor(editor, 0)
+    nextShortcut = _demoShortcut(editor, "F4")
+
+    nextShortcut.activated.emit()
+    cursor = editor.textCursor()
+    assert cursor.position() == 5
+    assert not cursor.hasSelection()
+    assert "error 5..9: خلمق" in capsys.readouterr().out
+
+    nextShortcut.activated.emit()
+    cursor = editor.textCursor()
+    assert cursor.position() == 15
+    assert "error 15..19: خلمق" in capsys.readouterr().out
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testDemoF3ShortcutLandsOnPreviousErrorAndPrintsBounds(
+    app: QApplication, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """F3 moves the cursor to the previous error's start and prints it."""
+    _window, editor = _buildDemoWindow(app)
+    editor.setPlainText("کتاب خلمق کتاب خلمق")
+    _placeCursor(editor, 15)
+    previousShortcut = _demoShortcut(editor, "F3")
+
+    previousShortcut.activated.emit()
+    cursor = editor.textCursor()
+    assert cursor.position() == 5
+    assert not cursor.hasSelection()
+    assert "error 5..9: خلمق" in capsys.readouterr().out
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testDemoErrorShortcutsWrapAroundAtTheDocumentEnds(app: QApplication) -> None:
+    """F4 wraps past the last error to the first; F3 wraps back to the last."""
+    _window, editor = _buildDemoWindow(app)
+    editor.setPlainText("کتاب خلمق کتاب خلمق")
+    nextShortcut = _demoShortcut(editor, "F4")
+    previousShortcut = _demoShortcut(editor, "F3")
+
+    _placeCursor(editor, 0)
+    nextShortcut.activated.emit()
+    assert editor.textCursor().position() == 5
+    nextShortcut.activated.emit()
+    assert editor.textCursor().position() == 15
+    # Wrap to the first error.
+    nextShortcut.activated.emit()
+    assert editor.textCursor().position() == 5
+
+    # Wrap back to the last error.
+    previousShortcut.activated.emit()
+    assert editor.textCursor().position() == 15
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testDemoErrorShortcutsAreRelativeToCursorBetweenErrors(app: QApplication) -> None:
+    """A cursor between errors picks the following error for F4 and the prior for F3."""
+    _window, editor = _buildDemoWindow(app)
+    editor.setPlainText("کتاب خلمق کتاب خلمق")
+    nextShortcut = _demoShortcut(editor, "F4")
+    previousShortcut = _demoShortcut(editor, "F3")
+
+    _placeCursor(editor, 10)
+    nextShortcut.activated.emit()
+    assert editor.textCursor().position() == 15
+
+    _placeCursor(editor, 10)
+    previousShortcut.activated.emit()
+    assert editor.textCursor().position() == 5
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testDemoErrorShortcutsSkipTheErrorUnderTheCursor(app: QApplication) -> None:
+    """A cursor inside an error span navigates past it in either direction."""
+    _window, editor = _buildDemoWindow(app)
+    editor.setPlainText("کتاب خلمق کتاب خلمق کتاب خلمق")
+    nextShortcut = _demoShortcut(editor, "F4")
+    previousShortcut = _demoShortcut(editor, "F3")
+
+    _placeCursor(editor, 7)
+    nextShortcut.activated.emit()
+    assert editor.textCursor().position() == 15
+
+    _placeCursor(editor, 17)
+    previousShortcut.activated.emit()
+    assert editor.textCursor().position() == 5
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testDemoErrorShortcutsReportAMissWhenThereAreNoErrors(
+    app: QApplication, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no errors the shortcuts print a miss and leave the cursor alone."""
+    _window, editor = _buildDemoWindow(app)
+    editor.setPlainText("کتاب")
+    editor.setSpellCheckEnabled(False)
+    _placeCursor(editor, 2)
+    nextShortcut = _demoShortcut(editor, "F4")
+    previousShortcut = _demoShortcut(editor, "F3")
+
+    nextShortcut.activated.emit()
+    assert editor.textCursor().position() == 2
+    assert "no next error" in capsys.readouterr().out
+
+    previousShortcut.activated.emit()
+    assert editor.textCursor().position() == 2
+    assert "no previous error" in capsys.readouterr().out
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testDemoErrorShortcutsScrollToTheLandingCursor(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Landing on an error asks the editor to scroll the cursor into view."""
+    _window, editor = _buildDemoWindow(app)
+    editor.setPlainText("کتاب خلمق کتاب خلمق")
+    _placeCursor(editor, 0)
+    scrolled: list[int] = []
+    monkeypatch.setattr(
+        editor, "ensureCursorVisible", lambda: scrolled.append(editor.textCursor().position())
+    )
+    nextShortcut = _demoShortcut(editor, "F4")
+
+    nextShortcut.activated.emit()
+    assert scrolled == [5]
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testDemoErrorShortcutsStopWalkingOnceTheyHitTheTarget(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F4 stops at the first matching run; F3 stops once the cursor is reached."""
+    _window, editor = _buildDemoWindow(app)
+    editor.setPlainText("کتاب خلمق کتاب خلمق")
+    nextShortcut = _demoShortcut(editor, "F4")
+    previousShortcut = _demoShortcut(editor, "F3")
+
+    def fakeNextRuns():
+        yield (5, 9)
+        raise AssertionError("walked past the first matching error")
+
+    _placeCursor(editor, 0)
+    monkeypatch.setattr(editor, "errorRuns", fakeNextRuns)
+    nextShortcut.activated.emit()
+    assert editor.textCursor().position() == 5
+
+    def fakePreviousRuns():
+        yield (5, 9)
+        yield (15, 19)
+        raise AssertionError("walked past the cursor position")
+
+    _placeCursor(editor, 10)
+    monkeypatch.setattr(editor, "errorRuns", fakePreviousRuns)
+    previousShortcut.activated.emit()
+    assert editor.textCursor().position() == 5

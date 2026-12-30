@@ -8,7 +8,7 @@ Drop-in component for Urdu/Nastaliq text in Qt applications — currently PySide
 
 import sys
 
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -148,8 +148,11 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
     dark palettes (the widget's document and overlay colours follow the
     effective palette), Ctrl+L toggles the line-number gutter, Ctrl+T cycles
     through the fixed editor styles, Ctrl+W toggles the region background
-    wash, F6 toggles word wrap (``WidgetWidth`` <-> ``NoWrap``), and F7
-    toggles visible whitespace.
+    wash, F6 toggles word wrap (``WidgetWidth`` <-> ``NoWrap``), F7
+    toggles visible whitespace, and F3 / F4 move the cursor to the
+    previous / next spell-check error (walking :meth:`PyRaya.errorRuns`
+    lazily, wrapping at the document ends, scrolling to the landing
+    cursor, and printing the error's bounds and text to stdout).
 
     Args:
         app: The running :class:`QApplication`; the theme toggle swaps its
@@ -203,6 +206,54 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
 
     whitespaceToggle.activated.connect(_toggleWhitespace)
 
+    def _landOnError(start: int, end: int) -> None:
+        cursor = editor.textCursor()
+        cursor.setPosition(start)
+        editor.setTextCursor(cursor)
+        editor.ensureCursorVisible()
+        valueCursor = QTextCursor(editor.document())
+        valueCursor.setPosition(start)
+        valueCursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        value = valueCursor.selectedText()
+        try:
+            print(f"error {start}..{end}: {value}")
+        except UnicodeEncodeError:
+            escaped = value.encode("unicode_escape").decode("ascii")
+            print(f"error {start}..{end}: {escaped}")
+
+    nextError = QShortcut(QKeySequence("F4"), editor)
+
+    def _goToNextError() -> None:
+        position = editor.textCursor().position()
+        for start, end in editor.errorRuns():
+            if start > position:
+                _landOnError(start, end)
+                return
+        for start, end in editor.errorRuns():
+            _landOnError(start, end)
+            return
+        print("no next error")
+
+    nextError.activated.connect(_goToNextError)
+    previousError = QShortcut(QKeySequence("F3"), editor)
+
+    def _goToPreviousError() -> None:
+        position = editor.textCursor().position()
+        found: tuple[int, int] | None = None
+        for start, end in editor.errorRuns():
+            if end > position:
+                break
+            found = (start, end)
+        if found is None:
+            for start, end in editor.errorRuns():
+                found = (start, end)
+        if found is None:
+            print("no previous error")
+            return
+        _landOnError(*found)
+
+    previousError.activated.connect(_goToPreviousError)
+
     def _fontButton(family: str, size: int) -> QPushButton:
         button = QPushButton(f"{family} {size}")
         button.clicked.connect(lambda: editor.setFont(QFont(family, size)))
@@ -234,7 +285,9 @@ def main() -> None:
     colours follow the effective palette, so the toggle repaints them live.
     Ctrl+L toggles the line-number gutter; Ctrl+T cycles through the fixed
     editor styles; Ctrl+W toggles the region background wash; F6 toggles
-    word wrap; F7 toggles visible whitespace.
+    word wrap; F7 toggles visible whitespace; F3 and F4 move to the
+    previous and next spell-check error, printing each error's bounds and
+    text to stdout.
     """
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
