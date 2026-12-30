@@ -1822,6 +1822,10 @@ class ProofreadDialog(QDialog):
     on live editor font changes; nothing hard-codes a font.
     """
 
+    #: Emitted with the current phrase index each time a phrase is shown
+    #: (initial display, Prev/Next, and Accept Phrase's advance).
+    phraseShown = Signal(int)
+
     def __init__(
         self,
         items: Sequence[str],
@@ -1829,6 +1833,7 @@ class ProofreadDialog(QDialog):
         parent: QWidget | None = None,
         contexts: Sequence[tuple[str, str]] | None = None,
         *,
+        positions: Sequence[str] | None = None,
         commitOnAccept: bool = False,
         editorFont: QFont | None = None,
     ) -> None:
@@ -1861,6 +1866,12 @@ class ProofreadDialog(QDialog):
                 Original field greys the snippets around the phrase. A missing
                 or short sequence leaves every side empty (phrase-only, the
                 historic render); each side is independently optional.
+            positions: optional per-phrase location labels (e.g. ``"2:5"``
+                — one-based row and column), positionally parallel to
+                *items*, computed by the widget from its document spans. The
+                Original Text label appends the current phrase's label in
+                brackets (``Original Text [2:5]``); a missing or short
+                sequence leaves the plain ``Original Text:`` label.
             commitOnAccept: the word trigger's commit mode — Accept Phrase
                 commits: it sets the flag and closes the dialog Accepted (the
                 host writes the reviewed changes from :meth:`results`), and
@@ -1897,6 +1908,10 @@ class ProofreadDialog(QDialog):
         given = list(contexts) if contexts is not None else []
         self._contexts: list[tuple[str, str]] = [
             given[i] if i < len(given) else ("", "") for i in range(len(items))
+        ]
+        givenPositions = list(positions) if positions is not None else []
+        self._positions: list[str] = [
+            givenPositions[i] if i < len(givenPositions) else "" for i in range(len(items))
         ]
         self._currentIndex = 0
         self._unknownRuns: list[tuple[int, int, str]] = []
@@ -2062,7 +2077,9 @@ class ProofreadDialog(QDialog):
         originalSection = QVBoxLayout()
         originalSection.setContentsMargins(0, 0, 0, 0)
         originalSection.setSpacing(2)
-        originalSection.addWidget(QLabel("Original Text:", self))
+        self._originalLabel = QLabel("Original Text:", self)
+        self._originalLabel.setObjectName("originalLabel")
+        originalSection.addWidget(self._originalLabel)
         self._originalEdit = _OriginalField(self)
         self._originalEdit.setReadOnly(True)
         # A content surface: the explicit editor font (the field's own
@@ -2246,9 +2263,13 @@ class ProofreadDialog(QDialog):
             self._originalEdit.setRuns(prefix, state.original, postfix)
         else:
             self._originalEdit.setRuns("", "", "")
+        position = self._positions[self._currentIndex] if count else ""
+        self._originalLabel.setText(f"Original Text [{position}]" if position else "Original Text:")
         self._navPrev.setEnabled(self._currentIndex > 0)
         self._navNext.setEnabled(self._currentIndex < count - 1)
         self._rederive()
+        if count:
+            self.phraseShown.emit(self._currentIndex)
 
     def _refreshCounter(self) -> None:
         """Push the nav counter's text (D5) — recomputed on every surface

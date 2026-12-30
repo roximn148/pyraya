@@ -349,7 +349,13 @@ The dialog reviews one phrase at a time, in two steps:
 
 Throughout the review the **Original Text** field shows the phrase inside a
 short snippet of its document surroundings — the neighbouring words greyed
-out — because the dialog hides the document while it is open.
+out — because the dialog hides the document while it is open. The field's
+label carries the current phrase's one-based row and column — "Original
+Text [2:5]" — and the editor cursor follows the review: it sits collapsed
+at the current phrase's start and scrolls into view as Prev/Next and Accept
+Phrase move between phrases. Closing the dialog leaves the cursor on the
+phrase being reviewed — the commits never move it — so the spot is ready to
+edit straight away.
 
 The dialog is **non-modal**: the host application keeps working while it is
 open (the on-screen keyboard stays usable), while `PyRaya` itself is
@@ -369,12 +375,13 @@ reviews a single phrase, so there Accept Phrase commits directly and Commit
 stays disabled.
 
 On commit the widget writes the accepted changes back into the document as
-one logical undo, keeping the stored region tags. The dialog takes its
-colours from the theme and its content font from the editor, and the
-roman-input overlay stays quiet while it is open. For hosts, `ProofreadDialog`
-is a pure text transformer — it answers `results()` with one output per
-input phrase, in order — and engine access runs through `EngineProofreadHost`;
-any `ProofreadHost` implementation works.
+one logical undo, keeping the stored region tags, and leaves the editor
+cursor where the dialog navigation put it (shifted past any commits before
+it). The dialog takes its colours from the theme and its content font
+from the editor, and the roman-input overlay stays quiet while it is open.
+For hosts, `ProofreadDialog` is a pure text transformer — it answers
+`results()` with one output per input phrase, in order — and engine access
+runs through `EngineProofreadHost`; any `ProofreadHost` implementation works.
 
 ## Word runs
 

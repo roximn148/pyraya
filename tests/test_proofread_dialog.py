@@ -1299,6 +1299,7 @@ def _dialog(
     items: list[str],
     host: ProofreadHost | None = None,
     contexts: Sequence[tuple[str, str]] | None = None,
+    positions: Sequence[str] | None = None,
 ) -> ProofreadDialog:
     """Build a proofread dialog over the mock host (house helper pattern).
 
@@ -1306,7 +1307,10 @@ def _dialog(
     caller passes none (the production widget passes the engine adapter).
     """
     return ProofreadDialog(
-        items, host if host is not None else MockProofreadHost(), contexts=contexts
+        items,
+        host if host is not None else MockProofreadHost(),
+        contexts=contexts,
+        positions=positions,
     )
 
 
@@ -4078,3 +4082,52 @@ def testNoWidgetInTheDialogCarriesAStylesheet(app: QApplication) -> None:
     dialog = _dialog(SAMPLE)
     offenders = [w for w in [dialog, *dialog.findChildren(QWidget)] if w.styleSheet()]
     assert offenders == []
+
+
+# ******************************************************************************
+def testOriginalLabelShowsCurrentPhrasePosition(app: QApplication) -> None:
+    """The Original Text label carries the current phrase's [row:column]."""
+    dialog = _dialog(
+        ["dogsbark loudly", "e mail", "run fox"],
+        positions=["1:1", "2:4", "3:2"],
+    )
+    label = _child(dialog, QLabel, "originalLabel")
+    assert label.text() == "Original Text [1:1]"
+    _child(dialog, QPushButton, "navNext").click()
+    assert label.text() == "Original Text [2:4]"
+    _child(dialog, QPushButton, "navNext").click()
+    assert label.text() == "Original Text [3:2]"
+    _child(dialog, QPushButton, "navPrev").click()
+    assert label.text() == "Original Text [2:4]"
+    # Accept Phrase's advance moves the label with the phrase.
+    _child(dialog, QPushButton, "navPrev").click()
+    _child(dialog, QPushButton, "acceptButton").click()
+    assert label.text() == "Original Text [2:4]"
+
+
+# ******************************************************************************
+def testOriginalLabelFallsBackWithoutPositions(app: QApplication) -> None:
+    """No (or a short) positions sequence degrades to the plain label."""
+    dialog = _dialog(SAMPLE)
+    label = _child(dialog, QLabel, "originalLabel")
+    assert label.text() == "Original Text:"
+    short = _dialog(SAMPLE, positions=["4:2"])
+    label = _child(short, QLabel, "originalLabel")
+    assert label.text() == "Original Text [4:2]"
+    _child(short, QPushButton, "navNext").click()
+    assert label.text() == "Original Text:"
+    empty = _dialog([], positions=["1:1"])
+    assert _child(empty, QLabel, "originalLabel").text() == "Original Text:"
+
+
+# ******************************************************************************
+def testPhraseShownSignalFiresOnNavigationAndAccept(app: QApplication) -> None:
+    """phraseShown reports the index of every phrase the dialog displays."""
+    dialog = _dialog(SAMPLE)
+    seen: list[int] = []
+    dialog.phraseShown.connect(seen.append)
+    _child(dialog, QPushButton, "navNext").click()
+    _child(dialog, QPushButton, "navNext").click()
+    _child(dialog, QPushButton, "navPrev").click()
+    _child(dialog, QPushButton, "acceptButton").click()  # accept 1 -> advance to 2
+    assert seen == [1, 2, 1, 2]

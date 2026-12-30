@@ -431,6 +431,32 @@ def _charFormatAt(document: QTextDocument, position: int) -> QTextCharFormat:
     return cursor.charFormat()
 
 
+def _offsetAfterChanges(offset: int, changes: Sequence[tuple[int, int, str]]) -> int:
+    """Map a pre-edit document *offset* through a set of replacements.
+
+    Each change is ``(start, end, replacement)`` in pre-edit document
+    coordinates, non-overlapping. An offset at or after a change's end
+    shifts by the change's length delta; an offset strictly inside a
+    replaced span clamps into the replacement, preserving its relative
+    position up to the replacement's length; an offset at or before a
+    change's start is untouched.
+
+    Args:
+        offset: The pre-edit document offset.
+        changes: The applied replacements.
+
+    Returns:
+        The offset in the post-edit document.
+    """
+    shift = 0
+    for start, end, replacement in sorted(changes, key=lambda change: change[0]):
+        if end <= offset:
+            shift += len(replacement) - (end - start)
+        elif start < offset:
+            return start + shift + min(offset - start, len(replacement))
+    return offset + shift
+
+
 # ******************************************************************************
 class PyRayaHighlighter(QSyntaxHighlighter):
     """Rule-based formatting highlighter for Urdu and mixed-script text.
@@ -2791,6 +2817,12 @@ class PyRaya(QPlainTextEdit):
         Phrase commits (closes Accepted) and Commit All stays disabled; the
         document trigger (the default) keeps the historic flow — Accept
         Phrase advances, Commit All commits.
+
+        While the dialog is open the editor cursor follows the current phrase
+        (collapsed at the phrase's start, scrolled into view) via the dialog's
+        ``phraseShown`` signal; when the dialog finishes the cursor stays
+        where that navigation left it — the commits never move it
+        (:meth:`_applyProofreadChanges` re-positions it past the edits).
         """
         if self._activeProofreadDialog is not None:
             return  # one proofread dialog at a time
@@ -2802,6 +2834,7 @@ class PyRaya(QPlainTextEdit):
         # plain text, positionally parallel to the phrases.
         phrases = [word for _, _, word in items]
         contexts = [self._contextAround(start, end) for start, end, _ in items]
+        positions = [self._proofreadPositionLabel(start) for start, _, _ in items]
         # The dialog is parented to PyRaya's own parent (a sibling, not a
         # child): disabling PyRaya while the dialog is open must not disable
         # the dialog — a child of a disabled parent is disabled too (probed on
@@ -2814,6 +2847,7 @@ class PyRaya(QPlainTextEdit):
             host,
             parent=parent,
             contexts=contexts,
+            positions=positions,
             commitOnAccept=commitOnAccept,
             editorFont=self.font(),
         )
@@ -2821,10 +2855,44 @@ class PyRaya(QPlainTextEdit):
         self._activeProofreadDialog = dialog
         self._proofreadWasEnabled = self.isEnabled()
         dialog.finished.connect(self._onProofreadDialogFinished)
+        dialog.phraseShown.connect(self._onProofreadPhraseShown)
+        # Place the editor cursor on the first phrase's start before showing
+        # the dialog (the dialog's own initial emit predates the connection).
+        self._onProofreadPhraseShown(0)
         # Disable PyRaya *after* the dialog is built and connected: the dialog
         # is a sibling, so it stays enabled while PyRaya is disabled.
         self.setEnabled(False)
         dialog.show()
+
+    def _proofreadPositionLabel(self, position: int) -> str:
+        """The one-based ``row:column`` label of a document *position*.
+
+        Computed from the live document at dialog-open time, one label per
+        candidate phrase, parallel to the phrases — the dialog never sees
+        document positions, it only displays the label.
+        """
+        block = self.document().findBlock(position)
+        if not block.isValid():
+            return ""
+        return f"{block.blockNumber() + 1}:{position - block.position() + 1}"
+
+    def _onProofreadPhraseShown(self, index: int) -> None:
+        """Move the editor cursor to the shown phrase's start and scroll to it.
+
+        Connected to the proofread dialog's ``phraseShown``: the dialog hides
+        the document while it is open, so the cursor (collapsed, no selection)
+        is placed at the current phrase's start and kept visible — following
+        Prev/Next and Accept Phrase's advance. The overlay sync is already
+        inert while ``_activeProofreadDialog`` is set.
+        """
+        items = self._proofreadItems
+        if items is None or not 0 <= index < len(items):
+            return
+        start = items[index][0]
+        cursor = self.textCursor()
+        cursor.setPosition(start)
+        self.setTextCursor(cursor)
+        self.ensureCursorVisible()
 
     def _onProofreadDialogFinished(self, result: int) -> None:
         """The proofread dialog closed: commit the reviewed changes (Accepted)
@@ -2885,9 +2953,19 @@ class PyRaya(QPlainTextEdit):
         (so earlier spans keep their offsets) inside one edit block (one undo);
         the intermediate signals stay inert to the overlay via the
         ``_committing`` guard.
+
+        The widget cursor does not move with the commits: it stays where the
+        dialog navigation left it (on the phrase the user was reviewing),
+        mapped through the changes by :func:`_offsetAfterChanges`. Qt's own
+        cursor tracking would drag it to the end of a replaced span; the
+        re-position runs under the same ``_committing`` guard so the move
+        cannot pop the roman-input overlay.
         """
         if changes:
             self._setHasErrors(False)
+            cursorBefore = self.textCursor()
+            anchorBefore = cursorBefore.anchor()
+            positionBefore = cursorBefore.position()
             previous = self._committing
             self._committing = True
             try:
@@ -2904,6 +2982,13 @@ class PyRaya(QPlainTextEdit):
                         cursor.insertText(replacement)
                 finally:
                     blocker.endEditBlock()
+                kept = self.textCursor()
+                kept.setPosition(_offsetAfterChanges(anchorBefore, changes))
+                kept.setPosition(
+                    _offsetAfterChanges(positionBefore, changes),
+                    QTextCursor.MoveMode.KeepAnchor,
+                )
+                self.setTextCursor(kept)
             finally:
                 self._committing = previous
         # The writes re-highlight only the blocks they edited; recompute the

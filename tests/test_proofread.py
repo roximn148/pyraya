@@ -17,6 +17,7 @@ from PySide6.QtGui import QAction, QFont, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QLabel,
     QLineEdit,
     QPushButton,
     QWidget,
@@ -1256,3 +1257,195 @@ def testProofreadSecondOpenWhileOneIsActiveIsANoop(
     assert widget.isEnabled() is False
     first.finished.emit(int(QDialog.DialogCode.Rejected))
     assert widget.isEnabled() is True
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDialogReceivesPositionsPositionally(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``_runProofreadDialog`` passes one one-based row:column per candidate."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق\nقلم خلمق")
+    candidates = widget._proofreadCandidates()
+    assert [(start, end) for start, end, _ in candidates] == [(5, 9), (14, 18)]
+
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        assert dialog._positions == ["1:6", "2:5"]
+        return QDialog.DialogCode.Rejected
+
+    _openDialog(widget, gesture, monkeypatch)
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDialogPlacesCursorAtFirstPhraseAndFollowsNavigation(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opening places the cursor on phrase 0; Prev/Next move it with the
+    dialog, keeping it collapsed, visible, and the label in step; closing
+    leaves the cursor on the phrase last shown."""
+    widget = PyRaya()
+    widget.resize(640, 300)
+    widget.show()
+    widget.setPlainText("کتاب خلمق\nقلم خلمق")
+    _moveCursor(widget, 0)
+    widget._deactivateOverlay()
+    scrolled: list[int] = []
+    monkeypatch.setattr(
+        widget, "ensureCursorVisible", lambda: scrolled.append(widget.textCursor().position())
+    )
+
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        cursor = widget.textCursor()
+        assert cursor.position() == 5
+        assert not cursor.hasSelection()
+        label = _child(dialog, QLabel, "originalLabel")
+        assert label.text() == "Original Text [1:6]"
+        _child(dialog, QPushButton, "navNext").click()
+        assert widget.textCursor().position() == 14
+        assert not widget.textCursor().hasSelection()
+        assert label.text() == "Original Text [2:5]"
+        _child(dialog, QPushButton, "navPrev").click()
+        assert widget.textCursor().position() == 5
+        assert label.text() == "Original Text [1:6]"
+        return QDialog.DialogCode.Rejected
+
+    _openDialog(widget, gesture, monkeypatch)
+    # 5, 14, 5 from the dialog navigation — the close moves nothing.
+    assert scrolled == [5, 14, 5]
+    assert widget.textCursor().position() == 5
+    assert widget._overlayActive() is False
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDialogKeepsCursorOnTheShownPhraseAfterClose(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing without committing leaves the cursor where the dialog
+    navigation left it — on the phrase being reviewed, not the pre-open spot."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق\nقلم خلمق")
+    _moveCursor(widget, 12)
+
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "navNext").click()
+        assert widget.textCursor().position() == 14  # follows the phrase
+        return QDialog.DialogCode.Rejected
+
+    _openDialog(widget, gesture, monkeypatch)
+    assert widget.textCursor().position() == 14
+    assert not widget.textCursor().hasSelection()
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadCommitKeepsCursorOnTheEditedPhraseStart(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commit does not move the cursor: on the phrase being corrected it
+    stays at the phrase's start (Qt's own tracking would drag it to the end
+    of the replacement)."""
+    widget = PyRaya()
+    widget.setPlainText("کےمیں خلمق")
+    _moveCursor(widget, 8)
+
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        assert widget.textCursor().position() == 0  # the word's start
+        _child(dialog, QPushButton, "acceptButton").click()
+        return QDialog.DialogCode.Accepted
+
+    _openWordDialog(widget, (0, 5, "کےمیں"), gesture, monkeypatch)
+    assert widget.toPlainText() == "کے میں خلمق"
+    assert widget.textCursor().position() == 0
+    assert not widget.textCursor().hasSelection()
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadCommitKeepsCursorOnShownPhraseShiftedPastEarlierEdits(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit before the cursor shifts the cursor with the text, keeping it
+    on the phrase the dialog was showing when it closed."""
+    widget = PyRaya()
+    widget.setPlainText("کےمیں خلمق")
+    _moveCursor(widget, 9)
+
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "acceptButton").click()  # accept 0, advance to 1
+        assert widget.textCursor().position() == 6  # phrase 1's start
+        return QDialog.DialogCode.Accepted
+
+    _openDialog(widget, gesture, monkeypatch)
+    assert widget.toPlainText() == "کے میں خلمق"
+    assert widget.textCursor().position() == 7  # phrase 1's start after the edit
+    assert not widget.textCursor().hasSelection()
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadCommitCursorMoveDoesNotActivateTheOverlay(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-positioning the cursor past the commits must not pop the overlay."""
+    widget = PyRaya()
+    widget.resize(640, 300)
+    widget.show()
+    widget.setPlainText("کےمیں خلمق")
+    _moveCursor(widget, 8)
+    widget._deactivateOverlay()
+    widget._syncedOverlayInputs = (0, 0)
+
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        _child(dialog, QPushButton, "acceptButton").click()
+        return QDialog.DialogCode.Accepted
+
+    _openDialog(widget, gesture, monkeypatch)
+    assert widget.toPlainText() == "کے میں خلمق"
+    assert widget._overlayActive() is False
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadDialogLeavesPreOpenSelectionCollapsed(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Opening the dialog collapses a pre-open selection onto the phrase being
+    reviewed; closing leaves the cursor there (no restore)."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق قلم")
+    cursor = widget.textCursor()
+    cursor.setPosition(0)
+    cursor.setPosition(4, QTextCursor.MoveMode.KeepAnchor)
+    widget.setTextCursor(cursor)
+
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        assert widget.textCursor().position() == 5
+        assert not widget.textCursor().hasSelection()
+        return QDialog.DialogCode.Rejected
+
+    _openDialog(widget, gesture, monkeypatch)
+    closed = widget.textCursor()
+    assert closed.position() == 5
+    assert not closed.hasSelection()
+
+
+# ******************************************************************************
+@pytest.mark.engine
+def testProofreadWordDialogPlacesCursorOnTheWord(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The word trigger places the cursor on the word's start and closing
+    leaves it there."""
+    widget = PyRaya()
+    widget.setPlainText("کتاب خلمق")
+    _moveCursor(widget, 7)
+
+    def gesture(dialog: ProofreadDialog) -> QDialog.DialogCode:
+        assert widget.textCursor().position() == 5  # the word's start
+        return QDialog.DialogCode.Rejected
+
+    _openWordDialog(widget, (5, 9, "خلمق"), gesture, monkeypatch)
+    assert widget.textCursor().position() == 5
