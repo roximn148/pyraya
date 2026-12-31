@@ -8,6 +8,8 @@ Runs headless via the offscreen Qt platform so no window is opened.
 
 import json
 import os
+import subprocess
+import sys
 from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import cast
@@ -46,8 +48,8 @@ from pyraya import (
     RegionType,
     SeedRegionKind,
     TextRegion,
-    _buildDemoWindow,
 )
+from pyraya._demo import _buildDemoWindow
 from pyraya.theme import LightStop
 from pyraya.wide_layout import layout_text_width
 
@@ -1693,6 +1695,65 @@ def testDemoLoadButtonReportsAMalformedFile(
     load.click()
     assert editor.toPlainText() == "keep me"
     assert warnings == ["Load Failed"]
+
+
+# ******************************************************************************
+def _packageImportEnv() -> dict[str, str]:
+    """Environment letting a subprocess import the working-tree package.
+
+    pytest resolves ``pyraya`` through the ``pythonpath`` ini setting, which a
+    subprocess does not inherit, so the source tree is passed explicitly.
+    """
+    src = Path(__file__).resolve().parents[1] / "src"
+    return {**os.environ, "PYTHONPATH": str(src)}
+
+
+# ******************************************************************************
+def testDemoLivesInThePrivateDemoModule() -> None:
+    """``import pyraya`` stays library-only: the demo helpers are absent from
+    the package namespace and the private demo module is not imported until
+    ``main()`` runs. Checked in a subprocess so the package imports fresh."""
+    code = (
+        "import sys\n"
+        "import pyraya\n"
+        "assert not hasattr(pyraya, '_buildDemoWindow')\n"
+        "assert not hasattr(pyraya, '_darkDemoPalette')\n"
+        "assert not hasattr(pyraya, '_DemoFonts')\n"
+        "assert 'pyraya._demo' not in sys.modules\n"
+        "assert callable(pyraya.main)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_packageImportEnv(),
+    )
+    assert result.returncode == 0, result.stderr
+
+
+# ******************************************************************************
+def testPackageMainModuleDelegatesToTheDemoMain() -> None:
+    """``python -m pyraya`` executes the package's ``__main__`` module, which
+    reaches the demo through the package entry point. Checked in a subprocess
+    with the demo's ``main`` patched out, so the whole chain runs without a
+    QApplication or an event loop."""
+    code = (
+        "import runpy\n"
+        "from unittest import mock\n"
+        "import pyraya._demo\n"
+        "with mock.patch.object(pyraya._demo, 'main') as demoMain:\n"
+        "    runpy.run_module('pyraya', run_name='__main__')\n"
+        "    demoMain.assert_called_once_with()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_packageImportEnv(),
+    )
+    assert result.returncode == 0, result.stderr
 
 
 # ******************************************************************************

@@ -25,8 +25,8 @@ a list, and the page stays in Urdu the whole time.
 ## Install
 
 No package is published yet. In a clone of this repository, `uv sync` builds a
-virtual environment with the pinned dependencies, and `uv run pyraya` opens
-the demo window.
+virtual environment with the pinned dependencies, and `uv run pyraya` (or
+`uv run python -m pyraya`) opens the demo window.
 
 ## Sixty seconds
 
@@ -730,7 +730,9 @@ pyraya/
 │       ├── parchment-light.jpeg # Notebook paper texture (light stop)
 │       ├── parchment-dark.jpeg  # Notebook paper texture (dark stop)
 │       ├── qamoos.sym        # shipped Urdu dictionary
-│       ├── __init__.py       # public API and the demo entry point
+│       ├── __init__.py       # public API and the thin main() entry point
+│       ├── __main__.py       # python -m pyraya entry point
+│       ├── _demo.py          # the demo application (private, lazily imported)
 │       └── py.typed          # typing marker
 ├── tests/
 │   └── fixtures/             # reference documents for the large-document tests
