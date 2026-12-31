@@ -170,6 +170,25 @@ read-only. `setRegionColor(kind, color)` recolors one kind's tint, inside
 this widget only — it touches no document state and repaints the tint
 immediately.
 
+A document's text and region tags travel together as one JSON snapshot, so a
+host can save it and restore it into a fresh widget:
+
+```python
+snapshot = editor.toJson()        # one JSON string: text + regions
+editor.setJson(snapshot)          # validates, then replaces text and tags
+```
+
+The snapshot is versioned (`{"version": 1, "text": ..., "regions": ...}`).
+The `regions` block stores the resolved tagging — every character covered,
+untagged text carried as the seed kind — as a first span kind plus the start
+offsets where the kinds alternate. `setJson` validates the whole snapshot
+before touching the document (a non-`str` raises `TypeError`, anything
+malformed raises `ValueError` and leaves the document untouched), replaces the
+text, and writes an explicit tag over every span. The load is a replacement,
+not an edit: afterwards the undo stack is empty and the document is not
+modified. `toJson` is view-only. The text is a plain JSON field, so a host
+that wants only the text can read it and discard the regions.
+
 The region background wash has its own view-only switch, on by default:
 
 ```python

@@ -15,6 +15,7 @@ closed enum; the palette is view-only: it colours the kinds that have a tint
 and never feeds back into identity.
 """
 
+import json
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -198,3 +199,163 @@ def substituteText(text: str, kind: RegionType) -> str:
         ``text`` with every mapped character replaced by its substitution.
     """
     return "".join(substituteChar(char, kind) or char for char in text)
+
+
+# ******************************************************************************
+def _utf16Length(text: str) -> int:
+    """The length of ``text`` in UTF-16 code units.
+
+    Qt document offsets (``QTextDocument.characterCount() - 1``) count UTF-16
+    code units, so a non-BMP character occupies two offsets. The snapshot
+    stores its offsets in that same unit, and this is the measure its
+    ``docCharCount`` is validated against.
+    """
+    return len(text.encode("utf-16-le")) // 2
+
+
+# ******************************************************************************
+def _encodeRegionBlock(spans: list[TextRegion]) -> dict[str, object]:
+    """Encode resolved region spans as a version-1 region block.
+
+    The spans must be merged, contiguous, and cover the real text from 0 —
+    the shape :meth:`PyRaya.regions` returns. Version 1 relies on
+    :class:`RegionType` staying closed at two members: the block stores the
+    first span's kind by name and the span starts, and the kinds alternate
+    from there. A future document version 2 will carry an explicit lookup
+    dictionary (a ``kinds`` table plus a per-span index) if the enum ever
+    gains a third member.
+
+    Args:
+        spans: The resolved spans covering the document's real text.
+
+    Returns:
+        The region block as a JSON-ready mapping.
+    """
+    if not spans:
+        return {"docCharCount": 0, "starts": []}
+    return {
+        "docCharCount": spans[-1].end,
+        "kind": spans[0].kind.name,
+        "starts": [span.start for span in spans],
+    }
+
+
+# ******************************************************************************
+def _decodeRegionBlock(block: object, docCharCount: int) -> list[TextRegion]:
+    """Validate and decode a version-1 region block.
+
+    Args:
+        block: The parsed JSON ``regions`` value.
+        docCharCount: The document's real character count the block must
+            cover (UTF-16 code units).
+
+    Returns:
+        The decoded spans, alternating kinds from the block's ``kind``.
+
+    Raises:
+        ValueError: The block is malformed or does not match
+            ``docCharCount``.
+    """
+    if not isinstance(block, dict):
+        raise ValueError("'regions' must be an object")
+    count = block.get("docCharCount")
+    if type(count) is not int:
+        raise ValueError("'docCharCount' must be an integer")
+    if count != docCharCount:
+        raise ValueError("'docCharCount' does not match the document text length")
+    if docCharCount == 0:
+        if set(block.keys()) != {"docCharCount", "starts"}:
+            raise ValueError(
+                "an empty document's region block must carry exactly 'docCharCount' and 'starts'"
+            )
+        starts = block["starts"]
+        if not isinstance(starts, list) or starts:
+            raise ValueError("an empty document's region block must have empty 'starts'")
+        return []
+    if set(block.keys()) != {"docCharCount", "kind", "starts"}:
+        raise ValueError("a region block must carry exactly 'docCharCount', 'kind', and 'starts'")
+    kindName = block["kind"]
+    if not isinstance(kindName, str):
+        raise ValueError("'kind' must be a string")
+    try:
+        firstKind = RegionType[kindName]
+    except KeyError as exc:
+        raise ValueError(f"unknown region kind: {kindName!r}") from exc
+    starts = block["starts"]
+    if not isinstance(starts, list) or not starts:
+        raise ValueError("'starts' must be a non-empty list")
+    offsets: list[int] = []
+    for raw in starts:
+        if type(raw) is not int:
+            raise ValueError("every 'starts' entry must be an integer")
+        offsets.append(raw)
+    if offsets[0] != 0:
+        raise ValueError("'starts' must begin at 0")
+    for previous, current in zip(offsets, offsets[1:], strict=False):
+        if current <= previous:
+            raise ValueError("'starts' must be strictly increasing")
+    if offsets[-1] >= docCharCount:
+        raise ValueError("'starts' entries must be less than 'docCharCount'")
+    kinds = list(RegionType)
+    firstIndex = kinds.index(firstKind)
+    spans: list[TextRegion] = []
+    for index, start in enumerate(offsets):
+        end = offsets[index + 1] if index + 1 < len(offsets) else docCharCount
+        kind = kinds[(firstIndex + index) % len(kinds)]
+        spans.append(TextRegion(start, end, kind))
+    return spans
+
+
+# ******************************************************************************
+def _encodeDocumentJson(text: str, spans: list[TextRegion]) -> str:
+    """Encode a document snapshot as a JSON string.
+
+    Args:
+        text: The document's plain text.
+        spans: The resolved region spans covering ``text``.
+
+    Returns:
+        The version-1 snapshot JSON string.
+    """
+    payload = {
+        "version": 1,
+        "text": text,
+        "regions": _encodeRegionBlock(spans),
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+# ******************************************************************************
+def _decodeDocumentJson(data: str) -> tuple[str, list[TextRegion]]:
+    """Validate and decode a version-1 document snapshot.
+
+    Validation is self-contained: the snapshot is checked against its own
+    ``text``, never against the widget's current state.
+
+    Args:
+        data: The snapshot JSON string.
+
+    Returns:
+        The snapshot's text and its decoded region spans.
+
+    Raises:
+        ValueError: The snapshot is not valid JSON, carries an unsupported
+            version, has missing or extra keys, or holds an invalid region
+            block.
+    """
+    try:
+        payload = json.loads(data)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid document JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("document JSON must be an object")
+    if set(payload.keys()) != {"version", "text", "regions"}:
+        raise ValueError("document JSON must carry exactly 'version', 'text', and 'regions'")
+    version = payload["version"]
+    if type(version) is not int or version != 1:
+        raise ValueError(f"unsupported document version: {version!r}")
+    text = payload["text"]
+    if not isinstance(text, str):
+        raise ValueError("'text' must be a string")
+    spans = _decodeRegionBlock(payload["regions"], _utf16Length(text))
+    return text, spans

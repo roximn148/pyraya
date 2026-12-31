@@ -81,6 +81,8 @@ from .regions import (
     RegionType,
     SeedRegionKind,
     TextRegion,
+    _decodeDocumentJson,
+    _encodeDocumentJson,
     resolveRegionKind,
     substituteChar,
     substituteText,
@@ -1917,6 +1919,147 @@ class PyRaya(QPlainTextEdit):
             start offset.
         """
         return self._regionSpans()
+
+    # ==========================================================================
+    def toJson(self) -> str:
+        """Serialize the document's text and region information as a JSON string.
+
+        The snapshot is version 1:
+
+        .. code-block:: json
+
+           {"version": 1,
+            "text": "hello world",
+            "regions": {"docCharCount": 11, "kind": "Native", "starts": [0, 5]}}
+
+        ``text`` is the document's plain text. ``regions`` is the complete
+        resolved region tagging: every character of the real text is covered,
+        adjacent same-kind spans are merged, and untagged text appears with the
+        seed kind (:meth:`seedRegionKind`). ``docCharCount`` is the source
+        document's real character count (``document().characterCount() - 1``,
+        in UTF-16 code units). ``kind`` names the :class:`~pyraya.regions.RegionType`
+        member of the span starting at offset 0; ``starts`` are strictly
+        increasing offsets where span *i* runs from ``starts[i]`` to
+        ``starts[i+1]`` (the last to ``docCharCount``), and the kinds alternate
+        from ``kind``. An empty document serializes to
+        ``{"docCharCount": 0, "starts": []}`` (no ``kind``).
+
+        Reading is view-only: no undo step, no revision bump, no modified-flag
+        change, and no :attr:`regionsChanged`.
+
+        Returns:
+            The version-1 snapshot JSON string.
+        """
+        return _encodeDocumentJson(self.toPlainText(), self._regionSpans())
+
+    # ==========================================================================
+    def setJson(self, data: str) -> None:
+        """Replace the document's text and region information from a JSON string.
+
+        Validates the whole snapshot before touching the document, then
+        replaces it: the text is set, and every span is written as an explicit
+        :data:`~pyraya.regions.RegionKindProperty` tag (seed-kind spans
+        included) so every character carries a tag and :meth:`regions` equals
+        the snapshot's spans. Afterwards the undo stack is empty, the modified
+        flag is ``False``, the roman-input overlay is dismissed (as with
+        :meth:`setPlainText`), and :attr:`regionsChanged` is emitted once when
+        the text or stored tags changed (none for an identical load).
+
+        Args:
+            data: The version-1 snapshot JSON string produced by :meth:`toJson`.
+
+        Raises:
+            TypeError: ``data`` is not a ``str``.
+            ValueError: The snapshot is not valid JSON, carries an unsupported
+                version, has missing or extra keys, or holds an invalid region
+                block. The document is left untouched.
+        """
+        if not isinstance(data, str):
+            raise TypeError("data must be a str")
+        text, spans = _decodeDocumentJson(data)
+        # A load whose text and stored tags already match the snapshot writes
+        # nothing and emits nothing.
+        if self.toPlainText() == text and self._storedTagsMatchTarget(spans):
+            return
+        self._replacingText = True
+        super().setPlainText(text)
+        self._replacingText = False
+        document = self.document()
+        document.setUndoRedoEnabled(False)
+        try:
+            self._writeAllRegionTags(spans)
+        finally:
+            document.setUndoRedoEnabled(True)
+        document.setModified(False)
+        self._syncWideLineWidth(full=True)
+        self._updateCurrentLineHighlight()
+        if self._overlayActive() or self._suspendedOverlay is not None:
+            self._deactivateOverlay()
+        self._highlighter.rehighlight()
+        self._pendingTagRepaint = False
+        self.viewport().update()
+        self.regionsChanged.emit()
+
+    # ==========================================================================
+    def _storedTagsMatchTarget(self, target: list[TextRegion]) -> bool:
+        """Whether the document's stored tags already equal ``target``.
+
+        Every character must carry an explicit stored tag whose kind matches
+        the target span that covers it. Untagged text (which resolves to the
+        seed) does not count as a match: a snapshot whose resolved view equals
+        untagged text still writes the explicit tags.
+
+        Args:
+            target: The spans the document should carry after the load.
+
+        Returns:
+            True when the stored tags already equal ``target``.
+        """
+        limit = self.document().characterCount() - 1
+        if limit <= 0:
+            return not target
+        stored = self._storedTagRuns()
+        if not stored:
+            return False
+        # The stored tags must cover [0, limit) contiguously — any gap means
+        # untagged text, which is not an explicit match.
+        if stored[0][0] != 0 or stored[-1][1] != limit:
+            return False
+        for i in range(len(stored) - 1):
+            if stored[i][1] != stored[i + 1][0]:
+                return False
+        # Compare the merged resolved spans against the target.
+        return self._regionSpans() == target
+
+    # ==========================================================================
+    def _writeAllRegionTags(self, spans: list[TextRegion]) -> None:
+        """Write an explicit stored tag over every span in one edit block.
+
+        Used by :meth:`setJson` after the text has been replaced: every span
+        of the target is tagged with its kind, so the document mirrors the
+        snapshot completely. The writes run inside a single edit block (one
+        undo step when undo is enabled) and re-highlight the touched blocks so
+        the tint follows immediately.
+
+        Args:
+            spans: The spans to tag, covering the document's real text.
+        """
+        document = self.document()
+        blocker = QTextCursor(document)
+        blocker.beginEditBlock()
+        try:
+            for span in spans:
+                start, end = self._clampRange(span.start, span.end)
+                if start >= end:
+                    continue
+                cursor = QTextCursor(document)
+                cursor.setPosition(start)
+                cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                fmt = QTextCharFormat()
+                fmt.setProperty(RegionKindProperty, int(span.kind))
+                cursor.mergeCharFormat(fmt)
+        finally:
+            blocker.endEditBlock()
 
     # ==========================================================================
     def wordRuns(self) -> Iterator[tuple[int, int]]:
