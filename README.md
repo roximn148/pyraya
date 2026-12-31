@@ -349,7 +349,8 @@ The dialog reviews one phrase at a time, in two steps:
    suggests a space. The preview marks each suggested space; click a marker
    to turn that space on or off. Segmentation only inserts spaces — it never
    removes one. You can also move a boundary: Ctrl+left-click a
-   suggested-space marker to arm it (a badge appears above it), then press
+   suggested-space marker to arm it (its glyph paints in the primary
+   colour), then press
    Left/Right to shift the word boundary one character at a time in the
    direction you see it. A word never shrinks to nothing. Three buttons
    help: **Revert** puts the phrase back to its original text, **Clear**

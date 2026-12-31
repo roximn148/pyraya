@@ -60,6 +60,10 @@ into this release version.
   importing `pyraya` no longer defines or loads the demo (`main()`
   imports it lazily), and `python -m pyraya` now runs the demo alongside
   the unchanged `pyraya` console script. No public API change.
+- An armed boundary marker now highlights itself by painting its glyph in
+  the primary role's colour (resolved per paint), instead of drawing a
+  separate triangle badge above it; the glyph reverts to its normal
+  colour as soon as the marker is disarmed.
 
 ## [0.1.0a25] - 2026-12-29
 

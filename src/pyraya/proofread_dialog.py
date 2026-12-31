@@ -36,7 +36,6 @@ from PySide6.QtGui import (
     QPaintEvent,
     QPalette,
     QPen,
-    QPolygonF,
     QResizeEvent,
     QTextCharFormat,
     QTextCursor,
@@ -939,9 +938,6 @@ _GOLDEN_RATIO = (1.0 + 5.0**0.5) / 2  # the panel's display height anchors to th
 _GLYPH_V_INSET = 3  # px: the space glyph's inset from the line band's top/bottom
 _GLYPH_MIN_WIDTH = 6  # px: kept for the _drawSpaceGlyph signature; width sizes no shape
 _GLYPH_DOT_RADIUS = 2.5  # px: the locked-space dot's radius
-_BADGE_WIDTH = 8.0  # px: the armed marker's inverted-triangle badge width
-_BADGE_HEIGHT = 6.0  # px: the badge's height (apex down)
-_BADGE_GAP = 2.0  # px: the badge's gap above the marker glyph
 
 
 # ******************************************************************************
@@ -953,6 +949,7 @@ def _drawSpaceGlyph(
     height: float,
     width: float,
     theme: ThemeTokens,
+    color: QColor | None = None,
 ) -> None:
     """Draw one space kind's marker glyph centred on *center*.
 
@@ -975,18 +972,21 @@ def _drawSpaceGlyph(
         height: the glyph's vertical extent in pixels.
         width: the glyph's horizontal extent in pixels (unused by the shapes).
         theme: the resolved theme stop the marker colours come from.
+        color: an explicit foreground override — the armed marker's glyph
+            paints in the primary role instead of its kind's colour. The
+            shape never changes.
     """
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     if kind is SpaceTokenKind.LOCKED:
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(theme.semantic.warning.foreground)
+        painter.setBrush(color if color is not None else theme.semantic.warning.foreground)
         painter.drawEllipse(center, _GLYPH_DOT_RADIUS, _GLYPH_DOT_RADIUS)
     elif on:  # INSERTED, accepted: a green solid line, rounded caps
         # The drawn ends are inset by half the pen width so the round cap's
         # reach lands the bar's visual extent exactly on *height* — the same
         # extent the red bar paints at.
         barWidth = 4.0
-        pen = QPen(theme.semantic.success.foreground, barWidth)
+        pen = QPen(color if color is not None else theme.semantic.success.foreground, barWidth)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         half = max(0.5, (height - barWidth) / 2)
@@ -996,7 +996,7 @@ def _drawSpaceGlyph(
         )
     else:  # INSERTED, rejected: a red dashed line, rounded caps
         barWidth = 2.0
-        pen = QPen(theme.semantic.danger.foreground, barWidth)
+        pen = QPen(color if color is not None else theme.semantic.danger.foreground, barWidth)
         pen.setStyle(Qt.PenStyle.DashLine)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
@@ -1121,13 +1121,13 @@ class PhrasePreviewWidget(QWidget):
         self.update()
 
     def setArmedGap(self, index: int | None) -> None:
-        """Arm (or disarm) the gap whose marker carries the badge.
+        """Arm (or disarm) the gap whose marker is highlighted.
 
         Arming gives the preview keyboard focus (StrongFocus) so the step
         keys reach it; disarming restores NoFocus and drops focus (an
         already-focused preview would otherwise keep keyboard focus even
-        with NoFocus). The badge is paint-only; a no-change call is silent
-        (it must not re-trigger FocusOut on disarm).
+        with NoFocus). The highlight is paint-only; a no-change call is
+        silent (it must not re-trigger FocusOut on disarm).
 
         Args:
             index: the armed gap's index, or ``None`` to disarm.
@@ -1636,7 +1636,9 @@ class PhrasePreviewWidget(QWidget):
         inserted marker's state is whether the gap's whitespace renders
         (``start < end``); LOCKED ignores it. Every existing gap draws its
         marker — existence is the only gate, there is no visual hiding
-        (spec §2).
+        (spec §2). The armed gap's glyph paints in the primary role's
+        foreground instead of its kind's colour — the boundary-shift
+        selection signal — and reverts on the repaint after disarming.
 
         Args:
             painter: the painter to draw with.
@@ -1669,24 +1671,11 @@ class PhrasePreviewWidget(QWidget):
                 glyphHeight,
                 glyphWidth,
                 theme,
+                # The armed marker's glyph paints in the primary role — the
+                # "this boundary is selected" signal — and reverts to its
+                # kind's colour on the repaint after disarming.
+                theme.semantic.primary.foreground if gapIndex == self._armedGap else None,
             )
-            if gapIndex == self._armedGap:
-                # The armed marker's badge: an inverted triangle above the
-                # glyph, apex down — the "this boundary is selected" signal.
-                badgeTop = centerY - glyphHeight / 2 - _BADGE_GAP - _BADGE_HEIGHT
-                if badgeTop < 1.0:
-                    badgeTop = 1.0  # clamp inside the widget (a first-line marker)
-                cx = centerX + offset.x()
-                badge = QPolygonF(
-                    [
-                        QPointF(cx - _BADGE_WIDTH / 2, badgeTop),
-                        QPointF(cx + _BADGE_WIDTH / 2, badgeTop),
-                        QPointF(cx, badgeTop + _BADGE_HEIGHT),
-                    ]
-                )
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(theme.semantic.primary.foreground)
-                painter.drawPolygon(badge)
 
 
 # ******************************************************************************
@@ -2821,7 +2810,7 @@ class ProofreadDialog(QDialog):
         self._dropArm()
 
     def _dropArm(self) -> None:
-        """Clear the armed gap and the preview's badge — the disarm funnel.
+        """Clear the armed gap and the preview's highlight — the disarm funnel.
 
         Shared by the disarm signal handler and the navigation / segmentation
         drop points: focus loss disarms in real use (the preview holds focus

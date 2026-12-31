@@ -845,24 +845,33 @@ def testPreviewDrawsAllThreeSpaceShapes(app: QApplication) -> None:
 
 
 # ******************************************************************************
-def testArmedMarkerPaintsTheBadge(app: QApplication) -> None:
-    """The armed marker carries the inverted-triangle badge painted in the
-    primary role's foreground (resolved per paint; no new token), and
-    disarming removes it."""
+def testArmedMarkerPaintsItsGlyphInThePrimaryRole(app: QApplication) -> None:
+    """The armed marker's own glyph paints in the primary role's foreground —
+    the marker's green is gone while armed (the highlight replaces the
+    glyph's colour; it is not a badge added over it) — and disarming
+    restores the green and removes the primary."""
     preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
     primary = LightStop.semantic.primary.foreground
-    assert not _imageHasColor(preview.grab().toImage(), primary, tolerance=_MARKER_SCAN_TOLERANCE)
+    green = LightStop.semantic.success.foreground
+    image = preview.grab().toImage()
+    assert _imageHasColor(image, green, tolerance=_MARKER_SCAN_TOLERANCE)
+    assert not _imageHasColor(image, primary, tolerance=_MARKER_SCAN_TOLERANCE)
     preview.setArmedGap(0)
-    assert _imageHasColor(preview.grab().toImage(), primary, tolerance=_MARKER_SCAN_TOLERANCE)
+    image = preview.grab().toImage()
+    assert _imageHasColor(image, primary, tolerance=_MARKER_SCAN_TOLERANCE)
+    assert not _imageHasColor(image, green, tolerance=_MARKER_SCAN_TOLERANCE)
     preview.setArmedGap(None)
-    assert not _imageHasColor(preview.grab().toImage(), primary, tolerance=_MARKER_SCAN_TOLERANCE)
+    image = preview.grab().toImage()
+    assert _imageHasColor(image, green, tolerance=_MARKER_SCAN_TOLERANCE)
+    assert not _imageHasColor(image, primary, tolerance=_MARKER_SCAN_TOLERANCE)
 
 
 # ******************************************************************************
-def testArmedBadgeFollowsTheDarkPalette(app: QApplication) -> None:
-    """The badge re-resolves from the dark stop's primary foreground per paint."""
+def testArmedGlyphFollowsTheDarkPalette(app: QApplication) -> None:
+    """The armed glyph re-resolves from the dark stop's primary foreground per
+    paint, and the marker's own dark green is gone while armed."""
     preview = PhrasePreviewWidget()
     preview.resize(400, 100)
     preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
@@ -871,6 +880,7 @@ def testArmedBadgeFollowsTheDarkPalette(app: QApplication) -> None:
     image = preview.grab().toImage()
     assert _hasColorNear(image, DarkStop.semantic.primary.foreground)
     assert not _hasColorNear(image, LightStop.semantic.primary.foreground)
+    assert not _hasColorNear(image, DarkStop.semantic.success.foreground)
 
 
 # ******************************************************************************
