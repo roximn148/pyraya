@@ -11,6 +11,8 @@ into this release version.
 
 ## [Unreleased]
 
+## [0.1.0a26] - 2026-12-31
+
 ### Added
 
 - Document JSON serialization — `PyRaya.toJson()` / `PyRaya.setJson(data)`:
