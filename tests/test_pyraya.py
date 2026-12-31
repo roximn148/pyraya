@@ -6,8 +6,10 @@
 Runs headless via the offscreen Qt platform so no window is opened.
 """
 
+import json
 import os
 from collections.abc import Generator, Sequence
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -26,7 +28,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QMenu,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QTextEdit,
@@ -1617,13 +1621,78 @@ def testDemoFontButtonsApplyTheirFonts(app: QApplication) -> None:
     """The demo window's bottom buttons apply their fixed fonts via setFont."""
     window, editor = _buildDemoWindow(app)
     buttons = window.findChildren(QPushButton)
-    assert len(buttons) == 3
+    # Three font buttons plus the Save / Load pair.
+    assert len(buttons) == 5
     for family, size in (("Arial", 12), ("Jalebi Mono", 14), ("Calibri", 10)):
         matches = [button for button in buttons if button.text() == f"{family} {size}"]
         assert len(matches) == 1
         matches[0].click()
         assert editor.font().family() == family
         assert editor.font().pointSize() == size
+
+
+# ******************************************************************************
+def testDemoSaveButtonWritesJsonSnapshot(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The demo Save button writes the document's JSON snapshot to disk."""
+    window, editor = _buildDemoWindow(app)
+    editor.setPlainText("hello world")
+    editor.setRegionType(RegionType.Native, 0, 5)
+    target = tmp_path / "doc.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(target), ""))
+    save = next(b for b in window.findChildren(QPushButton) if b.text() == "Save")
+    save.click()
+    assert target.exists()
+    snapshot = json.loads(target.read_text(encoding="utf-8"))
+    assert snapshot["version"] == 1
+    assert snapshot["text"] == "hello world"
+    assert snapshot["regions"] == {"docCharCount": 11, "kind": "Native", "starts": [0, 5]}
+
+
+# ******************************************************************************
+def testDemoLoadButtonRestoresJsonSnapshot(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The demo Load button restores a JSON snapshot into the editor."""
+    source = tmp_path / "doc.json"
+    source.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "text": "hello world",
+                "regions": {"docCharCount": 11, "kind": "Native", "starts": [0, 5]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    window, editor = _buildDemoWindow(app)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(source), ""))
+    load = next(b for b in window.findChildren(QPushButton) if b.text() == "Load")
+    load.click()
+    assert editor.toPlainText() == "hello world"
+    assert editor.regions() == [
+        TextRegion(0, 5, RegionType.Native),
+        TextRegion(5, 11, RegionType.RomanUrdu),
+    ]
+
+
+# ******************************************************************************
+def testDemoLoadButtonReportsAMalformedFile(
+    app: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A malformed file is reported in a message box; the document is untouched."""
+    bad = tmp_path / "bad.json"
+    bad.write_text("not json", encoding="utf-8")
+    window, editor = _buildDemoWindow(app)
+    editor.setPlainText("keep me")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args, **kwargs: (str(bad), ""))
+    warnings: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: warnings.append(title))
+    load = next(b for b in window.findChildren(QPushButton) if b.text() == "Load")
+    load.click()
+    assert editor.toPlainText() == "keep me"
+    assert warnings == ["Load Failed"]
 
 
 # ******************************************************************************

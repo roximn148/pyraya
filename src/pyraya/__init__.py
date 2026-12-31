@@ -11,7 +11,9 @@ import sys
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPalette, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QHBoxLayout,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -144,6 +146,13 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
     simply rejected by ``setFont`` (which returns ``False``); the buttons
     carry no rejection feedback.
 
+    A spacer separates the font buttons from a Save / Load pair at the right
+    end of the row. Save writes the document — text and region tags — to a
+    JSON file chosen with a file dialog via :meth:`PyRaya.toJson`; Load reads
+    a JSON file and restores it through :meth:`PyRaya.setJson`. A failed
+    write or an unreadable / malformed file is reported in a message box and
+    leaves the document untouched.
+
     The window also carries the demo shortcuts: Ctrl+D toggles the light and
     dark palettes (the widget's document and overlay colours follow the
     effective palette), Ctrl+L toggles the line-number gutter, Ctrl+T cycles
@@ -267,6 +276,45 @@ def _buildDemoWindow(app: QApplication) -> tuple[QWidget, PyRaya]:
     layout = QVBoxLayout(window)
     layout.addWidget(editor)
     layout.addLayout(buttonRow)
+
+    # Save / Load persist the document (text + region tags) as a version-1
+    # JSON snapshot via :meth:`PyRaya.toJson` / :meth:`PyRaya.setJson`. A
+    # file dialog picks the path; a failed write or an unreadable / malformed
+    # file is reported in a message box and leaves the document untouched.
+    def _saveDocument() -> None:
+        chosen = QFileDialog.getSaveFileName(window, "Save Document", "", "JSON Files (*.json)")
+        # PySide6 returns (path, filter); tolerate a bare path too.
+        path = chosen[0] if isinstance(chosen, tuple) else chosen
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(editor.toJson())
+        except OSError as exc:
+            QMessageBox.warning(window, "Save Failed", str(exc))
+
+    def _loadDocument() -> None:
+        chosen = QFileDialog.getOpenFileName(window, "Load Document", "", "JSON Files (*.json)")
+        path = chosen[0] if isinstance(chosen, tuple) else chosen
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = handle.read()
+            editor.setJson(data)
+        except (OSError, ValueError, TypeError) as exc:
+            QMessageBox.warning(window, "Load Failed", str(exc))
+
+    buttonRow.addStretch(1)
+    saveButton = QPushButton("Save")
+    saveButton.clicked.connect(_saveDocument)
+    buttonRow.addWidget(saveButton)
+    loadButton = QPushButton("Load")
+    loadButton.clicked.connect(_loadDocument)
+    buttonRow.addWidget(loadButton)
+
     window.resize(1000, 700)
     return window, editor
 
@@ -280,7 +328,9 @@ def main() -> None:
     the editor above a bottom row of three font buttons (``Arial 12``,
     ``Jalebi Mono 14``, ``Calibri 10``): each click calls
     :meth:`PyRaya.setFont` with its font, so the dynamic font path — reflow,
-    overlay metrics and placement, gutter — can be exercised live. Ctrl+D
+    overlay metrics and placement, gutter — can be exercised live. A spacer
+    separates them from a Save / Load pair that persists and restores the
+    document as a JSON file. Ctrl+D
     toggles the light and dark palettes: the widget's document and overlay
     colours follow the effective palette, so the toggle repaints them live.
     Ctrl+L toggles the line-number gutter; Ctrl+T cycles through the fixed
