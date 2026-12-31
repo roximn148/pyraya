@@ -624,6 +624,34 @@ def testStepKeysAndEscWhileArmed(app: QApplication) -> None:
 
 
 # ******************************************************************************
+def testEnterWhileArmedDisarmsInsteadOfAdvancing(app: QApplication) -> None:
+    """While a gap is armed, Return and Enter end the gesture through
+    tokenDisarmRequested (the moved position is kept by the dialog's disarm
+    funnel), mirroring QDialog's own Enter condition: plain Return/Enter,
+    plus Enter with the keypad modifier. A modified Enter is inert, and with
+    no gap armed the keys pass through."""
+    preview = PhrasePreviewWidget()
+    preview.resize(400, 100)
+    preview.setRender("dogs bark loudly", [GapSpan(4, 5, SpaceTokenKind.INSERTED)], [])
+    disarmed: list[int] = []
+    preview.tokenDisarmRequested.connect(lambda: disarmed.append(1))
+    # Not armed: the keys are inert.
+    _key(preview, Qt.Key.Key_Return)
+    _key(preview, Qt.Key.Key_Enter)
+    assert disarmed == []
+    preview.setArmedGap(0)
+    _key(preview, Qt.Key.Key_Return)
+    assert disarmed == [1]
+    _key(preview, Qt.Key.Key_Enter)  # main-board Enter (no modifier)
+    assert disarmed == [1, 1]
+    _key(preview, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)  # keypad Enter
+    assert disarmed == [1, 1, 1]
+    _key(preview, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)  # modified: inert
+    _key(preview, Qt.Key.Key_Enter, Qt.KeyboardModifier.ShiftModifier)  # not keypad: inert
+    assert disarmed == [1, 1, 1]
+
+
+# ******************************************************************************
 def testSetArmedGapManagesFocusPolicy(app: QApplication) -> None:
     """Arming sets StrongFocus (and focus); disarming restores NoFocus; a
     no-change call is silent."""
@@ -1945,6 +1973,28 @@ def testStepClearsTheAcceptedFlag(app: QApplication) -> None:
     assert dialog._armedGap == 0
     _key(preview, Qt.Key.Key_Left)
     assert not state.accepted
+
+
+# ******************************************************************************
+def testEnterWhileArmedKeepsThePositionAndDoesNotAdvance(app: QApplication) -> None:
+    """Enter while armed accepts the moved gap position and ends the
+    boundary mode — it must not fire the dialog's Enter-to-advance path (the
+    autoDefault Accept Phrase button): the arm drops, the phrase stays
+    unaccepted, the index stays put, and the moved boundary is kept."""
+    dialog = _dialog(SAMPLE)
+    state = dialog._phraseStates[0]
+    preview = _preview(dialog)
+    ctrl = Qt.KeyboardModifier.ControlModifier
+    _clickWithMods(preview, preview.gapPos(0).toPoint(), ctrl)
+    assert dialog._armedGap == 0
+    _key(preview, Qt.Key.Key_Left)  # move the boundary: dogs/bark -> dog/sbark
+    assert state.segmentedWords == ["dog", "sbark", "loudly"]
+    _key(preview, Qt.Key.Key_Return)
+    assert dialog._armedGap is None  # the boundary mode ended
+    assert dialog._currentIndex == 0  # no advance to the next phrase
+    assert not state.accepted  # the phrase was not accepted
+    assert state.segmentedWords == ["dog", "sbark", "loudly"]  # the moved position is kept
+    assert preview.renderedText() == "dog sbark loudly"
 
 
 # ******************************************************************************

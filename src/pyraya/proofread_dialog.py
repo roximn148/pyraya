@@ -1342,18 +1342,32 @@ class PhrasePreviewWidget(QWidget):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         """While armed: Left/Right step the boundary in the visual direction,
-        Esc disarms. Unmodified keys only; everything else passes through."""
-        if self._armedGap is not None and event.modifiers() == Qt.KeyboardModifier.NoModifier:
+        Esc disarms, and Return/Enter accepts the moved position and disarms —
+        the gesture ends here, so the key never propagates to the dialog's
+        Enter-to-advance path (the autoDefault Accept Phrase button). The
+        step keys and Esc take unmodified presses only; Enter mirrors
+        QDialog's own condition (plain, or the keypad modifier). Everything
+        else passes through."""
+        if self._armedGap is not None:
             key = event.key()
-            if key == Qt.Key.Key_Left:
+            mods = event.modifiers()
+            plain = mods == Qt.KeyboardModifier.NoModifier
+            if plain and key == Qt.Key.Key_Left:
                 self.boundaryStep.emit(-1)
                 event.accept()
                 return
-            if key == Qt.Key.Key_Right:
+            if plain and key == Qt.Key.Key_Right:
                 self.boundaryStep.emit(1)
                 event.accept()
                 return
-            if key == Qt.Key.Key_Escape:
+            if plain and key == Qt.Key.Key_Escape:
+                self.tokenDisarmRequested.emit()
+                event.accept()
+                return
+            if (key == Qt.Key.Key_Return and plain) or (
+                key == Qt.Key.Key_Enter
+                and (plain or bool(mods & Qt.KeyboardModifier.KeypadModifier))
+            ):
                 self.tokenDisarmRequested.emit()
                 event.accept()
                 return
@@ -2806,7 +2820,8 @@ class ProofreadDialog(QDialog):
         self._preview.setArmedGap(self._armedGap)
 
     def _onTokenDisarmRequested(self) -> None:
-        """Esc, a plain click while armed, or a focus loss: the mode ends."""
+        """Esc, Enter/Return (which keeps the moved boundary), a plain click
+        while armed, or a focus loss: the mode ends."""
         self._dropArm()
 
     def _dropArm(self) -> None:

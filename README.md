@@ -350,9 +350,10 @@ The dialog reviews one phrase at a time, in two steps:
    to turn that space on or off. Segmentation only inserts spaces — it never
    removes one. You can also move a boundary: Ctrl+left-click a
    suggested-space marker to arm it (its glyph paints in the primary
-   colour), then press
-   Left/Right to shift the word boundary one character at a time in the
-   direction you see it. A word never shrinks to nothing. Three buttons
+   colour), then press Left/Right to shift the word boundary one
+   character at a time in the direction you see it. Enter keeps the
+   moved position and ends the gesture (Esc ends it too); a word never
+   shrinks to nothing. Three buttons
    help: **Revert** puts the phrase back to its original text, **Clear**
    removes all suggested spaces (merging the words), and **Re-segment**
    re-runs the engine over your corrected text. The switch beside the

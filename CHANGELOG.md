@@ -64,6 +64,9 @@ into this release version.
   the primary role's colour (resolved per paint), instead of drawing a
   separate triangle badge above it; the glyph reverts to its normal
   colour as soon as the marker is disarmed.
+- While moving a word boundary, Enter (or Return) now keeps the moved
+  position and ends the gesture instead of accepting the phrase and
+  advancing to the next one; Esc ends the gesture as before.
 
 ## [0.1.0a25] - 2026-12-29
 
