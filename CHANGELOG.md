@@ -11,6 +11,56 @@ into this release version.
 
 ## [Unreleased]
 
+### Added
+
+- Document JSON serialization — `PyRaya.toJson()` / `PyRaya.setJson(data)`:
+  save and restore a document's text together with its complete region
+  tagging as a version-1 JSON envelope, so hosts can preserve region
+  information across saves. `toJson` is view-only; `setJson` validates the
+  whole snapshot before touching the document (a non-`str` raises
+  `TypeError`, malformed content raises `ValueError` and leaves the
+  document untouched), replaces the text, writes an explicit region tag
+  over every span, and loads as a pristine document (empty undo stack, not
+  modified).
+- Host-facing spell-check error list — `PyRaya.errorRuns()` lazily yields
+  the `(start, end)` offsets of unknown-word runs in document order (the
+  same scope as the "Proofread document" sweep; empty while spell check is
+  off or the engine is unavailable), and `errorRunsInvalidated()` is a
+  coarse invalidation hint fired whenever the list may have changed —
+  edits, undo/redo, the spell-check toggle, dictionary mutations including
+  direct `localDictionary()` writes — even when the list itself is
+  unchanged. The widget caches no list and never moves the cursor; walking,
+  indexing, and debouncing are the host's job.
+- Visible-whitespace toggle — `PyRaya.setShowWhitespace(bool)` /
+  `isShowWhitespace()` (on by default) and the change-only
+  `whitespaceChanged(bool)` signal expose the document's
+  `ShowTabsAndSpaces` option to the host. The toggle is view-only: no undo
+  step, modified flag, revision bump, or other signal. The demo flips it
+  with `F7`.
+- Demo: `F3` / `F4` jump to the previous / next spell-check error — a
+  small sample host for the `errorRuns()` API: each press walks the list
+  lazily from the cursor, wraps around at the document ends, scrolls to
+  the landing cursor, and prints the error's bounds and text to stdout.
+- Demo: Save / Load buttons at the right end of the bottom row persist and
+  restore the document as a JSON file (through `toJson` / `setJson`), with
+  a failed write or an unreadable / malformed file reported in a message
+  box.
+
+### Changed
+
+- The proofread dialog now follows the editor cursor: the cursor rests
+  collapsed at the shown phrase's start and scrolls into view as Prev/Next
+  and Accept Phrase move between phrases. Closing the dialog leaves the
+  cursor on the phrase being reviewed, and commits never move it — the
+  cursor is mapped through the applied changes, so it stays at the edited
+  phrase's start. The Original Text label carries the phrase's one-based
+  row:column (`Original Text [2:5]`), and the dialog emits a new
+  `phraseShown(int)` signal whenever a phrase is shown.
+- The demo application lives in the private `pyraya._demo` module:
+  importing `pyraya` no longer defines or loads the demo (`main()`
+  imports it lazily), and `python -m pyraya` now runs the demo alongside
+  the unchanged `pyraya` console script. No public API change.
+
 ## [0.1.0a25] - 2026-12-29
 
 ### Added
